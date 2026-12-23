@@ -18,7 +18,15 @@ Tanpa WhatsApp OTP, tanpa shop/billing, tanpa kode redeem, dan tanpa batas duras
   - `worker/sfs-client.js` — TCP SmartFoxServer 1.x null-byte (`\0`) framing, XML handshake (`verChk` → `apiOK` → `rndK` → `login`), parser `%xt%` & JSON
   - `worker/bot-session.js` — Eksekutor `.gbot` live (`tfer`, `moveToCell`, `acceptQuest`, `gar`, `getDrop`, `tryQuestComplete`, `retrieveInventory`), auto-reconnect, redaksi token/password di log, sinkronisasi ke panel via `POST /api/bots/:id/ingest`
 
-## Menjalankan Lokal (Mode Simulator — Default)
+## Menjalankan Sekali Klik (Mode Aplikasi Windows)
+Cukup klik shortcut **`AQW Bot Panel`** di Desktop / Start Menu, atau double-click **`JALANKAN_AQW_BOT.bat`**.
+- Otomatis build UI bila `dist/` belum ada
+- Otomatis menyalakan **1 server terpadu** (web panel + SQLite + **real SmartFoxServer 1.x TCP socket engine** dalam satu proses, `ENGINE_MODE=live`)
+- Otomatis membuka jendela aplikasi Chrome/Edge (`--app=http://127.0.0.1:3100`)
+
+Untuk menghentikan server background: double-click **`STOP_AQW_BOT.bat`**.
+
+## Menjalankan Manual (Opsional)
 Persyaratan: **Node.js 22.5+ / 24+** (memakai built-in `node:sqlite`, tanpa compile native).
 
 ```bash
@@ -28,26 +36,12 @@ npm start
 ```
 
 Buka `http://127.0.0.1:3100`.
-Login default (jika `.env` belum diubah): `operator` / `changeme123` — segera ubah di **Profil & Akun**.
+Login awal panel: `operator` / `changeme123` — segera ubah di **Profil & Akun**.
 
-## Menjalankan dengan Worker Socket AQW (`ENGINE_MODE=external`)
-1. Salin `.env.example` menjadi `.env`:
-   ```env
-   ENGINE_MODE=external
-   EXTERNAL_WORKER_URL=http://127.0.0.1:3200
-   EXTERNAL_WORKER_TOKEN=isi-token-rahasia-panjang
-   PANEL_URL=http://127.0.0.1:3100
-   ```
-2. Terminal 1 — jalankan worker socket:
-   ```bash
-   npm run worker
-   ```
-3. Terminal 2 — jalankan panel web:
-   ```bash
-   npm run build
-   npm start
-   ```
-4. Buka **Profil & Akun → Vault Karakter**, tambahkan username & password AQW asli lo (tersimpan terenkripsi AES-256-GCM lokal), lalu jalankan bot dari `/bots/:id`.
+Mode alternatif (`.env`):
+- `ENGINE_MODE=live` *(default)* — socket AQW langsung menyatu di server panel.
+- `ENGINE_MODE=simulator` — data simulasi lokal tanpa koneksi game.
+- `ENGINE_MODE=external` — worker terpisah via `npm run worker` + `EXTERNAL_WORKER_URL`.
 
 ## Test (<10 detik)
 - Smoke test panel (mode simulator, saat server berjalan di `3100`):

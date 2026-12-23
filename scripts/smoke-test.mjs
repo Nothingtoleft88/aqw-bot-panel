@@ -103,29 +103,39 @@ async function run() {
   assert.equal(classesRes.res.status, 200)
   assert.ok(Array.isArray(classesRes.json.classes))
 
-  const started = await req(`/api/bots/${newBot.json.bot.id}/start`, {
-    method: 'POST',
-    cookie,
-    body: JSON.stringify({
-      selected_class: 'Legion Revenant',
-      stop_item: 'Relic of Chaos',
-      stop_qty: 5,
-      allow_sell: false,
-    }),
-  })
-  assert.equal(started.res.status, 200)
-  assert.equal(started.json.bot.status, 'running')
-  assert.equal(started.json.bot.selected_class, 'Legion Revenant')
-  assert.equal(started.json.bot.stop_item, 'Relic of Chaos')
-  assert.equal(started.json.bot.stop_qty, 5)
+  if (health.json.engine_mode === 'simulator') {
+    const started = await req(`/api/bots/${newBot.json.bot.id}/start`, {
+      method: 'POST',
+      cookie,
+      body: JSON.stringify({
+        selected_class: 'Legion Revenant',
+        stop_item: 'Relic of Chaos',
+        stop_qty: 5,
+        allow_sell: false,
+      }),
+    })
+    assert.equal(started.res.status, 200)
+    assert.equal(started.json.bot.status, 'running')
+    assert.equal(started.json.bot.selected_class, 'Legion Revenant')
+    assert.equal(started.json.bot.stop_item, 'Relic of Chaos')
+    assert.equal(started.json.bot.stop_qty, 5)
 
-  const stopped = await req(`/api/bots/${newBot.json.bot.id}/stop`, {
-    method: 'POST',
-    cookie,
-    body: JSON.stringify({ reason: 'smoke-test complete' }),
-  })
-  assert.equal(stopped.res.status, 200)
-  assert.equal(stopped.json.bot.status, 'stopped')
+    const stopped = await req(`/api/bots/${newBot.json.bot.id}/stop`, {
+      method: 'POST',
+      cookie,
+      body: JSON.stringify({ reason: 'smoke-test complete' }),
+    })
+    assert.equal(stopped.res.status, 200)
+    assert.equal(stopped.json.bot.status, 'stopped')
+  } else {
+    // In live mode, starting without a real AQW password should fail cleanly with 502/400
+    const badStart = await req(`/api/bots/${newBot.json.bot.id}/start`, {
+      method: 'POST',
+      cookie,
+      body: JSON.stringify({}),
+    })
+    assert.ok(badStart.res.status >= 400, 'live start without AQW credentials must reject cleanly')
+  }
 
   await req(`/api/bots/${newBot.json.bot.id}`, { method: 'DELETE', cookie })
   await req(`/api/scripts/${newScript.json.script.id}`, { method: 'DELETE', cookie })

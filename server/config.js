@@ -61,7 +61,13 @@ export const config = {
   allowRegister: String(process.env.ALLOW_REGISTER || 'false').toLowerCase() === 'true',
   seedSampleData: String(process.env.SEED_SAMPLE_DATA ?? 'true').toLowerCase() !== 'false',
   demoHint: String(process.env.DEMO_HINT ?? 'true').toLowerCase() !== 'false',
-  engineMode: process.env.ENGINE_MODE === 'external' ? 'external' : 'simulator',
+  engineMode:
+    process.env.ENGINE_MODE === 'external'
+      ? 'external'
+      : process.env.ENGINE_MODE === 'simulator'
+        ? 'simulator'
+        : 'live',
+  aqwLoginUrl: process.env.AQW_LOGIN_URL || 'https://game.aq.com/game/api/login/now',
   externalWorkerUrl: process.env.EXTERNAL_WORKER_URL || '',
   externalWorkerToken: process.env.EXTERNAL_WORKER_TOKEN || '',
 }

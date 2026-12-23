@@ -2,9 +2,11 @@ import { db } from './db.js'
 import { config } from './config.js'
 import { decryptSecret } from './crypto.js'
 import { SERVERS } from './data/servers.js'
+import { BotSession } from '../worker/bot-session.js'
 
 const MAX_LOG_RETENTION = 500
 const activeTimers = new Map()
+const liveSessions = new Map()
 
 function formatTimeStamp(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0')
@@ -365,32 +367,50 @@ export async function startBot(botId, options = {}) {
   appendLog(runId, `[auth] session initialized for ${character?.username || 'LocalAccount'}`)
   appendLog(runId, `%xt%zm%getQuests%1%2857%4849%`)
 
-  if (config.engineMode === 'external') {
+  if (config.engineMode === 'external' || config.engineMode === 'live') {
     const password = options.direct_password || (character?.password_enc ? decryptSecret(character.password_enc) : '')
     const username = options.direct_username || character?.username || ''
-    if (!username || !password) {
+    if (!username || !password || password === 'placeholder-not-real') {
       await stopBot(botId, 'Username dan password AQW wajib diisi')
-      throw new Error('Isi Username & Password AQW di form Start (atau simpan di Vault Karakter).')
+      throw new Error('Isi Username & Password AQW dulu di form Login Akun AQW.')
     }
-    try {
-      await notifyExternalWorker('start', {
-        bot_id: botId,
-        run_id: runId,
-        server: serverObj,
-        script_name: scriptName,
-        commands,
-        username,
-        password,
-        loop_script: Boolean(loopScript),
-        auto_reconnect: Boolean(autoReconnect),
-        allow_sell: Boolean(allowSell),
-        selected_class: selectedClass,
-        stop_item: stopItem,
-        stop_qty: stopQty,
+
+    const jobPayload = {
+      bot_id: botId,
+      run_id: runId,
+      server: serverObj,
+      script_name: scriptName,
+      commands,
+      username,
+      password,
+      loop_script: Boolean(loopScript),
+      auto_reconnect: Boolean(autoReconnect),
+      allow_sell: Boolean(allowSell),
+      selected_class: selectedClass,
+      stop_item: stopItem,
+      stop_qty: stopQty,
+    }
+
+    if (config.engineMode === 'live') {
+      const prev = liveSessions.get(botId)
+      if (prev) {
+        await prev.stop('Restarted')
+        liveSessions.delete(botId)
+      }
+      const session = new BotSession(jobPayload, {
+        panelUrl: `http://${config.host}:${config.port}`,
+        workerToken: config.externalWorkerToken,
+        aqwLoginUrl: config.aqwLoginUrl,
       })
-    } catch (err) {
-      await stopBot(botId, err.message)
-      throw err
+      liveSessions.set(botId, session)
+      session.start()
+    } else {
+      try {
+        await notifyExternalWorker('start', jobPayload)
+      } catch (err) {
+        await stopBot(botId, err.message)
+        throw err
+      }
     }
   } else {
     startTimer(botId, runId)
@@ -427,6 +447,12 @@ export async function stopBot(botId, reason = 'Dihentikan oleh operator') {
 
   db.prepare("UPDATE bots SET status = 'stopped', updated_at = ? WHERE id = ?").run(now, botId)
 
+  const liveSession = liveSessions.get(botId)
+  if (liveSession) {
+    liveSessions.delete(botId)
+    await liveSession.stop(reason).catch(() => {})
+  }
+
   if (config.engineMode === 'external') {
     await notifyExternalWorker('stop', { bot_id: botId, reason }).catch(() => {})
   }
@@ -437,6 +463,16 @@ export async function stopBot(botId, reason = 'Dihentikan oleh operator') {
 export function resumeRunningBotsOnBoot() {
   if (config.engineMode === 'external') return
   const runningBots = db.prepare("SELECT * FROM bots WHERE status = 'running'").all()
+  if (config.engineMode === 'live') {
+    const now = new Date().toISOString()
+    for (const bot of runningBots) {
+      db.prepare("UPDATE bots SET status = 'stopped', updated_at = ? WHERE id = ?").run(now, bot.id)
+      db.prepare(
+        "UPDATE bot_runs SET state = 'stopped', stop_reason = 'App restarted — isi password untuk mulai lagi', finished_at = ?, updated_at = ? WHERE bot_id = ? AND state = 'running'",
+      ).run(now, now, bot.id)
+    }
+    return
+  }
   for (const bot of runningBots) {
     const activeRun = db
       .prepare("SELECT * FROM bot_runs WHERE bot_id = ? AND state = 'running' ORDER BY id DESC LIMIT 1")
@@ -444,13 +480,16 @@ export function resumeRunningBotsOnBoot() {
     if (activeRun) {
       startTimer(bot.id, activeRun.id)
     } else {
-      // Seeded running bot without run yet
       startBot(bot.id).catch((err) => console.error('[runner] failed to boot bot:', bot.id, err))
     }
   }
 }
 
 export async function requestExternalInventoryRefresh(botId) {
+  const liveSession = liveSessions.get(botId)
+  if (liveSession) {
+    return liveSession.refreshInventory()
+  }
   if (config.engineMode !== 'external' || !config.externalWorkerUrl) return false
   await notifyExternalWorker('refresh-inventory', { bot_id: botId })
   return true
@@ -461,4 +500,8 @@ export function shutdownAllTimers() {
     clearInterval(timer)
   }
   activeTimers.clear()
+  for (const s of liveSessions.values()) {
+    s.stop('App shutdown').catch(() => {})
+  }
+  liveSessions.clear()
 }

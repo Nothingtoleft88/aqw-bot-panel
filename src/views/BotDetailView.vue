@@ -112,7 +112,7 @@ const availableClasses = computed(() => {
 
 const canStart = computed(() => {
   if (busy.value || checkingFile.value) return false
-  if (bot.value?.engine_mode === 'external' && !formUsername.value.trim()) return false
+  if (bot.value?.engine_mode !== 'simulator' && !formUsername.value.trim()) return false
   if (scriptMode.value === 'file') return Boolean(uploadedFileRaw.value && uploadedInfo.value && !uploadError.value)
   return Boolean(formScriptId.value)
 })
@@ -280,7 +280,7 @@ async function loadInventory(askWorker = false) {
   loadingInv.value = true
   invError.value = ''
   try {
-    if (askWorker && bot.value?.engine_mode === 'external' && isRunning.value) {
+    if (askWorker && bot.value?.engine_mode !== 'simulator' && isRunning.value) {
       await apiFetch(`/api/bots/${botId.value}/refresh-inventory`, { method: 'POST' }).catch(() => {})
       await new Promise((r) => setTimeout(r, 600))
     }
@@ -696,14 +696,12 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- Mode notice when simulator -->
+          <!-- Mode notice only when simulator -->
           <div
             v-if="bot.engine_mode === 'simulator'"
             class="rounded-md border border-amber-600/60 bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed"
           >
-            Saat ini panel berjalan di mode <strong>simulator</strong> (data contoh <code>ShadowKnight_ID</code> hanya punya 4 class).
-            Isi <strong>Username AQW</strong> &amp; <strong>Password AQW</strong> asli di bawah lalu tekan <strong>Ambil daftar class</strong> untuk menarik class &amp; inventory asli dari server AQW.
-            Untuk menjalankan bot socket penuh, aktifkan <code>ENGINE_MODE=external</code> di <code>.env</code> dan jalankan <code>npm run worker</code>.
+            Mode <strong>simulator</strong> aktif (data contoh). Isi <strong>Username AQW</strong> &amp; <strong>Password AQW</strong> lalu tekan <strong>Ambil daftar class</strong> untuk narik data asli.
           </div>
 
           <!-- Account Login (Direct AQW Username & Password + Optional Vault) -->
