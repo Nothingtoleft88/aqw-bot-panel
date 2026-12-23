@@ -86,7 +86,8 @@ export async function fetchAqwCharacterSnapshot({
 
   return new Promise((resolve, reject) => {
     let done = false
-    let userId = auth.userId
+    let sfsUserId = ''
+    const authUserId = String(auth.userId || '')
     let roomId = 1
     let stage = `tcp_connecting:${chosen.name}`
     let loginSent = false
@@ -95,25 +96,29 @@ export async function fetchAqwCharacterSnapshot({
     let gold = null
     let acs = null
     let factions = null
+    let loginMeta = ''
     const seenCmds = new Set()
     const rxLog = []
 
     const track = (tag) => {
       seenCmds.add(tag)
       rxLog.push(tag)
-      if (rxLog.length > 10) rxLog.shift()
+      if (rxLog.length > 12) rxLog.shift()
     }
 
     const requestInventory = (reason) => {
-      if (done || invSentCount >= 3) return
+      if (done || invSentCount >= 4) return
       invSentCount += 1
-      stage = `retrieveInventory_sent#${invSentCount}(${reason},r=${roomId},u=${userId ? 'ok' : 'empty'})`
-      if (userId) {
-        client.sendXt('retrieveInventory', roomId, userId)
-        client.sendXt('retrieveUserData', roomId, userId)
+      const targetId = invSentCount % 2 === 1 ? (sfsUserId || authUserId) : (authUserId || sfsUserId)
+      stage = `retrieveInventory#${invSentCount}(${reason},r=${roomId},sfsU=${Boolean(sfsUserId)},authU=${Boolean(authUserId)})`
+      if (invSentCount === 4) {
+        client.sendXt('retrieveInventory', roomId)
+      } else if (targetId) {
+        client.sendXt('retrieveInventory', roomId, targetId)
       } else {
         client.sendXt('retrieveInventory', roomId)
       }
+      client.sendXt('retrieveUserData', roomId, targetId || authUserId || sfsUserId)
     }
 
     const finish = (err, data) => {
@@ -127,10 +132,10 @@ export async function fetchAqwCharacterSnapshot({
     }
 
     const timer = setTimeout(() => {
-      const cmds = Array.from(seenCmds).slice(0, 14).join(', ')
+      const cmds = Array.from(seenCmds).slice(0, 20).join(', ')
       finish(
         new Error(
-          `Timeout pada tahap [${stage}] di ${chosen.name}. cmd=[${cmds}] | tail=[${rxLog.join(', ')}]`,
+          `Timeout [${stage}] di ${chosen.name} ${loginMeta}. cmd=[${cmds}] | tail=[${rxLog.join(', ')}]`,
         ),
       )
     }, timeoutMs)
@@ -167,6 +172,15 @@ export async function fetchAqwCharacterSnapshot({
       requestInventory('joinOK')
     })
 
+    client.on('xml', (xml) => {
+      const act = xml.match(/action=['"]([^'"]+)['"]/)?.[1] || xml.slice(1, 14)
+      track(`xml:${act}`)
+    })
+
+    client.on('unknown', (raw) => {
+      track(`unk:${String(raw).slice(0, 14).replace(/\s+/g, '_')}`)
+    })
+
     client.on('json_error', ({ len, message }) => {
       track(`json_err(${len}):${message.slice(0, 24)}`)
     })
@@ -180,22 +194,29 @@ export async function fetchAqwCharacterSnapshot({
           finish(new Error(reason || 'loginResponse ditolak server AQW.'))
           return
         }
-        if (pkt.args[1] && pkt.args[1] !== '-1') userId = pkt.args[1]
+        if (pkt.args[1] && pkt.args[1] !== '-1') sfsUserId = pkt.args[1]
+        loginMeta = `lr=[len=${pkt.args.length},a0=${pkt.args[0]},a1num=${/^\d+$/.test(pkt.args[1] || '')},authNum=${/^\d+$/.test(authUserId)},same=${sfsUserId === authUserId}]`
         stage = 'loginResponse_ok_sending_firstJoin'
         client.sendXt('firstJoin', 1)
 
-        // Fallback triggers if joinOK/moveToArea hasn't fired retrieveInventory yet
+        // Try sequentially with real roomId, sfsUserId, authUserId, and no-arg forms
         retryTimer = setTimeout(() => {
-          if (!done && invSentCount === 0) requestInventory('fallback_1.5s')
+          if (!done && invSentCount === 0) requestInventory('t1.5s')
           retryTimer = setTimeout(() => {
-            if (!done && invSentCount < 2) requestInventory('retry_4.5s')
+            if (!done && invSentCount < 2) requestInventory('t3.5s_altId')
             retryTimer = setTimeout(() => {
               if (!done && invSentCount < 3) {
                 roomId = -1
-                requestInventory('retry_r-1')
+                requestInventory('t6s_r-1')
               }
-            }, 4000)
-          }, 3000)
+              retryTimer = setTimeout(() => {
+                if (!done && invSentCount < 4) {
+                  roomId = 1
+                  requestInventory('t9s_noarg')
+                }
+              }, 3000)
+            }, 2500)
+          }, 2000)
         }, 1500)
       }
     })
