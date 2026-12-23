@@ -1,0 +1,192 @@
+import { DatabaseSync } from 'node:sqlite'
+import { config } from './config.js'
+import { encryptSecret, hashPassword } from './crypto.js'
+import { buildInitialInventory } from './data/items.js'
+import { buildInitialReputation } from './data/factions.js'
+import { parseGbot, STARTER_SCRIPTS } from './gbot.js'
+
+export const db = new DatabaseSync(config.dbPath)
+db.exec('PRAGMA journal_mode = WAL;')
+db.exec('PRAGMA foreign_keys = ON;')
+
+export function initDatabase() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      email TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      is_admin INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS characters (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      username TEXT NOT NULL,
+      password_enc TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      gold INTEGER NOT NULL DEFAULT 4280500,
+      acs INTEGER NOT NULL DEFAULT 2450,
+      inventory_json TEXT NOT NULL,
+      reputation_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS scripts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      source_format TEXT NOT NULL DEFAULT 'simple-json',
+      raw_content TEXT NOT NULL,
+      commands_json TEXT NOT NULL,
+      command_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS bots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'stopped',
+      server TEXT NOT NULL DEFAULT 'Sepulchure',
+      script_id INTEGER REFERENCES scripts(id) ON DELETE SET NULL,
+      character_id INTEGER REFERENCES characters(id) ON DELETE SET NULL,
+      auto_reconnect INTEGER NOT NULL DEFAULT 1,
+      loop_script INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS bot_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      bot_id INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+      script_name TEXT NOT NULL,
+      aqw_user TEXT NOT NULL,
+      server TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'running',
+      stop_reason TEXT,
+      error TEXT,
+      summary_json TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS bot_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id INTEGER NOT NULL REFERENCES bot_runs(id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      time TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_bot_logs_run_seq ON bot_logs(run_id, seq);
+    CREATE INDEX IF NOT EXISTS idx_bot_runs_bot ON bot_runs(bot_id, id DESC);
+  `)
+
+  const userCount = db.prepare('SELECT COUNT(*) AS c FROM users').get().c
+  if (userCount === 0) {
+    const now = new Date().toISOString()
+    const info = db
+      .prepare(
+        'INSERT INTO users (username, email, name, password_hash, is_admin, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)',
+      )
+      .run(
+        config.adminUsername,
+        config.adminEmail,
+        'Operator',
+        hashPassword(config.adminPassword),
+        now,
+        now,
+      )
+    const userId = Number(info.lastInsertRowid)
+
+    if (config.seedSampleData) {
+      seedUserWorkspace(userId, now)
+    }
+  }
+}
+
+function seedUserWorkspace(userId, now) {
+  const insertScript = db.prepare(`
+    INSERT INTO scripts (user_id, name, description, source_format, raw_content, commands_json, command_count, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+
+  const scriptIds = []
+  for (const s of STARTER_SCRIPTS) {
+    const parsed = parseGbot(s.raw_content)
+    const r = insertScript.run(
+      userId,
+      s.name,
+      s.description,
+      parsed.meta.format,
+      s.raw_content,
+      JSON.stringify(parsed.commands),
+      parsed.commands.length,
+      now,
+      now,
+    )
+    scriptIds.push(Number(r.lastInsertRowid))
+  }
+
+  const insertChar = db.prepare(`
+    INSERT INTO characters (user_id, username, password_enc, note, gold, acs, inventory_json, reputation_json, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+
+  const char1 = Number(
+    insertChar.run(
+      userId,
+      'ShadowKnight_ID',
+      encryptSecret('placeholder-not-real'),
+      'Akun utama farming legion & exp',
+      4825400,
+      2450,
+      JSON.stringify(buildInitialInventory()),
+      JSON.stringify(buildInitialReputation()),
+      now,
+      now,
+    ).lastInsertRowid,
+  )
+
+  const char2 = Number(
+    insertChar.run(
+      userId,
+      'ArcaneAlt_ID',
+      encryptSecret('placeholder-not-real'),
+      'Akun alt buat grind Spirit Orb',
+      1290800,
+      600,
+      JSON.stringify(buildInitialInventory().slice(0, 14)),
+      JSON.stringify(buildInitialReputation()),
+      now,
+      now,
+    ).lastInsertRowid,
+  )
+
+  const insertBot = db.prepare(`
+    INSERT INTO bots (user_id, label, status, server, script_id, character_id, auto_reconnect, loop_script, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+  `)
+
+  // Bot 1 seeded as running so dashboard & monitor feel alive immediately
+  insertBot.run(userId, 'Bot 1', 'running', 'Sepulchure', scriptIds[1], char1, now, now)
+  // Bot 2 seeded as stopped so the start/config form is immediately accessible
+  insertBot.run(userId, 'Bot 2', 'stopped', 'Artix', scriptIds[0], char2, now, now)
+}

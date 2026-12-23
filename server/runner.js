@@ -1,0 +1,383 @@
+import { db } from './db.js'
+import { config } from './config.js'
+import { SERVERS } from './data/servers.js'
+
+const MAX_LOG_RETENTION = 500
+const activeTimers = new Map()
+
+function formatTimeStamp(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+function appendLog(runId, text) {
+  const last = db.prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM bot_logs WHERE run_id = ?').get(runId)
+  const seq = (last?.max_seq || 0) + 1
+  const time = formatTimeStamp()
+  db.prepare('INSERT INTO bot_logs (run_id, seq, text, time) VALUES (?, ?, ?, ?)').run(runId, seq, text, time)
+
+  if (seq > MAX_LOG_RETENTION && seq % 25 === 0) {
+    db.prepare('DELETE FROM bot_logs WHERE run_id = ? AND seq <= ?').run(runId, seq - MAX_LOG_RETENTION)
+  }
+  return { seq, text, time }
+}
+
+function parseJsonSafe(raw, fallback) {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return fallback
+  }
+}
+
+export function getLatestRun(botId) {
+  const row = db
+    .prepare('SELECT * FROM bot_runs WHERE bot_id = ? ORDER BY id DESC LIMIT 1')
+    .get(botId)
+  if (!row) return null
+  return {
+    id: row.id,
+    bot_id: row.bot_id,
+    script_name: row.script_name,
+    aqw_user: row.aqw_user,
+    server: row.server,
+    state: row.state,
+    stop_reason: row.stop_reason,
+    error: row.error,
+    started_at: row.started_at,
+    finished_at: row.finished_at,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    summary: parseJsonSafe(row.summary_json, {}),
+  }
+}
+
+export function buildBotPayload(botRow) {
+  if (!botRow) return null
+  const script = botRow.script_id
+    ? db.prepare('SELECT id, name, command_count FROM scripts WHERE id = ?').get(botRow.script_id)
+    : null
+  const character = botRow.character_id
+    ? db.prepare('SELECT id, username, gold, acs FROM characters WHERE id = ?').get(botRow.character_id)
+    : null
+  const latestRun = getLatestRun(botRow.id)
+  const runningSeconds =
+    botRow.status === 'running' && latestRun?.started_at
+      ? Math.max(0, Math.floor((Date.now() - Date.parse(latestRun.started_at)) / 1000))
+      : latestRun?.summary?.duration_seconds || 0
+
+  return {
+    id: botRow.id,
+    user_id: botRow.user_id,
+    label: botRow.label,
+    status: botRow.status,
+    server: botRow.server,
+    script_id: botRow.script_id,
+    script_name: script?.name || latestRun?.script_name || '-',
+    character_id: botRow.character_id,
+    aqw_user: character?.username || latestRun?.aqw_user || '-',
+    auto_reconnect: Boolean(botRow.auto_reconnect),
+    loop_script: Boolean(botRow.loop_script),
+    uptime_seconds: runningSeconds,
+    engine_mode: config.engineMode,
+    created_at: botRow.created_at,
+    updated_at: botRow.updated_at,
+    latest_run: latestRun,
+  }
+}
+
+async function notifyExternalWorker(action, payload) {
+  if (config.engineMode !== 'external' || !config.externalWorkerUrl) return null
+  const res = await fetch(`${config.externalWorkerUrl.replace(/\/$/, '')}/${action}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(config.externalWorkerToken ? { Authorization: `Bearer ${config.externalWorkerToken}` } : {}),
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(5000),
+  })
+  if (!res.ok) {
+    throw new Error(`External worker error (${res.status})`)
+  }
+  return res.json().catch(() => null)
+}
+
+function createInitialSummary(runId, commands, character) {
+  const inventory = character ? parseJsonSafe(character.inventory_json, []) : []
+  const reputation = character ? parseJsonSafe(character.reputation_json, []) : []
+  const classes = inventory
+    .filter((i) => i.type === 'Class')
+    .map((i) => ({ name: i.name, equipped: Boolean(i.equipped) }))
+
+  return {
+    id: `run-${runId}`,
+    state: 'running',
+    stage: commands[0]?.label || 'Mempersiapkan koneksi',
+    step: 1,
+    steps: Math.max(1, commands.length),
+    loop: true,
+    gold: 0,
+    exp: 0,
+    kills: 0,
+    deaths: 0,
+    quests_completed: 0,
+    duration_seconds: 0,
+    reconnects: 0,
+    script_restarts: 0,
+    stuck_restarts: 0,
+    classes,
+    items_count: inventory.length,
+    reputation_count: reputation.length,
+  }
+}
+
+function runSimulationTick(botId, runId) {
+  const bot = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
+  const run = db.prepare('SELECT * FROM bot_runs WHERE id = ?').get(runId)
+  if (!bot || !run || bot.status !== 'running' || run.state !== 'running') {
+    stopTimer(botId)
+    return
+  }
+
+  const script = bot.script_id
+    ? db.prepare('SELECT commands_json, name FROM scripts WHERE id = ?').get(bot.script_id)
+    : null
+  const commands = script ? parseJsonSafe(script.commands_json, []) : []
+  const totalSteps = Math.max(1, commands.length)
+  const summary = parseJsonSafe(run.summary_json, {})
+
+  const currentIdx = Math.max(0, (summary.step || 1) - 1) % totalSteps
+  const cmd = commands[currentIdx] || { type: 'kill', target: '*', label: 'Farm monster' }
+  const nextStep = currentIdx + 1 >= totalSteps ? 1 : currentIdx + 2
+  const nextCmd = commands[nextStep - 1] || cmd
+
+  summary.duration_seconds = Math.max(
+    0,
+    Math.floor((Date.now() - Date.parse(run.started_at)) / 1000),
+  )
+
+  let goldDelta = 0
+  let expDelta = 0
+  let logLine = `[step ${currentIdx + 1}/${totalSteps}] ${cmd.label}`
+
+  if (cmd.type === 'join') {
+    logLine = `%xt%zm%cmd%1%tfer%${run.aqw_user}%${cmd.map}%`
+  } else if (cmd.type === 'move') {
+    logLine = `%xt%zm%moveToCell%1%${cmd.cell}%${cmd.pad}%`
+  } else if (cmd.type === 'quest_accept') {
+    logLine = `[quest] Accepting quest #${cmd.quest_id} (%xt%zm%acceptQuest%1%${cmd.quest_id}%)`
+  } else if (cmd.type === 'quest_complete') {
+    summary.quests_completed = (summary.quests_completed || 0) + 1
+    goldDelta = 1250 + Math.floor(Math.random() * 800)
+    expDelta = 2400 + Math.floor(Math.random() * 1400)
+    logLine = `[quest] Turn-in #${cmd.quest_id} selesai (+${goldDelta} gold, +${expDelta} exp)`
+  } else if (cmd.type === 'kill' || cmd.type === 'kill_for') {
+    const killsNow = 1 + Math.floor(Math.random() * 2)
+    summary.kills = (summary.kills || 0) + killsNow
+    goldDelta = 420 * killsNow + Math.floor(Math.random() * 250)
+    expDelta = 960 * killsNow + Math.floor(Math.random() * 520)
+    logLine = `[combat] Kalahin ${killsNow}x ${cmd.target || 'monster'} (+${goldDelta} gold, +${expDelta} exp)`
+  } else if (cmd.type === 'skill') {
+    logLine = `%xt%zm%gar%1%0%a${cmd.index || 1}>m:1%wvz%`
+  } else if (cmd.type === 'get_drop') {
+    logLine = `[drop] Mengambil item: ${cmd.item}`
+    incrementDropIfExists(bot.character_id, cmd.item)
+  } else if (cmd.type === 'delay') {
+    logLine = `[wait] Delay ${cmd.ms || 500}ms selesai`
+  } else if (cmd.type === 'goto' || cmd.type === 'label') {
+    if (nextStep === 1) summary.script_restarts = (summary.script_restarts || 0) + 1
+    logLine = `[flow] ${cmd.label}`
+  }
+
+  summary.gold = (summary.gold || 0) + goldDelta
+  summary.exp = (summary.exp || 0) + expDelta
+  summary.step = nextStep
+  summary.steps = totalSteps
+  summary.stage = nextCmd?.label || cmd.label
+  summary.loop = Boolean(bot.loop_script)
+
+  if (nextStep === 1 && !bot.loop_script) {
+    stopBot(botId, 'Script selesai (mode non-loop)')
+    return
+  }
+
+  const now = new Date().toISOString()
+  db.prepare('UPDATE bot_runs SET summary_json = ?, updated_at = ? WHERE id = ?').run(
+    JSON.stringify(summary),
+    now,
+    runId,
+  )
+
+  if (goldDelta > 0 && bot.character_id) {
+    db.prepare('UPDATE characters SET gold = gold + ?, updated_at = ? WHERE id = ?').run(
+      goldDelta,
+      now,
+      bot.character_id,
+    )
+  }
+
+  appendLog(runId, logLine)
+}
+
+function incrementDropIfExists(characterId, itemName) {
+  if (!characterId || !itemName || itemName === '*') return
+  const row = db.prepare('SELECT inventory_json FROM characters WHERE id = ?').get(characterId)
+  if (!row) return
+  const items = parseJsonSafe(row.inventory_json, [])
+  const hit = items.find((i) => i.name.toLowerCase() === itemName.toLowerCase())
+  if (hit && hit.quantity < hit.max_stack) {
+    hit.quantity += 1
+    db.prepare('UPDATE characters SET inventory_json = ?, updated_at = ? WHERE id = ?').run(
+      JSON.stringify(items),
+      new Date().toISOString(),
+      characterId,
+    )
+  }
+}
+
+function startTimer(botId, runId) {
+  stopTimer(botId)
+  const timer = setInterval(() => {
+    try {
+      runSimulationTick(botId, runId)
+    } catch (err) {
+      console.error(`[runner] tick error for bot ${botId}:`, err)
+    }
+  }, 2500)
+  timer.unref?.()
+  activeTimers.set(botId, timer)
+}
+
+function stopTimer(botId) {
+  const existing = activeTimers.get(botId)
+  if (existing) {
+    clearInterval(existing)
+    activeTimers.delete(botId)
+  }
+}
+
+export async function startBot(botId, options = {}) {
+  const bot = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
+  if (!bot) throw new Error('Bot tidak ditemukan.')
+
+  const now = new Date().toISOString()
+  const serverName = options.server || bot.server || 'Artix'
+  const scriptId = options.script_id !== undefined ? options.script_id : bot.script_id
+  const characterId = options.character_id !== undefined ? options.character_id : bot.character_id
+  const autoReconnect = options.auto_reconnect !== undefined ? (options.auto_reconnect ? 1 : 0) : bot.auto_reconnect
+  const loopScript = options.loop_script !== undefined ? (options.loop_script ? 1 : 0) : bot.loop_script
+
+  const script = scriptId ? db.prepare('SELECT * FROM scripts WHERE id = ?').get(scriptId) : null
+  const character = characterId ? db.prepare('SELECT * FROM characters WHERE id = ?').get(characterId) : null
+  const commands = script ? parseJsonSafe(script.commands_json, []) : []
+  const serverObj = SERVERS.find((s) => s.name === serverName) || SERVERS[0]
+
+  db.prepare(`
+    UPDATE bots
+    SET status = 'running', server = ?, script_id = ?, character_id = ?, auto_reconnect = ?, loop_script = ?, updated_at = ?
+    WHERE id = ?
+  `).run(serverObj.name, scriptId || null, characterId || null, autoReconnect, loopScript, now, botId)
+
+  // Close any stale running run
+  db.prepare(`
+    UPDATE bot_runs SET state = 'stopped', stop_reason = 'Restarted', finished_at = ?, updated_at = ?
+    WHERE bot_id = ? AND state = 'running'
+  `).run(now, now, botId)
+
+  const runInfo = db.prepare(`
+    INSERT INTO bot_runs (bot_id, script_name, aqw_user, server, state, summary_json, started_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 'running', '{}', ?, ?, ?)
+  `).run(
+    botId,
+    script?.name || 'No Script',
+    character?.username || 'LocalAccount',
+    serverObj.name,
+    now,
+    now,
+    now,
+  )
+  const runId = Number(runInfo.lastInsertRowid)
+  const summary = createInitialSummary(runId, commands, character)
+  summary.loop = Boolean(loopScript)
+
+  db.prepare('UPDATE bot_runs SET summary_json = ? WHERE id = ?').run(JSON.stringify(summary), runId)
+
+  appendLog(runId, `[engine] mode=${config.engineMode} | script="${script?.name || 'None'}" (${commands.length} steps)`)
+  appendLog(runId, `[net] connecting ${serverObj.name} (${serverObj.host}:${serverObj.port})...`)
+  appendLog(runId, `[auth] session initialized for ${character?.username || 'LocalAccount'}`)
+  appendLog(runId, `%xt%zm%getQuests%1%2857%4849%`)
+
+  if (config.engineMode === 'external') {
+    await notifyExternalWorker('start', {
+      bot_id: botId,
+      run_id: runId,
+      server: serverObj,
+      script_name: script?.name || '',
+      commands,
+      username: character?.username || '',
+    })
+  } else {
+    startTimer(botId, runId)
+  }
+
+  return buildBotPayload(db.prepare('SELECT * FROM bots WHERE id = ?').get(botId))
+}
+
+export async function stopBot(botId, reason = 'Dihentikan oleh operator') {
+  const bot = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
+  if (!bot) throw new Error('Bot tidak ditemukan.')
+
+  stopTimer(botId)
+  const now = new Date().toISOString()
+
+  const activeRun = db
+    .prepare("SELECT * FROM bot_runs WHERE bot_id = ? AND state = 'running' ORDER BY id DESC LIMIT 1")
+    .get(botId)
+
+  if (activeRun) {
+    const summary = parseJsonSafe(activeRun.summary_json, {})
+    summary.state = 'stopped'
+    summary.duration_seconds = Math.max(
+      0,
+      Math.floor((Date.now() - Date.parse(activeRun.started_at)) / 1000),
+    )
+    db.prepare(`
+      UPDATE bot_runs
+      SET state = 'stopped', stop_reason = ?, summary_json = ?, finished_at = ?, updated_at = ?
+      WHERE id = ?
+    `).run(reason, JSON.stringify(summary), now, now, activeRun.id)
+    appendLog(activeRun.id, `[engine] bot stopped: ${reason}`)
+  }
+
+  db.prepare("UPDATE bots SET status = 'stopped', updated_at = ? WHERE id = ?").run(now, botId)
+
+  if (config.engineMode === 'external') {
+    await notifyExternalWorker('stop', { bot_id: botId, reason }).catch(() => {})
+  }
+
+  return buildBotPayload(db.prepare('SELECT * FROM bots WHERE id = ?').get(botId))
+}
+
+export function resumeRunningBotsOnBoot() {
+  if (config.engineMode === 'external') return
+  const runningBots = db.prepare("SELECT * FROM bots WHERE status = 'running'").all()
+  for (const bot of runningBots) {
+    const activeRun = db
+      .prepare("SELECT * FROM bot_runs WHERE bot_id = ? AND state = 'running' ORDER BY id DESC LIMIT 1")
+      .get(bot.id)
+    if (activeRun) {
+      startTimer(bot.id, activeRun.id)
+    } else {
+      // Seeded running bot without run yet
+      startBot(bot.id).catch((err) => console.error('[runner] failed to boot bot:', bot.id, err))
+    }
+  }
+}
+
+export function shutdownAllTimers() {
+  for (const timer of activeTimers.values()) {
+    clearInterval(timer)
+  }
+  activeTimers.clear()
+}

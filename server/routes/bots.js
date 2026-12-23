@@ -1,0 +1,265 @@
+import { Router } from 'express'
+import crypto from 'node:crypto'
+import { db } from '../db.js'
+import { config } from '../config.js'
+import { SERVERS } from '../data/servers.js'
+import { INVENTORY_CATEGORIES } from '../data/items.js'
+import { buildBotPayload, getLatestRun, startBot, stopBot } from '../runner.js'
+import { requireAuth } from './auth.js'
+
+const router = Router()
+
+function parseJsonSafe(raw, fallback) {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return fallback
+  }
+}
+
+function getOwnedBot(userId, botId) {
+  return db
+    .prepare('SELECT * FROM bots WHERE id = ? AND user_id = ?')
+    .get(Number(botId), userId)
+}
+
+function checkIngestToken(req) {
+  if (!config.externalWorkerToken) return false
+  const auth = String(req.headers.authorization || '')
+  const provided = auth.startsWith('Bearer ') ? auth.slice(7).trim() : ''
+  const a = Buffer.from(provided)
+  const b = Buffer.from(config.externalWorkerToken)
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+
+// External worker push endpoint (optional when ENGINE_MODE=external)
+router.post('/:id/ingest', (req, res) => {
+  if (!checkIngestToken(req)) return res.status(401).json({ error: 'Unauthorized worker token.' })
+  const botId = Number(req.params.id)
+  const bot = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  const run = db
+    .prepare("SELECT * FROM bot_runs WHERE bot_id = ? AND state = 'running' ORDER BY id DESC LIMIT 1")
+    .get(botId)
+  if (!run) return res.status(409).json({ error: 'Tidak ada run aktif.' })
+
+  const now = new Date().toISOString()
+  if (req.body?.summary && typeof req.body.summary === 'object') {
+    db.prepare('UPDATE bot_runs SET summary_json = ?, updated_at = ? WHERE id = ?').run(
+      JSON.stringify(req.body.summary),
+      now,
+      run.id,
+    )
+  }
+  if (Array.isArray(req.body?.logs)) {
+    const last = db.prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM bot_logs WHERE run_id = ?').get(run.id)
+    let seq = last?.max_seq || 0
+    const insertLog = db.prepare('INSERT INTO bot_logs (run_id, seq, text, time) VALUES (?, ?, ?, ?)')
+    for (const entry of req.body.logs) {
+      seq += 1
+      const time = entry.time || new Date().toTimeString().slice(0, 8)
+      insertLog.run(run.id, seq, String(entry.text || entry), time)
+    }
+  }
+  res.json({ ok: true })
+})
+
+router.use(requireAuth)
+
+router.get('/', (req, res) => {
+  const rows = db
+    .prepare('SELECT * FROM bots WHERE user_id = ? ORDER BY id ASC')
+    .all(req.user.id)
+  res.json({
+    bots: rows.map(buildBotPayload),
+    engine_mode: config.engineMode,
+  })
+})
+
+router.post('/', (req, res) => {
+  const count = db.prepare('SELECT COUNT(*) AS c FROM bots WHERE user_id = ?').get(req.user.id).c
+  const label = String(req.body?.label || `Bot ${count + 1}`).trim()
+  const server = String(req.body?.server || SERVERS[0].name)
+  const scriptId = req.body?.script_id ? Number(req.body.script_id) : null
+  const characterId = req.body?.character_id ? Number(req.body.character_id) : null
+  const autoReconnect = req.body?.auto_reconnect !== undefined ? (req.body.auto_reconnect ? 1 : 0) : 1
+  const loopScript = req.body?.loop_script !== undefined ? (req.body.loop_script ? 1 : 0) : 1
+
+  if (!label) return res.status(400).json({ error: 'Nama bot wajib diisi.' })
+  if (scriptId) {
+    const ok = db.prepare('SELECT id FROM scripts WHERE id = ? AND user_id = ?').get(scriptId, req.user.id)
+    if (!ok) return res.status(400).json({ error: 'Script tidak ditemukan.' })
+  }
+  if (characterId) {
+    const ok = db.prepare('SELECT id FROM characters WHERE id = ? AND user_id = ?').get(characterId, req.user.id)
+    if (!ok) return res.status(400).json({ error: 'Akun karakter tidak ditemukan.' })
+  }
+
+  const now = new Date().toISOString()
+  const info = db
+    .prepare(`
+      INSERT INTO bots (user_id, label, status, server, script_id, character_id, auto_reconnect, loop_script, created_at, updated_at)
+      VALUES (?, ?, 'stopped', ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(req.user.id, label, server, scriptId, characterId, autoReconnect, loopScript, now, now)
+
+  const created = db.prepare('SELECT * FROM bots WHERE id = ?').get(Number(info.lastInsertRowid))
+  res.status(201).json({ bot: buildBotPayload(created) })
+})
+
+router.get('/:id', (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+
+  const scripts = db
+    .prepare('SELECT id, name, description, source_format, command_count, commands_json, updated_at FROM scripts WHERE user_id = ? ORDER BY name ASC')
+    .all(req.user.id)
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      description: s.description,
+      source_format: s.source_format,
+      command_count: s.command_count,
+      commands: parseJsonSafe(s.commands_json, []),
+      updated_at: s.updated_at,
+    }))
+
+  const characters = db
+    .prepare('SELECT id, username, note, gold, acs, updated_at FROM characters WHERE user_id = ? ORDER BY username ASC')
+    .all(req.user.id)
+
+  res.json({
+    bot: buildBotPayload(bot),
+    servers: SERVERS,
+    scripts,
+    characters,
+    categories: INVENTORY_CATEGORIES,
+  })
+})
+
+router.patch('/:id', (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+
+  const label = req.body?.label !== undefined ? String(req.body.label).trim() : bot.label
+  const server = req.body?.server !== undefined ? String(req.body.server) : bot.server
+  const scriptId = req.body?.script_id !== undefined ? (req.body.script_id ? Number(req.body.script_id) : null) : bot.script_id
+  const characterId = req.body?.character_id !== undefined ? (req.body.character_id ? Number(req.body.character_id) : null) : bot.character_id
+  const autoReconnect = req.body?.auto_reconnect !== undefined ? (req.body.auto_reconnect ? 1 : 0) : bot.auto_reconnect
+  const loopScript = req.body?.loop_script !== undefined ? (req.body.loop_script ? 1 : 0) : bot.loop_script
+
+  if (!label) return res.status(400).json({ error: 'Nama bot wajib diisi.' })
+  db.prepare(`
+    UPDATE bots
+    SET label = ?, server = ?, script_id = ?, character_id = ?, auto_reconnect = ?, loop_script = ?, updated_at = ?
+    WHERE id = ?
+  `).run(label, server, scriptId, characterId, autoReconnect, loopScript, new Date().toISOString(), bot.id)
+
+  res.json({ bot: buildBotPayload(db.prepare('SELECT * FROM bots WHERE id = ?').get(bot.id)) })
+})
+
+router.delete('/:id', async (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  if (bot.status === 'running') {
+    await stopBot(bot.id, 'Bot dihapus')
+  }
+  db.prepare('DELETE FROM bots WHERE id = ?').run(bot.id)
+  res.json({ ok: true })
+})
+
+router.post('/:id/start', async (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+
+  const scriptId = req.body?.script_id !== undefined ? (req.body.script_id ? Number(req.body.script_id) : null) : bot.script_id
+  const characterId = req.body?.character_id !== undefined ? (req.body.character_id ? Number(req.body.character_id) : null) : bot.character_id
+  if (scriptId && !db.prepare('SELECT id FROM scripts WHERE id = ? AND user_id = ?').get(scriptId, req.user.id)) {
+    return res.status(400).json({ error: 'Script tidak ditemukan.' })
+  }
+  if (characterId && !db.prepare('SELECT id FROM characters WHERE id = ? AND user_id = ?').get(characterId, req.user.id)) {
+    return res.status(400).json({ error: 'Akun karakter tidak ditemukan.' })
+  }
+
+  try {
+    const updated = await startBot(bot.id, {
+      server: req.body?.server || bot.server,
+      script_id: scriptId,
+      character_id: characterId,
+      auto_reconnect: req.body?.auto_reconnect,
+      loop_script: req.body?.loop_script,
+    })
+    res.json({ bot: updated })
+  } catch (err) {
+    res.status(502).json({ error: err.message })
+  }
+})
+
+router.post('/:id/stop', async (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  const updated = await stopBot(bot.id, String(req.body?.reason || 'Dihentikan oleh operator'))
+  res.json({ bot: updated })
+})
+
+router.get('/:id/live', (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+
+  const payload = buildBotPayload(bot)
+  const latestRun = payload.latest_run
+  const requestedRunId = req.query.run ? Number(req.query.run) : latestRun?.id
+  const after = Math.max(0, Number.parseInt(String(req.query.after || '0'), 10) || 0)
+
+  let lines = []
+  let next = after
+
+  if (latestRun) {
+    const targetRunId = requestedRunId === latestRun.id ? latestRun.id : latestRun.id
+    const resetAfter = requestedRunId && requestedRunId !== latestRun.id ? 0 : after
+    lines = db
+      .prepare('SELECT seq, text, time FROM bot_logs WHERE run_id = ? AND seq > ? ORDER BY seq ASC LIMIT 200')
+      .all(targetRunId, resetAfter)
+    next = lines.length > 0 ? lines[lines.length - 1].seq : resetAfter
+  }
+
+  res.json({
+    bot: payload,
+    lines,
+    next,
+    warning:
+      config.engineMode === 'external' && !config.externalWorkerUrl
+        ? 'ENGINE_MODE=external tetapi EXTERNAL_WORKER_URL belum diatur.'
+        : null,
+  })
+})
+
+router.get('/:id/inventory', (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  const character = bot.character_id
+    ? db
+        .prepare('SELECT id, username, gold, acs, inventory_json, reputation_json FROM characters WHERE id = ? AND user_id = ?')
+        .get(bot.character_id, req.user.id)
+    : null
+
+  if (!character) {
+    return res.json({
+      gold: 0,
+      acs: 0,
+      items: [],
+      reputation: [],
+      username: null,
+    })
+  }
+
+  res.json({
+    username: character.username,
+    gold: character.gold,
+    acs: character.acs,
+    items: parseJsonSafe(character.inventory_json, []),
+    reputation: parseJsonSafe(character.reputation_json, []),
+  })
+})
+
+export default router

@@ -1,0 +1,15 @@
+export const SERVERS = [
+  { name: 'Artix', host: 'sock7.aq.com', port: 5588, count: 1412, max: 1500, live: true, member: false, muted: false },
+  { name: 'Gravelyn', host: 'sock7.aq.com', port: 5589, count: 782, max: 1500, live: true, member: false, muted: false },
+  { name: 'Sir Ver', host: 'sock7.aq.com', port: 5590, count: 421, max: 1000, live: true, member: true, muted: false },
+  { name: 'Sepulchure', host: 'sock7.aq.com', port: 5591, count: 938, max: 1500, live: true, member: false, muted: false },
+  { name: 'Alteon', host: 'sock7.aq.com', port: 5592, count: 512, max: 1500, live: true, member: false, muted: false },
+  { name: 'Yorumi', host: 'sock7.aq.com', port: 5593, count: 1184, max: 1500, live: true, member: false, muted: false },
+  { name: 'Twilly', host: 'sock7.aq.com', port: 5594, count: 318, max: 1500, live: true, member: false, muted: true },
+  { name: 'Twig', host: 'sock7.aq.com', port: 5595, count: 294, max: 1500, live: true, member: false, muted: true },
+  { name: 'Zorbak', host: 'sock7.aq.com', port: 5596, count: 205, max: 1500, live: true, member: false, muted: true },
+  { name: 'Galanoth', host: 'sock7.aq.com', port: 5597, count: 644, max: 1500, live: true, member: false, muted: false },
+  { name: 'Swordhaven (EU)', host: 'sock7.aq.com', port: 5598, count: 478, max: 1500, live: true, member: false, muted: false },
+  { name: 'Safiria', host: 'sock7.aq.com', port: 5599, count: 356, max: 1500, live: true, member: false, muted: false },
+  { name: 'Espada', host: 'sock7.aq.com', port: 5600, count: 590, max: 1500, live: true, member: false, muted: false },
+]
