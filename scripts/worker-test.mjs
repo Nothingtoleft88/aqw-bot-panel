@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import net from 'node:net'
+import zlib from 'node:zlib'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -75,7 +76,7 @@ function handleMockFrame(socket, frame) {
           },
         },
       }
-      sendFrame(socket, JSON.stringify(payload))
+      sendFrame(socket, 'Z' + zlib.deflateSync(Buffer.from(JSON.stringify(payload))).toString('base64'))
     } else if (frame.includes('%cmd%') && frame.includes('%tfer%')) {
       sendFrame(socket, JSON.stringify({ b: { o: { cmd: 'moveToArea', areaId: 42, areaName: 'dreadrock-1e99' } } }))
     } else if (frame.includes('%tryQuestComplete%')) {

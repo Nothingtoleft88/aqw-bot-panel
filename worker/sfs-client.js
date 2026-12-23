@@ -1,4 +1,5 @@
 import net from 'node:net'
+import zlib from 'node:zlib'
 import { EventEmitter } from 'node:events'
 
 function escapeXmlCdata(str) {
@@ -126,8 +127,30 @@ export class SmartFoxClient extends EventEmitter {
     }
   }
 
-  _dispatchFrame(frame) {
+  _dispatchFrame(frame, depth = 0) {
     this.emit('rx', frame)
+
+    // AQW compresses large XML/JSON/XT frames as 'Z' + base64(zlib_deflate(payload))
+    if (depth === 0 && frame.length > 4 && frame[0] === 'Z') {
+      const payload = frame.slice(1)
+      try {
+        const buf = Buffer.from(payload, 'base64')
+        let inflated
+        try {
+          inflated = zlib.inflateSync(buf).toString('utf8')
+        } catch {
+          inflated = zlib.inflateRawSync(buf).toString('utf8')
+        }
+        const trimmed = inflated.replace(/\0+$/, '').trim()
+        if (trimmed) {
+          this.emit('decompressed', { compressedLen: frame.length, rawLen: trimmed.length })
+          this._dispatchFrame(trimmed, depth + 1)
+          return
+        }
+      } catch {
+        // Not a zlib frame — continue normal dispatch
+      }
+    }
 
     if (frame.startsWith('<')) {
       this._handleXml(frame)
