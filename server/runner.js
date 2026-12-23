@@ -1,5 +1,6 @@
 import { db } from './db.js'
 import { config } from './config.js'
+import { decryptSecret } from './crypto.js'
 import { SERVERS } from './data/servers.js'
 
 const MAX_LOG_RETENTION = 500
@@ -309,14 +310,27 @@ export async function startBot(botId, options = {}) {
   appendLog(runId, `%xt%zm%getQuests%1%2857%4849%`)
 
   if (config.engineMode === 'external') {
-    await notifyExternalWorker('start', {
-      bot_id: botId,
-      run_id: runId,
-      server: serverObj,
-      script_name: script?.name || '',
-      commands,
-      username: character?.username || '',
-    })
+    const password = character?.password_enc ? decryptSecret(character.password_enc) : ''
+    if (!character || !password) {
+      await stopBot(botId, 'Karakter belum memiliki password di Vault Karakter')
+      throw new Error('Mode external membutuhkan akun karakter dengan password di Profil → Vault Karakter.')
+    }
+    try {
+      await notifyExternalWorker('start', {
+        bot_id: botId,
+        run_id: runId,
+        server: serverObj,
+        script_name: script?.name || '',
+        commands,
+        username: character.username,
+        password,
+        loop_script: Boolean(loopScript),
+        auto_reconnect: Boolean(autoReconnect),
+      })
+    } catch (err) {
+      await stopBot(botId, err.message)
+      throw err
+    }
   } else {
     startTimer(botId, runId)
   }
@@ -373,6 +387,12 @@ export function resumeRunningBotsOnBoot() {
       startBot(bot.id).catch((err) => console.error('[runner] failed to boot bot:', bot.id, err))
     }
   }
+}
+
+export async function requestExternalInventoryRefresh(botId) {
+  if (config.engineMode !== 'external' || !config.externalWorkerUrl) return false
+  await notifyExternalWorker('refresh-inventory', { bot_id: botId })
+  return true
 }
 
 export function shutdownAllTimers() {

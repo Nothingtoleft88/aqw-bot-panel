@@ -1,0 +1,186 @@
+import net from 'node:net'
+import { EventEmitter } from 'node:events'
+
+function escapeXmlCdata(str) {
+  return String(str ?? '').replaceAll(']]>', ']]]]><![CDATA[>')
+}
+
+/**
+ * Null-byte (\x00) delimited SmartFoxServer 1.x TCP client.
+ * Handles chunk reassembly, XML handshake (verChk -> rndK -> login), and %xt% messages.
+ */
+export class SmartFoxClient extends EventEmitter {
+  constructor(options = {}) {
+    super()
+    this.host = options.host
+    this.port = Number(options.port || 5588)
+    this.zone = options.zone || process.env.SFS_ZONE || 'zone_master'
+    this.version = options.version || process.env.SFS_VERSION || '157'
+    this.nickPrefix = options.nickPrefix || process.env.SFS_NICK_PREFIX || 'SPIDER#0001'
+    this.connectTimeoutMs = Number(options.connectTimeoutMs || 15000)
+    this.socket = null
+    this.buffer = ''
+    this.connected = false
+    this.loggedIn = false
+    this.closedByCaller = false
+    this.randomKey = null
+  }
+
+  connect() {
+    this.closedByCaller = false
+    this.buffer = ''
+    this.randomKey = null
+    this.loggedIn = false
+
+    return new Promise((resolve, reject) => {
+      let settled = false
+      const socket = net.createConnection({ host: this.host, port: this.port })
+      socket.setEncoding('utf8')
+      socket.setKeepAlive(true, 15000)
+      this.socket = socket
+
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true
+          socket.destroy()
+          reject(new Error(`Timeout koneksi TCP ke ${this.host}:${this.port}`))
+        }
+      }, this.connectTimeoutMs)
+
+      socket.on('connect', () => {
+        clearTimeout(timer)
+        this.connected = true
+        this.emit('connected')
+        this.sendRaw(`<msg t='sys'><body action='verChk' r='0'><ver v='${this.version}' /></body></msg>`)
+        if (!settled) {
+          settled = true
+          resolve()
+        }
+      })
+
+      socket.on('data', (chunk) => this._handleChunk(chunk))
+
+      socket.on('error', (err) => {
+        clearTimeout(timer)
+        this.emit('error', err)
+        if (!settled) {
+          settled = true
+          reject(err)
+        }
+      })
+
+      socket.on('close', (hadError) => {
+        clearTimeout(timer)
+        this.connected = false
+        this.loggedIn = false
+        this.emit('close', { hadError, closedByCaller: this.closedByCaller })
+      })
+    })
+  }
+
+  sendRaw(message) {
+    if (!this.socket || this.socket.destroyed) return false
+    const frame = message.endsWith('\0') ? message : `${message}\0`
+    this.socket.write(frame)
+    return true
+  }
+
+  sendXt(cmd, roomId = -1, ...args) {
+    const parts = ['%xt%zm%', cmd, '%', String(roomId), '%']
+    if (args.length > 0) {
+      parts.push(args.map((a) => String(a)).join('%'), '%')
+    }
+    const packet = parts.join('')
+    this.emit('tx', packet)
+    return this.sendRaw(packet)
+  }
+
+  sendLogin(username, token) {
+    const nick = `${this.nickPrefix}~${username}~`
+    // Never emit token value in tx logs
+    this.emit('tx', `<msg t='sys'><body action='login' r='0'><login z='${this.zone}'><nick>${username}</nick><pword>[REDACTED]</pword></login></body></msg>`)
+    return this.sendRaw(
+      `<msg t='sys'><body action='login' r='0'><login z='${this.zone}'><nick><![CDATA[${escapeXmlCdata(nick)}]]></nick><pword><![CDATA[${escapeXmlCdata(token)}]]></pword></login></body></msg>`,
+    )
+  }
+
+  destroy() {
+    this.closedByCaller = true
+    this.connected = false
+    this.loggedIn = false
+    if (this.socket && !this.socket.destroyed) {
+      this.socket.end()
+      this.socket.destroy()
+    }
+  }
+
+  _handleChunk(chunk) {
+    this.buffer += chunk
+    let nulIdx = this.buffer.indexOf('\0')
+    while (nulIdx !== -1) {
+      const frame = this.buffer.slice(0, nulIdx).trim()
+      this.buffer = this.buffer.slice(nulIdx + 1)
+      if (frame) this._dispatchFrame(frame)
+      nulIdx = this.buffer.indexOf('\0')
+    }
+  }
+
+  _dispatchFrame(frame) {
+    this.emit('rx', frame)
+
+    if (frame.startsWith('<')) {
+      this._handleXml(frame)
+      return
+    }
+
+    if (frame.startsWith('%xt%')) {
+      const parts = frame.split('%').slice(2)
+      if (parts.length && parts[parts.length - 1] === '') parts.pop()
+      const cmd = parts[0] || ''
+      const roomId = parts[1] || '-1'
+      const args = parts.slice(2)
+      this.emit('xt', { cmd, roomId, args, raw: frame })
+      return
+    }
+
+    if (frame.startsWith('{')) {
+      try {
+        const json = JSON.parse(frame)
+        this.emit('json', json)
+      } catch {
+        this.emit('unknown', frame)
+      }
+      return
+    }
+
+    this.emit('unknown', frame)
+  }
+
+  _handleXml(xml) {
+    if (xml.includes("action='apiOK'") || xml.includes('action="apiOK"')) {
+      this.emit('apiOK')
+      this.sendRaw(`<msg t='sys'><body action='rndK' r='-1'></body></msg>`)
+      return
+    }
+
+    if (xml.includes("action='apiKO'") || xml.includes('action="apiKO"')) {
+      this.emit('apiKO', xml)
+      return
+    }
+
+    const keyMatch = xml.match(/<k>([^<]+)<\/k>/)
+    if (keyMatch) {
+      this.randomKey = keyMatch[1]
+      this.emit('rndK', this.randomKey)
+      return
+    }
+
+    if (xml.includes("action='joinOK'") || xml.includes('action="joinOK"')) {
+      const rMatch = xml.match(/r=['"](\d+)['"]/)
+      this.emit('joinOK', { roomId: rMatch ? Number(rMatch[1]) : 1, xml })
+      return
+    }
+
+    this.emit('xml', xml)
+  }
+}

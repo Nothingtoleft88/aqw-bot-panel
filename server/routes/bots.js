@@ -4,7 +4,7 @@ import { db } from '../db.js'
 import { config } from '../config.js'
 import { SERVERS } from '../data/servers.js'
 import { INVENTORY_CATEGORIES } from '../data/items.js'
-import { buildBotPayload, getLatestRun, startBot, stopBot } from '../runner.js'
+import { buildBotPayload, getLatestRun, requestExternalInventoryRefresh, startBot, stopBot } from '../runner.js'
 import { requireAuth } from './auth.js'
 
 const router = Router()
@@ -24,7 +24,10 @@ function getOwnedBot(userId, botId) {
 }
 
 function checkIngestToken(req) {
-  if (!config.externalWorkerToken) return false
+  if (!config.externalWorkerToken) {
+    const ip = req.socket?.remoteAddress || ''
+    return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1'
+  }
   const auth = String(req.headers.authorization || '')
   const provided = auth.startsWith('Bearer ') ? auth.slice(7).trim() : ''
   const a = Buffer.from(provided)
@@ -32,14 +35,14 @@ function checkIngestToken(req) {
   return a.length === b.length && crypto.timingSafeEqual(a, b)
 }
 
-// External worker push endpoint (optional when ENGINE_MODE=external)
+// External worker push endpoint (used when ENGINE_MODE=external)
 router.post('/:id/ingest', (req, res) => {
   if (!checkIngestToken(req)) return res.status(401).json({ error: 'Unauthorized worker token.' })
   const botId = Number(req.params.id)
   const bot = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
   if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
   const run = db
-    .prepare("SELECT * FROM bot_runs WHERE bot_id = ? AND state = 'running' ORDER BY id DESC LIMIT 1")
+    .prepare('SELECT * FROM bot_runs WHERE bot_id = ? ORDER BY id DESC LIMIT 1')
     .get(botId)
   if (!run) return res.status(409).json({ error: 'Tidak ada run aktif.' })
 
@@ -51,7 +54,8 @@ router.post('/:id/ingest', (req, res) => {
       run.id,
     )
   }
-  if (Array.isArray(req.body?.logs)) {
+
+  if (Array.isArray(req.body?.logs) && req.body.logs.length > 0) {
     const last = db.prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM bot_logs WHERE run_id = ?').get(run.id)
     let seq = last?.max_seq || 0
     const insertLog = db.prepare('INSERT INTO bot_logs (run_id, seq, text, time) VALUES (?, ?, ?, ?)')
@@ -61,6 +65,42 @@ router.post('/:id/ingest', (req, res) => {
       insertLog.run(run.id, seq, String(entry.text || entry), time)
     }
   }
+
+  if (bot.character_id) {
+    const updates = []
+    const params = []
+    if (req.body?.gold !== undefined && Number.isFinite(Number(req.body.gold))) {
+      updates.push('gold = ?')
+      params.push(Number(req.body.gold))
+    }
+    if (req.body?.acs !== undefined && Number.isFinite(Number(req.body.acs))) {
+      updates.push('acs = ?')
+      params.push(Number(req.body.acs))
+    }
+    if (Array.isArray(req.body?.inventory)) {
+      updates.push('inventory_json = ?')
+      params.push(JSON.stringify(req.body.inventory))
+    }
+    if (Array.isArray(req.body?.reputation)) {
+      updates.push('reputation_json = ?')
+      params.push(JSON.stringify(req.body.reputation))
+    }
+    if (updates.length > 0) {
+      updates.push('updated_at = ?')
+      params.push(now, bot.character_id)
+      db.prepare(`UPDATE characters SET ${updates.join(', ')} WHERE id = ?`).run(...params)
+    }
+  }
+
+  if (req.body?.state === 'stopped') {
+    const reason = String(req.body.stop_reason || 'Worker stopped')
+    const errText = req.body.error ? String(req.body.error) : null
+    db.prepare(
+      "UPDATE bot_runs SET state = 'stopped', stop_reason = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ?",
+    ).run(reason, errText, now, now, run.id)
+    db.prepare("UPDATE bots SET status = 'stopped', updated_at = ? WHERE id = ?").run(now, bot.id)
+  }
+
   res.json({ ok: true })
 })
 
@@ -232,6 +272,17 @@ router.get('/:id/live', (req, res) => {
         ? 'ENGINE_MODE=external tetapi EXTERNAL_WORKER_URL belum diatur.'
         : null,
   })
+})
+
+router.post('/:id/refresh-inventory', async (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  try {
+    const sent = await requestExternalInventoryRefresh(bot.id)
+    res.json({ ok: true, worker_notified: sent })
+  } catch (err) {
+    res.status(502).json({ error: err.message })
+  }
 })
 
 router.get('/:id/inventory', (req, res) => {

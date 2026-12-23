@@ -1,0 +1,57 @@
+/**
+ * HTTP login client for AdventureQuest Worlds (game.aq.com).
+ * Configurable via AQW_LOGIN_URL for testing against a local mock or future API shifts.
+ */
+export async function aqwHttpLogin({ username, password, loginUrl, timeoutMs = 15000 }) {
+  const url = loginUrl || process.env.AQW_LOGIN_URL || 'https://game.aq.com/game/api/login/now'
+  if (!username || !password) {
+    throw new Error('Username dan password AQW wajib diisi untuk mode external.')
+  }
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AQWBotPanel/1.0',
+    },
+    body: JSON.stringify({
+      user: username,
+      pass: password,
+      option: 1,
+    }),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+
+  if (!res.ok) {
+    throw new Error(`AQW login API HTTP ${res.status}`)
+  }
+
+  const data = await res.json()
+  const login = data?.login
+  if (!login || login.bSuccess !== 1) {
+    const msg = login?.sMsg || data?.message || 'Login AQW gagal (bSuccess != 1).'
+    throw new Error(msg)
+  }
+
+  const rawServers = Array.isArray(data?.servers) ? data.servers : []
+  const servers = rawServers.map((s) => ({
+    name: String(s.sName || ''),
+    ip: String(s.sIP || ''),
+    port: Number(s.iPort || 5588),
+    count: Number(s.iCount || 0),
+    max: Number(s.iMax || 1500),
+    online: Boolean(s.bOnline),
+    upgradeOnly: Boolean(s.bUpg),
+    chatMode: Number(s.iChat || 0),
+  }))
+
+  return {
+    userId: String(login.userid || ''),
+    username: String(login.unm || username),
+    token: String(login.sToken || ''),
+    access: Number(login.iAccess || 0),
+    upgradeDays: Number(login.iUpgDays || 0),
+    servers,
+  }
+}

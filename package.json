@@ -10,7 +10,9 @@
     "dev:client": "vite",
     "build": "vite build",
     "start": "node server/index.js",
-    "test": "node scripts/smoke-test.mjs"
+    "worker": "node worker/index.js",
+    "test": "node scripts/smoke-test.mjs",
+    "test:worker": "node scripts/worker-test.mjs"
   },
   "dependencies": {
     "express": "^4.21.2",

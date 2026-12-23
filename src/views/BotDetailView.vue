@@ -130,9 +130,13 @@ async function pollLive(reset = false) {
   }
 }
 
-async function loadInventory() {
+async function loadInventory(askWorker = false) {
   loadingInv.value = true
   try {
+    if (askWorker && bot.value?.engine_mode === 'external' && bot.value?.status === 'running') {
+      await apiFetch(`/api/bots/${botId.value}/refresh-inventory`, { method: 'POST' }).catch(() => {})
+      await new Promise((r) => setTimeout(r, 600))
+    }
     const res = await apiFetch(`/api/bots/${botId.value}/inventory`)
     gold.value = res.gold || 0
     acs.value = res.acs || 0
@@ -401,7 +405,7 @@ onBeforeUnmount(() => {
               <Coins class="h-4 w-4 text-[#e6b333]" />
               <span>Gold dan ACs</span>
             </h2>
-            <button type="button" class="btn-outline px-3 py-1.5 text-xs" @click="loadInventory">
+            <button type="button" class="btn-outline px-3 py-1.5 text-xs" @click="loadInventory(true)">
               <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loadingInv }" />
               <span>Muat ulang</span>
             </button>
@@ -437,7 +441,7 @@ onBeforeUnmount(() => {
                   placeholder="Cari faction"
                 />
               </div>
-              <button type="button" class="btn-outline px-3 py-1.5 text-xs" @click="loadInventory">
+              <button type="button" class="btn-outline px-3 py-1.5 text-xs" @click="loadInventory(true)">
                 <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loadingInv }" />
                 <span>Muat ulang</span>
               </button>
@@ -493,7 +497,7 @@ onBeforeUnmount(() => {
                   placeholder="Cari nama item"
                 />
               </div>
-              <button type="button" class="btn-outline px-3 py-1.5 text-xs" @click="loadInventory">
+              <button type="button" class="btn-outline px-3 py-1.5 text-xs" @click="loadInventory(true)">
                 <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loadingInv }" />
                 <span>Muat ulang</span>
               </button>

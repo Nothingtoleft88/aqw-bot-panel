@@ -1,0 +1,432 @@
+import { aqwHttpLogin } from './aqw-api.js'
+import { SmartFoxClient } from './sfs-client.js'
+
+function nowTime() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function mapServerItemType(raw) {
+  const s = String(raw || '').toLowerCase()
+  const lookup = {
+    class: 'Class',
+    armor: 'Armor',
+    helm: 'Helm',
+    cape: 'Cape',
+    sword: 'Sword',
+    axe: 'Axe',
+    dagger: 'Dagger',
+    mace: 'Mace',
+    polearm: 'Polearm',
+    staff: 'Staff',
+    pet: 'Pet',
+    'quest item': 'Quest Item',
+    resource: 'Resource',
+  }
+  return lookup[s] || 'Item'
+}
+
+function normalizeServerItem(raw, idx) {
+  return {
+    char_item_id: String(raw.CharItemID ?? raw.char_item_id ?? `ci-${idx}`),
+    item_id: String(raw.ItemID ?? raw.item_id ?? idx),
+    name: String(raw.sName ?? raw.name ?? 'Unknown Item'),
+    type: mapServerItemType(raw.sType ?? raw.type),
+    slot: String(raw.sES ?? raw.slot ?? ''),
+    ac: Boolean(Number(raw.bCoins ?? raw.ac ?? 0)),
+    equipped: Boolean(Number(raw.bEquip ?? raw.equipped ?? 0)),
+    member: Boolean(Number(raw.bUpg ?? raw.member ?? 0)),
+    level: Number(raw.iLvl ?? raw.level ?? 1),
+    quantity: Number(raw.iQty ?? raw.quantity ?? 1),
+    max_stack: Number(raw.iStk ?? raw.max_stack ?? 1),
+    rarity: Number(raw.iRty ?? raw.rarity ?? 10),
+  }
+}
+
+function normalizeFaction(raw) {
+  const rankTable = [0, 900, 3600, 10000, 22500, 44100, 78400, 129600, 202500, 302500]
+  const xp = Number(raw.iRep ?? raw.xp ?? 0)
+  let rank = 1
+  for (let i = 1; i < rankTable.length; i++) {
+    if (xp >= rankTable[i]) rank = i + 1
+  }
+  const baseXp = rankTable[rank - 1] || 0
+  const nextXp = rank >= 10 ? 302500 : rankTable[rank]
+  return {
+    name: String(raw.sName ?? raw.name ?? 'Unknown'),
+    rank,
+    xp,
+    next_xp: nextXp,
+    current_xp: rank >= 10 ? nextXp : Math.max(0, xp - baseXp),
+    required_xp: rank >= 10 ? nextXp : Math.max(1, nextXp - baseXp),
+    maxed: rank >= 10,
+  }
+}
+
+export class BotSession {
+  constructor(job, config) {
+    this.botId = Number(job.bot_id)
+    this.runId = Number(job.run_id)
+    this.username = String(job.username || '')
+    this.password = String(job.password || '')
+    this.preferredServer = job.server || { name: 'Artix', host: 'sock7.aq.com', port: 5588 }
+    this.commands = Array.isArray(job.commands) ? job.commands : []
+    this.scriptName = String(job.script_name || 'Untitled')
+    this.loopScript = job.loop_script !== false
+    this.autoReconnect = job.auto_reconnect !== false
+
+    this.panelUrl = String(config.panelUrl).replace(/\/$/, '')
+    this.ingestToken = String(config.workerToken || '')
+    this.loginUrl = config.aqwLoginUrl || process.env.AQW_LOGIN_URL
+    this.stepDelayMs = Number(job.step_delay_ms || config.stepDelayMs || 900)
+
+    this.stopping = false
+    this.client = null
+    this.flushTimer = null
+    this.logBuffer = []
+    this.startedAt = Date.now()
+    this.roomId = 1
+    this.actionId = 0
+    this.userId = ''
+    this.gold = null
+    this.acs = null
+    this.inventory = null
+    this.reputation = null
+    this.dirtyInventory = false
+    this.labelIndex = new Map()
+    this.commands.forEach((cmd, idx) => {
+      if (cmd.type === 'label' && cmd.name) this.labelIndex.set(String(cmd.name), idx)
+    })
+
+    this.summary = {
+      id: `run-${this.runId}`,
+      state: 'running',
+      stage: 'Menghubungkan ke server login AQW...',
+      step: 1,
+      steps: Math.max(1, this.commands.length),
+      loop: this.loopScript,
+      gold: 0,
+      exp: 0,
+      kills: 0,
+      deaths: 0,
+      quests_completed: 0,
+      duration_seconds: 0,
+      reconnects: 0,
+      script_restarts: 0,
+      stuck_restarts: 0,
+      classes: [],
+    }
+  }
+
+  log(text) {
+    this.logBuffer.push({ text: String(text), time: nowTime() })
+    if (this.logBuffer.length > 250) {
+      this.logBuffer = this.logBuffer.slice(-250)
+    }
+  }
+
+  async flush(extra = {}) {
+    this.summary.duration_seconds = Math.max(0, Math.floor((Date.now() - this.startedAt) / 1000))
+    const logs = this.logBuffer.splice(0, this.logBuffer.length)
+    const body = {
+      summary: this.summary,
+      logs,
+      ...extra,
+    }
+    if (this.dirtyInventory) {
+      if (this.gold !== null) body.gold = this.gold
+      if (this.acs !== null) body.acs = this.acs
+      if (Array.isArray(this.inventory)) body.inventory = this.inventory
+      if (Array.isArray(this.reputation)) body.reputation = this.reputation
+      this.dirtyInventory = false
+    }
+
+    try {
+      await fetch(`${this.panelUrl}/api/bots/${this.botId}/ingest`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(this.ingestToken ? { Authorization: `Bearer ${this.ingestToken}` } : {}),
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(5000),
+      })
+    } catch (err) {
+      console.error(`[worker] ingest failed for bot ${this.botId}:`, err.message)
+    }
+  }
+
+  start() {
+    this.flushTimer = setInterval(() => {
+      if (this.logBuffer.length > 0 || this.dirtyInventory || !this.stopping) {
+        this.flush()
+      }
+    }, 1500)
+    this.flushTimer.unref?.()
+
+    this._runLoop().catch(async (err) => {
+      this.summary.state = 'error'
+      this.summary.stage = err.message
+      this.log(`[error] ${err.message}`)
+      await this.flush({ state: 'stopped', error: err.message, stop_reason: err.message })
+      this._cleanupTimers()
+    })
+  }
+
+  async stop(reason = 'Dihentikan oleh operator') {
+    this.stopping = true
+    this.summary.state = 'stopped'
+    this.log(`[worker] stop requested: ${reason}`)
+    if (this.client) {
+      this.client.destroy()
+      this.client = null
+    }
+    this._cleanupTimers()
+    await this.flush({ state: 'stopped', stop_reason: reason })
+  }
+
+  refreshInventory() {
+    if (!this.client || !this.client.loggedIn) return false
+    this.client.sendXt('retrieveInventory', this.roomId, this.userId)
+    this.log('[inv] meminta refresh inventory & reputation...')
+    return true
+  }
+
+  _cleanupTimers() {
+    if (this.flushTimer) {
+      clearInterval(this.flushTimer)
+      this.flushTimer = null
+    }
+  }
+
+  async _runLoop() {
+    let attempt = 0
+    while (!this.stopping) {
+      try {
+        await this._connectAndExecute()
+        if (this.stopping || !this.loopScript) break
+      } catch (err) {
+        if (this.stopping) break
+        this.log(`[net] terputus: ${err.message}`)
+        if (!this.autoReconnect) {
+          throw err
+        }
+        attempt += 1
+        this.summary.reconnects = attempt
+        const waitMs = Math.min(30000, 2000 * attempt)
+        this.summary.stage = `Reconnect dalam ${Math.round(waitMs / 1000)}s...`
+        await this.flush()
+        await sleep(waitMs)
+      }
+    }
+
+    if (!this.stopping) {
+      this.summary.state = 'stopped'
+      await this.flush({ state: 'stopped', stop_reason: 'Script selesai (mode non-loop)' })
+      this._cleanupTimers()
+    }
+  }
+
+  async _connectAndExecute() {
+    this.log(`[auth] login HTTP ke API AQW untuk ${this.username}...`)
+    const auth = await aqwHttpLogin({
+      username: this.username,
+      password: this.password,
+      loginUrl: this.loginUrl,
+    })
+    this.userId = auth.userId
+    this.username = auth.username
+
+    const chosen =
+      auth.servers.find((s) => s.name.toLowerCase() === String(this.preferredServer.name || '').toLowerCase()) ||
+      auth.servers.find((s) => s.online) ||
+      {
+        name: this.preferredServer.name || 'Artix',
+        ip: this.preferredServer.host || this.preferredServer.ip || 'sock7.aq.com',
+        port: Number(this.preferredServer.port || 5588),
+      }
+
+    this.log(`[net] connecting ${chosen.name} (${chosen.ip}:${chosen.port})...`)
+    const client = new SmartFoxClient({ host: chosen.ip, port: chosen.port })
+    this.client = client
+
+    const loginDone = new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Timeout menunggu loginResponse')), 15000)
+
+      client.on('tx', (pkt) => this.log(`[tx] ${pkt}`))
+      client.on('rndK', () => {
+        this.log('[net] handshake apiOK & rndK diterima, mengirim login...')
+        client.sendLogin(auth.username, auth.token)
+      })
+      client.on('apiKO', () => {
+        clearTimeout(timeout)
+        reject(new Error('Server menolak versi client (apiKO). Perbarui SFS_VERSION di .env.'))
+      })
+      client.on('joinOK', ({ roomId }) => {
+        this.roomId = roomId
+        this.log(`[room] joinOK roomId=${roomId}`)
+      })
+      client.on('xt', (pkt) => this._handleXt(pkt, () => {
+        clearTimeout(timeout)
+        resolve()
+      }, (msg) => {
+        clearTimeout(timeout)
+        reject(new Error(msg))
+      }))
+      client.on('json', (json) => this._handleJson(json))
+      client.on('error', (err) => this.log(`[socket-err] ${err.message}`))
+      client.on('close', ({ closedByCaller }) => {
+        if (!closedByCaller) {
+          clearTimeout(timeout)
+          reject(new Error('Socket ditutup oleh server.'))
+        }
+      })
+    })
+
+    await client.connect()
+    await loginDone
+
+    client.loggedIn = true
+    this.log(`[auth] loginResponse sukses (userId=${this.userId})`)
+
+    // Standard AQW post-login initialization packets
+    client.sendXt('firstJoin', 1)
+    client.sendXt('retrieveInventory', 1, this.userId)
+    client.sendXt('getQuests', 1)
+    await sleep(350)
+
+    await this._executeCommands(client)
+  }
+
+  _handleXt(pkt, onLoginOk, onLoginFail) {
+    if (pkt.cmd === 'loginResponse') {
+      const ok = pkt.args[0] === 'true' || pkt.args[0] === '1'
+      if (ok) {
+        if (pkt.args[1]) this.userId = pkt.args[1]
+        onLoginOk()
+      } else {
+        onLoginFail(pkt.args.slice(1).join(' ') || 'loginResponse ditolak server')
+      }
+      return
+    }
+
+    if (pkt.cmd === 'server') {
+      this.log(`[srv] ${pkt.args.join(' ')}`)
+      return
+    }
+
+    if (pkt.cmd === 'ccqr') {
+      this.summary.quests_completed += 1
+      this.log(`[quest] quest selesai (#${pkt.args[1] || '?'})`)
+      return
+    }
+
+    if (pkt.cmd === 'dropItem') {
+      this.log(`[drop] item drop: ${pkt.args[0] || ''}`)
+      return
+    }
+
+    if (pkt.cmd === 'addGoldExp') {
+      const goldGain = Number(pkt.args[0] || 0)
+      const expGain = Number(pkt.args[1] || 0)
+      if (goldGain > 0) this.summary.gold += goldGain
+      if (expGain > 0) this.summary.exp += expGain
+      if (goldGain > 0 || expGain > 0) {
+        this.log(`[reward] +${goldGain} gold, +${expGain} exp`)
+      }
+      return
+    }
+
+    this.log(`[rx] ${pkt.raw}`)
+  }
+
+  _handleJson(json) {
+    const obj = json?.b?.o || json
+    const cmd = obj?.cmd
+
+    if (cmd === 'loadInventoryBig' || Array.isArray(obj?.items)) {
+      const rawItems = Array.isArray(obj.items) ? obj.items : []
+      this.inventory = rawItems.map(normalizeServerItem)
+      if (obj.iGold !== undefined) this.gold = Number(obj.iGold)
+      if (obj.iCoins !== undefined) this.acs = Number(obj.iCoins)
+      if (Array.isArray(obj.factions)) {
+        this.reputation = obj.factions.map(normalizeFaction)
+      }
+      this.summary.classes = this.inventory
+        .filter((i) => i.type === 'Class')
+        .map((i) => ({ name: i.name, equipped: i.equipped }))
+      this.dirtyInventory = true
+      this.log(`[inv] loaded ${this.inventory.length} items${this.reputation ? `, ${this.reputation.length} factions` : ''}`)
+      return
+    }
+
+    if (cmd === 'moveToArea' && obj?.areaId) {
+      this.roomId = Number(obj.areaId)
+      this.log(`[map] masuk area ${obj.areaName || ''} (roomId=${this.roomId})`)
+      return
+    }
+
+    if (cmd === 'ct' && obj?.p) {
+      // Combat tick summary
+      this.summary.kills += Number(obj.kills || 0)
+      if (obj.died) this.summary.deaths += 1
+      return
+    }
+
+    if (obj?.cmd) {
+      this.log(`[json] cmd=${obj.cmd}`)
+    }
+  }
+
+  async _executeCommands(client) {
+    const cmds = this.commands.length > 0 ? this.commands : [{ type: 'delay', ms: 2000, label: 'Idle' }]
+    let idx = 0
+
+    while (!this.stopping && client.connected) {
+      const cmd = cmds[idx]
+      this.summary.step = idx + 1
+      this.summary.steps = cmds.length
+      this.summary.stage = cmd.label || cmd.type
+
+      if (cmd.type === 'join') {
+        client.sendXt('cmd', this.roomId, 'tfer', this.username, cmd.map || 'battleon-1e99')
+        await sleep(Math.max(400, this.stepDelayMs))
+      } else if (cmd.type === 'move') {
+        client.sendXt('moveToCell', this.roomId, cmd.cell || 'Enter', cmd.pad || 'Spawn')
+        await sleep(250)
+      } else if (cmd.type === 'quest_accept') {
+        client.sendXt('acceptQuest', this.roomId, cmd.quest_id || '0')
+        await sleep(300)
+      } else if (cmd.type === 'quest_complete') {
+        client.sendXt('tryQuestComplete', this.roomId, cmd.quest_id || '0', -1, 'false')
+        await sleep(350)
+      } else if (cmd.type === 'skill' || cmd.type === 'kill' || cmd.type === 'kill_for') {
+        this.actionId += 1
+        const skillIdx = Number(cmd.index || 1)
+        client.sendXt('gar', this.roomId, this.actionId, `a${skillIdx}>m:1`, 'wvz')
+        await sleep(this.stepDelayMs)
+      } else if (cmd.type === 'get_drop') {
+        client.sendXt('getDrop', this.roomId, cmd.item_id || cmd.item || '0')
+        await sleep(250)
+      } else if (cmd.type === 'delay') {
+        await sleep(Math.min(10000, Number(cmd.ms || 500)))
+      } else if (cmd.type === 'goto' && cmd.target && this.labelIndex.has(String(cmd.target))) {
+        idx = this.labelIndex.get(String(cmd.target))
+        this.summary.script_restarts += 1
+        continue
+      }
+
+      idx += 1
+      if (idx >= cmds.length) {
+        if (!this.loopScript) break
+        idx = 0
+        this.summary.script_restarts += 1
+      }
+    }
+  }
+}
