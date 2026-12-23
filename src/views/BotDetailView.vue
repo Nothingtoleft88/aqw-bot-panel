@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { RefreshCw, Play, Square, Search, ArrowLeft, Terminal, Coins, Shield, Package } from 'lucide-vue-next'
 import AppShell from '@/components/AppShell.vue'
+import BotStage from '@/components/BotStage.vue'
 import { apiFetch } from '@/lib/api'
 import { formatDuration, formatNumber } from '@/lib/format'
 
@@ -272,18 +273,20 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <dl class="grid gap-3 sm:grid-cols-3 rounded-md border border-[#5d4c32]/70 bg-black/35 p-3 text-sm">
-            <div>
+          <BotStage :status="bot.status" :stage="summary.stage || ''" />
+
+          <dl class="grid gap-3 sm:grid-cols-3 text-sm">
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 px-3 py-2.5">
               <dt class="text-xs text-[#b8aa97]">Akun</dt>
-              <dd class="font-semibold text-[#f1eadb] truncate">{{ bot.aqw_user }}</dd>
+              <dd class="mt-0.5 font-semibold text-[#f1eadb] truncate">{{ bot.aqw_user }}</dd>
             </div>
-            <div>
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 px-3 py-2.5">
               <dt class="text-xs text-[#b8aa97]">Script</dt>
-              <dd class="font-semibold text-[#f1eadb] truncate">{{ bot.script_name }}</dd>
+              <dd class="mt-0.5 font-semibold text-[#f1eadb] truncate">{{ bot.script_name }}</dd>
             </div>
-            <div>
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 px-3 py-2.5">
               <dt class="text-xs text-[#b8aa97]">Status</dt>
-              <dd class="font-semibold" :class="bot.status === 'running' ? 'text-emerald-400' : 'text-[#b8aa97]'">
+              <dd class="mt-0.5 font-semibold" :class="bot.status === 'running' ? 'text-emerald-400' : 'text-[#b8aa97]'">
                 {{ bot.status }}
               </dd>
             </div>
