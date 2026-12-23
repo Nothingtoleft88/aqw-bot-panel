@@ -353,6 +353,16 @@ function clearUploadedFile() {
   uploadError.value = ''
 }
 
+async function refreshServerList() {
+  try {
+    const res = await apiFetch('/api/servers?refresh=1')
+    servers.value = res.servers || servers.value
+    pushToast(res.live ? 'Jumlah pemain server diperbarui.' : 'Server AQW offline, memakai daftar cadangan.')
+  } catch (err) {
+    pushToast(err.message, 'error')
+  }
+}
+
 async function fetchClasses() {
   const u = formUsername.value.trim()
   const p = formPassword.value
@@ -759,7 +769,17 @@ onBeforeUnmount(() => {
           <!-- Server | Class + Ambil daftar class (2-col matching reference) -->
           <div class="grid gap-3 md:grid-cols-2 items-start">
             <div>
-              <label for="bot-server" class="mb-1 block text-xs text-[#f1eadb]">Server</label>
+              <div class="mb-1 flex items-center justify-between gap-2">
+                <label for="bot-server" class="block text-xs text-[#f1eadb]">Server</label>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 text-[11px] text-[#f9db85] hover:underline cursor-pointer"
+                  @click="refreshServerList"
+                >
+                  <RefreshCw class="h-3 w-3" />
+                  <span>Refresh</span>
+                </button>
+              </div>
               <select id="bot-server" v-model="formServer" class="field-input">
                 <option value="">Otomatis</option>
                 <option
@@ -768,7 +788,7 @@ onBeforeUnmount(() => {
                   :value="srv.name"
                   :disabled="srv.live !== false && srv.count >= srv.max"
                 >
-                  {{ srv.name }} ({{ srv.count }}/{{ srv.max }}){{ srv.muted ? ' · muted' : '' }}{{ srv.member ? ' · member' : '' }}{{ srv.live !== false && srv.count >= srv.max ? ' · penuh' : '' }}
+                  {{ srv.name }}<template v-if="srv.live !== false"> ({{ srv.count }}/{{ srv.max }})</template>{{ srv.muted ? ' · muted' : '' }}{{ srv.member ? ' · member' : '' }}{{ srv.live !== false && srv.count >= srv.max ? ' · penuh' : '' }}
                 </option>
               </select>
             </div>

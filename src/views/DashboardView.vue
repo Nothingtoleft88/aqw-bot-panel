@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
-import { Plus, Play, Square, Trash2, Server, ScrollText, Clock, X } from 'lucide-vue-next'
+import { Plus, Play, Square, Trash2, Server, ScrollText, Clock, X, RefreshCw } from 'lucide-vue-next'
 import AppShell from '@/components/AppShell.vue'
 import BotStage from '@/components/BotStage.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -16,14 +16,40 @@ const error = ref('')
 const engineMode = ref('simulator')
 const showCreateModal = ref(false)
 const newLabel = ref('')
-const newServer = ref('Sepulchure')
+const newServer = ref('')
 const creating = ref(false)
+const servers = ref([])
+const serversLive = ref(false)
+const loadingServers = ref(false)
 let pollTimer = null
 
-const serverOptions = [
-  'Artix', 'Gravelyn', 'Sir Ver', 'Sepulchure', 'Alteon', 'Yorumi',
-  'Twilly', 'Twig', 'Zorbak', 'Galanoth', 'Swordhaven (EU)', 'Safiria', 'Espada',
-]
+function formatServerOption(srv) {
+  let label = srv.name
+  if (srv.live) label += ` (${srv.count}/${srv.max})`
+  if (srv.muted) label += ' · muted'
+  if (srv.member) label += ' · member'
+  if (srv.live && srv.online === false) label += ' · offline'
+  else if (srv.live && srv.count >= srv.max) label += ' · penuh'
+  return label
+}
+
+async function loadServers(force = false) {
+  loadingServers.value = true
+  try {
+    const res = await apiFetch(`/api/servers${force ? '?refresh=1' : ''}`)
+    servers.value = res.servers || []
+    serversLive.value = Boolean(res.live)
+  } catch {
+    // keep previous list
+  } finally {
+    loadingServers.value = false
+  }
+}
+
+function openCreateModal() {
+  showCreateModal.value = true
+  loadServers(false)
+}
 
 function statusLabel(bot) {
   if (bot.status === 'running') return 'Berjalan'
@@ -45,6 +71,7 @@ async function loadBots() {
 
 onMounted(() => {
   loadBots()
+  loadServers(false)
   pollTimer = setInterval(loadBots, 10000)
 })
 
@@ -60,7 +87,7 @@ async function createBot() {
       method: 'POST',
       body: JSON.stringify({
         label: newLabel.value.trim() || `Bot ${bots.value.length + 1}`,
-        server: newServer.value,
+        server: newServer.value || 'Artix',
       }),
     })
     showCreateModal.value = false
@@ -118,7 +145,7 @@ async function removeBot(bot) {
         <button
           type="button"
           class="btn-battle w-full md:w-auto px-4 py-2 text-xs sm:text-sm md:self-end"
-          @click="showCreateModal = true"
+          @click="openCreateModal"
         >
           <Plus class="h-4 w-4" />
           <span>Tambah bot</span>
@@ -134,7 +161,7 @@ async function removeBot(bot) {
       </div>
 
       <EmptyState v-else-if="bots.length === 0">
-        <button type="button" class="btn-battle px-5 py-2 text-sm" @click="showCreateModal = true">
+        <button type="button" class="btn-battle px-5 py-2 text-sm" @click="openCreateModal">
           <Plus class="h-4 w-4" />
           <span>Tambah bot</span>
         </button>
@@ -255,9 +282,31 @@ async function removeBot(bot) {
             />
           </div>
           <div>
-            <label class="mb-1.5 block text-sm font-medium">Server Awal</label>
+            <div class="mb-1.5 flex items-center justify-between gap-2">
+              <label class="block text-sm font-medium">
+                Server Awal
+                <span v-if="serversLive" class="ml-1 text-[11px] font-normal text-emerald-400">• live</span>
+              </label>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 text-[11px] text-[#f9db85] hover:underline cursor-pointer"
+                :disabled="loadingServers"
+                @click="loadServers(true)"
+              >
+                <RefreshCw class="h-3 w-3" :class="{ 'animate-spin': loadingServers }" />
+                <span>Refresh</span>
+              </button>
+            </div>
             <select v-model="newServer" class="field-input">
-              <option v-for="srv in serverOptions" :key="srv" :value="srv">{{ srv }}</option>
+              <option value="">Otomatis</option>
+              <option
+                v-for="srv in servers"
+                :key="srv.name"
+                :value="srv.name"
+                :disabled="srv.live && (srv.online === false || srv.count >= srv.max)"
+              >
+                {{ formatServerOption(srv) }}
+              </option>
             </select>
           </div>
           <div class="flex justify-end gap-2 pt-2">

@@ -47,8 +47,13 @@ async function run() {
   const botId = botsRes.json.bots[0].id
   const detail = await req(`/api/bots/${botId}`, { cookie })
   assert.equal(detail.res.status, 200)
-  assert.equal(detail.json.servers.length, 13, 'expected 13 servers')
+  assert.ok(detail.json.servers.length >= 10, 'expected live AQW server list (>=10 servers)')
   assert.equal(detail.json.categories.length, 15, 'expected 15 inventory categories')
+
+  const serversRes = await req('/api/servers?refresh=1', { cookie })
+  assert.equal(serversRes.res.status, 200)
+  assert.ok(serversRes.json.servers.length >= 10)
+  console.log(`SERVERS_LIVE=${serversRes.json.live} COUNT=${serversRes.json.servers.length}`)
 
   const live = await req(`/api/bots/${botId}/live?after=0`, { cookie })
   assert.equal(live.res.status, 200)

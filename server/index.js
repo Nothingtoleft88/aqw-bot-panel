@@ -4,10 +4,11 @@ import express from 'express'
 import { config, DIST_DIR } from './config.js'
 import { initDatabase } from './db.js'
 import { resumeRunningBotsOnBoot, shutdownAllTimers } from './runner.js'
-import authRoutes from './routes/auth.js'
+import authRoutes, { requireAuth } from './routes/auth.js'
 import botRoutes from './routes/bots.js'
 import scriptRoutes from './routes/scripts.js'
 import characterRoutes from './routes/characters.js'
+import { fetchLiveServers } from './data/servers.js'
 
 initDatabase()
 resumeRunningBotsOnBoot()
@@ -25,6 +26,12 @@ app.use((_req, res, next) => {
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, engine_mode: config.engineMode, uptime: Math.floor(process.uptime()) })
+})
+
+app.get('/api/servers', requireAuth, async (req, res) => {
+  const force = req.query.refresh === '1' || req.query.refresh === 'true'
+  const result = await fetchLiveServers(force)
+  res.json(result)
 })
 
 app.use('/api/auth', authRoutes)

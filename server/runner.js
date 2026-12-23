@@ -1,7 +1,7 @@
 import { db } from './db.js'
 import { config } from './config.js'
 import { decryptSecret } from './crypto.js'
-import { SERVERS } from './data/servers.js'
+import { SERVERS, fetchLiveServers } from './data/servers.js'
 import { BotSession } from '../worker/bot-session.js'
 
 const MAX_LOG_RETENTION = 500
@@ -326,7 +326,9 @@ export async function startBot(botId, options = {}) {
     ? options.inline_commands
     : (script ? parseJsonSafe(script.commands_json, []) : [])
   const scriptName = options.inline_script_name || script?.name || 'No Script'
-  const serverObj = SERVERS.find((s) => s.name === serverName) || SERVERS[0]
+  const { servers: liveServers } = await fetchLiveServers(false)
+  const serverPool = liveServers.length > 0 ? liveServers : SERVERS
+  const serverObj = serverPool.find((s) => s.name === serverName) || serverPool[0]
 
   db.prepare(`
     UPDATE bots

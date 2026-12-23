@@ -2,7 +2,7 @@ import { Router } from 'express'
 import crypto from 'node:crypto'
 import { db } from '../db.js'
 import { config } from '../config.js'
-import { SERVERS } from '../data/servers.js'
+import { SERVERS, fetchLiveServers } from '../data/servers.js'
 import { INVENTORY_CATEGORIES } from '../data/items.js'
 import { buildBotPayload, getLatestRun, requestExternalInventoryRefresh, startBot, stopBot } from '../runner.js'
 import { encryptSecret, decryptSecret } from '../crypto.js'
@@ -150,9 +150,11 @@ router.post('/', (req, res) => {
   res.status(201).json({ bot: buildBotPayload(created) })
 })
 
-router.get('/:id', (req, res) => {
+router.get('/:id', async (req, res) => {
   const bot = getOwnedBot(req.user.id, req.params.id)
   if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+
+  const { servers: liveServers, live: serversLive } = await fetchLiveServers(false)
 
   const scripts = db
     .prepare('SELECT id, name, description, source_format, command_count, commands_json, updated_at FROM scripts WHERE user_id = ? ORDER BY name ASC')
@@ -188,7 +190,8 @@ router.get('/:id', (req, res) => {
 
   res.json({
     bot: buildBotPayload(bot),
-    servers: SERVERS,
+    servers: liveServers,
+    servers_live: serversLive,
     scripts,
     characters,
     categories: INVENTORY_CATEGORIES,
