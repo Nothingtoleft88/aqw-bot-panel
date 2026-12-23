@@ -366,10 +366,11 @@ export async function startBot(botId, options = {}) {
   appendLog(runId, `%xt%zm%getQuests%1%2857%4849%`)
 
   if (config.engineMode === 'external') {
-    const password = character?.password_enc ? decryptSecret(character.password_enc) : ''
-    if (!character || !password) {
-      await stopBot(botId, 'Karakter belum memiliki password di Vault Karakter')
-      throw new Error('Mode external membutuhkan akun karakter dengan password di Profil → Vault Karakter.')
+    const password = options.direct_password || (character?.password_enc ? decryptSecret(character.password_enc) : '')
+    const username = options.direct_username || character?.username || ''
+    if (!username || !password) {
+      await stopBot(botId, 'Username dan password AQW wajib diisi')
+      throw new Error('Isi Username & Password AQW di form Start (atau simpan di Vault Karakter).')
     }
     try {
       await notifyExternalWorker('start', {
@@ -378,7 +379,7 @@ export async function startBot(botId, options = {}) {
         server: serverObj,
         script_name: scriptName,
         commands,
-        username: character.username,
+        username,
         password,
         loop_script: Boolean(loopScript),
         auto_reconnect: Boolean(autoReconnect),

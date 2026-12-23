@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import express from 'express'
 import { BotSession } from './bot-session.js'
+import { fetchAqwCharacterSnapshot } from './fetch-classes.js'
 
 const PORT = Number.parseInt(process.env.WORKER_PORT || '3200', 10)
 const HOST = process.env.WORKER_HOST || '127.0.0.1'
@@ -68,6 +69,24 @@ app.post('/stop', verifyBearer, async (req, res) => {
     sessions.delete(botId)
   }
   res.json({ ok: true, bot_id: botId, stopped: Boolean(session) })
+})
+
+app.post('/fetch-classes', verifyBearer, async (req, res) => {
+  const { username, password, server } = req.body || {}
+  if (!username || !password) {
+    return res.status(400).json({ error: 'Isi username dan password AQW dulu.' })
+  }
+  try {
+    const snapshot = await fetchAqwCharacterSnapshot({
+      username: String(username).trim(),
+      password: String(password),
+      preferredServer: String(server || ''),
+      loginUrl: AQW_LOGIN_URL,
+    })
+    res.json(snapshot)
+  } catch (err) {
+    res.status(502).json({ error: err.message })
+  }
 })
 
 app.post('/refresh-inventory', verifyBearer, (req, res) => {

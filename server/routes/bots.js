@@ -5,6 +5,8 @@ import { config } from '../config.js'
 import { SERVERS } from '../data/servers.js'
 import { INVENTORY_CATEGORIES } from '../data/items.js'
 import { buildBotPayload, getLatestRun, requestExternalInventoryRefresh, startBot, stopBot } from '../runner.js'
+import { encryptSecret, decryptSecret } from '../crypto.js'
+import { fetchAqwCharacterSnapshot } from '../../worker/fetch-classes.js'
 import { parseGbot } from '../gbot.js'
 import { requireAuth } from './auth.js'
 
@@ -224,23 +226,146 @@ router.delete('/:id', async (req, res) => {
   res.json({ ok: true })
 })
 
-router.post('/:id/classes', (req, res) => {
+function upsertCharacterFromSnapshot(userId, snapshot, plainPassword = '', saveToVault = false) {
+  const now = new Date().toISOString()
+  const existing = db
+    .prepare('SELECT * FROM characters WHERE user_id = ? AND lower(username) = lower(?)')
+    .get(userId, snapshot.username)
+
+  const itemsJson = JSON.stringify(snapshot.items || [])
+  const repJson = snapshot.reputation ? JSON.stringify(snapshot.reputation) : (existing?.reputation_json || '[]')
+  const gold = snapshot.gold !== null && snapshot.gold !== undefined ? Number(snapshot.gold) : (existing?.gold || 0)
+  const acs = snapshot.acs !== null && snapshot.acs !== undefined ? Number(snapshot.acs) : (existing?.acs || 0)
+
+  if (existing) {
+    const passEnc = saveToVault && plainPassword ? encryptSecret(plainPassword) : existing.password_enc
+    db.prepare(`
+      UPDATE characters
+      SET username = ?, password_enc = ?, gold = ?, acs = ?, inventory_json = ?, reputation_json = ?, updated_at = ?
+      WHERE id = ?
+    `).run(snapshot.username, passEnc, gold, acs, itemsJson, repJson, now, existing.id)
+    return existing.id
+  }
+
+  const info = db
+    .prepare(`
+      INSERT INTO characters (user_id, username, password_enc, note, gold, acs, inventory_json, reputation_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(
+      userId,
+      snapshot.username,
+      saveToVault && plainPassword ? encryptSecret(plainPassword) : '',
+      'Sinkron otomatis dari AQW',
+      gold,
+      acs,
+      itemsJson,
+      repJson,
+      now,
+      now,
+    )
+  return Number(info.lastInsertRowid)
+}
+
+router.post('/:id/classes', async (req, res) => {
   const bot = getOwnedBot(req.user.id, req.params.id)
   if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+
+  const rawUser = String(req.body?.username || '').trim()
+  const rawPass = String(req.body?.password || '')
+  const server = String(req.body?.server || bot.server || '')
+  const saveToVault = Boolean(req.body?.save_to_vault)
+
+  // If username & password are provided directly, do a real live fetch from AQW!
+  if (rawUser && rawPass) {
+    try {
+      let snapshot
+      if (config.engineMode === 'external' && config.externalWorkerUrl) {
+        const wRes = await fetch(`${config.externalWorkerUrl.replace(/\/$/, '')}/fetch-classes`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(config.externalWorkerToken ? { Authorization: `Bearer ${config.externalWorkerToken}` } : {}),
+          },
+          body: JSON.stringify({ username: rawUser, password: rawPass, server }),
+          signal: AbortSignal.timeout(30000),
+        })
+        const wData = await wRes.json().catch(() => ({}))
+        if (!wRes.ok) throw new Error(wData?.error || `Worker fetch-classes error (${wRes.status})`)
+        snapshot = wData
+      } else {
+        snapshot = await fetchAqwCharacterSnapshot({
+          username: rawUser,
+          password: rawPass,
+          preferredServer: server,
+        })
+      }
+
+      const charId = upsertCharacterFromSnapshot(req.user.id, snapshot, rawPass, saveToVault)
+      db.prepare('UPDATE bots SET character_id = ?, updated_at = ? WHERE id = ?').run(
+        charId,
+        new Date().toISOString(),
+        bot.id,
+      )
+      return res.json({
+        live: true,
+        character_id: charId,
+        username: snapshot.username,
+        server: snapshot.server,
+        gold: snapshot.gold,
+        acs: snapshot.acs,
+        items_count: snapshot.items?.length || 0,
+        classes: snapshot.classes || [],
+      })
+    } catch (err) {
+      return res.status(502).json({ error: `Gagal login/ambil class dari AQW: ${err.message}` })
+    }
+  }
+
+  // Otherwise fallback to cached classes from saved character
   const characterId = req.body?.character_id ? Number(req.body.character_id) : bot.character_id
   const character = characterId
     ? db
-        .prepare('SELECT id, username, inventory_json FROM characters WHERE id = ? AND user_id = ?')
+        .prepare('SELECT id, username, password_enc, inventory_json FROM characters WHERE id = ? AND user_id = ?')
         .get(characterId, req.user.id)
     : null
   if (!character) {
-    return res.status(400).json({ error: 'Pilih akun karakter dulu.' })
+    return res.status(400).json({ error: 'Isi username dan password AQW dulu.' })
   }
+
+  // If saved character has a real encrypted password in external mode, offer live refresh via worker
+  const savedPass = character.password_enc ? decryptSecret(character.password_enc) : ''
+  if (savedPass && savedPass !== 'placeholder-not-real' && config.engineMode === 'external' && config.externalWorkerUrl) {
+    try {
+      const wRes = await fetch(`${config.externalWorkerUrl.replace(/\/$/, '')}/fetch-classes`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(config.externalWorkerToken ? { Authorization: `Bearer ${config.externalWorkerToken}` } : {}),
+        },
+        body: JSON.stringify({ username: character.username, password: savedPass, server }),
+        signal: AbortSignal.timeout(30000),
+      })
+      const wData = await wRes.json().catch(() => ({}))
+      if (wRes.ok) {
+        upsertCharacterFromSnapshot(req.user.id, wData, savedPass, false)
+        return res.json({
+          live: true,
+          character_id: character.id,
+          username: wData.username,
+          classes: wData.classes || [],
+        })
+      }
+    } catch {
+      // fall through to cached
+    }
+  }
+
   const inv = parseJsonSafe(character.inventory_json, [])
   const classes = inv
     .filter((i) => i.type === 'Class')
     .map((i) => ({ name: i.name, equipped: Boolean(i.equipped), rank: i.quantity || 1 }))
-  res.json({ username: character.username, classes })
+  res.json({ live: false, character_id: character.id, username: character.username, classes })
 })
 
 router.post('/:id/start', async (req, res) => {
@@ -248,7 +373,36 @@ router.post('/:id/start', async (req, res) => {
   if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
 
   const scriptId = req.body?.script_id !== undefined ? (req.body.script_id ? Number(req.body.script_id) : null) : bot.script_id
-  const characterId = req.body?.character_id !== undefined ? (req.body.character_id ? Number(req.body.character_id) : null) : bot.character_id
+  let characterId = req.body?.character_id !== undefined ? (req.body.character_id ? Number(req.body.character_id) : null) : bot.character_id
+  const rawUser = String(req.body?.username || '').trim()
+  const rawPass = String(req.body?.password || '')
+  const saveToVault = Boolean(req.body?.save_to_vault)
+
+  if (rawUser) {
+    const existing = db
+      .prepare('SELECT * FROM characters WHERE user_id = ? AND lower(username) = lower(?)')
+      .get(req.user.id, rawUser)
+    const now = new Date().toISOString()
+    if (existing) {
+      if (saveToVault && rawPass) {
+        db.prepare('UPDATE characters SET password_enc = ?, updated_at = ? WHERE id = ?').run(
+          encryptSecret(rawPass),
+          now,
+          existing.id,
+        )
+      }
+      characterId = existing.id
+    } else {
+      const info = db
+        .prepare(`
+          INSERT INTO characters (user_id, username, password_enc, note, gold, acs, inventory_json, reputation_json, created_at, updated_at)
+          VALUES (?, ?, ?, 'Dari form Start', 0, 0, '[]', '[]', ?, ?)
+        `)
+        .run(req.user.id, rawUser, saveToVault && rawPass ? encryptSecret(rawPass) : '', now, now)
+      characterId = Number(info.lastInsertRowid)
+    }
+  }
+
   if (scriptId && !db.prepare('SELECT id FROM scripts WHERE id = ? AND user_id = ?').get(scriptId, req.user.id)) {
     return res.status(400).json({ error: 'Script tidak ditemukan.' })
   }
@@ -275,6 +429,8 @@ router.post('/:id/start', async (req, res) => {
       inline_commands: inlineCommands,
       inline_script_name: inlineScriptName,
       character_id: characterId,
+      direct_username: rawUser,
+      direct_password: rawPass,
       auto_reconnect: req.body?.auto_reconnect,
       loop_script: req.body?.loop_script,
       allow_sell: req.body?.allow_sell,

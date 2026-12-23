@@ -49,6 +49,9 @@ const scriptSearch = ref('')
 const formServer = ref('')
 const formScriptId = ref(null)
 const formCharacterId = ref(null)
+const formUsername = ref('')
+const formPassword = ref('')
+const formSaveToVault = ref(false)
 const formClass = ref('')
 const formStopItem = ref('')
 const formStopQty = ref(1)
@@ -95,7 +98,11 @@ const filteredScripts = computed(() => {
 })
 
 const selectedCharacter = computed(() =>
-  characters.value.find((c) => c.id === formCharacterId.value) || null,
+  characters.value.find(
+    (c) =>
+      c.id === formCharacterId.value ||
+      (formUsername.value.trim() && c.username.toLowerCase() === formUsername.value.trim().toLowerCase()),
+  ) || null,
 )
 
 const availableClasses = computed(() => {
@@ -105,6 +112,7 @@ const availableClasses = computed(() => {
 
 const canStart = computed(() => {
   if (busy.value || checkingFile.value) return false
+  if (bot.value?.engine_mode === 'external' && !formUsername.value.trim()) return false
   if (scriptMode.value === 'file') return Boolean(uploadedFileRaw.value && uploadedInfo.value && !uploadError.value)
   return Boolean(formScriptId.value)
 })
@@ -183,6 +191,9 @@ function syncFormFromBot(b) {
   formServer.value = b.server || ''
   formScriptId.value = b.script_id || scripts.value[0]?.id || null
   formCharacterId.value = b.character_id || characters.value[0]?.id || null
+  const linked = characters.value.find((c) => c.id === formCharacterId.value)
+  formUsername.value = linked?.username || (b.aqw_user && b.aqw_user !== '-' ? b.aqw_user : '')
+  formPassword.value = ''
   formClass.value = b.selected_class || ''
   formStopItem.value = b.stop_item || ''
   formStopQty.value = Number(b.stop_qty || 1)
@@ -192,12 +203,19 @@ function syncFormFromBot(b) {
   if (scripts.value.length === 0) scriptMode.value = 'file'
 }
 
-watch(formCharacterId, () => {
+watch(formCharacterId, (val) => {
+  const ch = characters.value.find((c) => c.id === val)
+  if (ch) formUsername.value = ch.username
   fetchedClasses.value = null
   classMsg.value = ''
   if (formClass.value && !availableClasses.value.some((c) => c.name === formClass.value)) {
     formClass.value = ''
   }
+})
+
+watch(formUsername, () => {
+  fetchedClasses.value = null
+  classMsg.value = ''
 })
 
 function scheduleNextPoll() {
@@ -336,26 +354,59 @@ function clearUploadedFile() {
 }
 
 async function fetchClasses() {
-  if (!formCharacterId.value) {
-    classMsg.value = 'Pilih akun karakter dulu.'
-    return
+  const u = formUsername.value.trim()
+  const p = formPassword.value
+  if (!u || !p) {
+    if (!formCharacterId.value) {
+      classMsg.value = 'Isi username dan password AQW dulu.'
+      return
+    }
+    classMsg.value = 'Isi password AQW untuk narik class asli terbaru dari server.'
   }
+
   fetchingClasses.value = true
-  classMsg.value = ''
+  classMsg.value = u && p ? 'Login sebentar ke AQW untuk membaca class (10–30 detik)...' : 'Membaca cache...'
   try {
     const res = await apiFetch(`/api/bots/${botId.value}/classes`, {
       method: 'POST',
-      body: JSON.stringify({ character_id: formCharacterId.value }),
+      body: JSON.stringify({
+        character_id: formCharacterId.value,
+        username: u,
+        password: p,
+        server: formServer.value,
+        save_to_vault: formSaveToVault.value,
+      }),
     })
     fetchedClasses.value = res.classes || []
-    classMsg.value =
-      fetchedClasses.value.length > 0
-        ? `${fetchedClasses.value.length} class ditemukan.`
-        : 'Karakter ini belum punya class di inventory.'
+    if (res.live) {
+      pushToast(`Sinkron AQW berhasil: ${fetchedClasses.value.length} class & ${res.items_count || 0} item.`)
+      classMsg.value =
+        fetchedClasses.value.length > 0
+          ? `${fetchedClasses.value.length} class asli ditemukan dari ${res.username} (${res.server}).`
+          : 'Karakter ini belum punya class di inventory.'
+      await Promise.all([loadInventory(false), loadInitialCharacters()])
+      formCharacterId.value = res.character_id
+    } else {
+      classMsg.value =
+        fetchedClasses.value.length > 0
+          ? `${fetchedClasses.value.length} class (cache lokal). Isi password AQW untuk ambil data asli.`
+          : 'Karakter ini belum punya class di cache.'
+    }
   } catch (err) {
     classMsg.value = err.message
+    pushToast(err.message, 'error')
   } finally {
     fetchingClasses.value = false
+  }
+}
+
+async function loadInitialCharacters() {
+  try {
+    const res = await apiFetch(`/api/bots/${botId.value}`)
+    characters.value = res.characters || []
+    bot.value = res.bot
+  } catch {
+    // ignore
   }
 }
 
@@ -366,6 +417,9 @@ async function start() {
     const body = {
       server: formServer.value || '',
       character_id: formCharacterId.value,
+      username: formUsername.value.trim(),
+      password: formPassword.value,
+      save_to_vault: formSaveToVault.value,
       selected_class: formClass.value,
       stop_item: formStopItem.value.trim(),
       stop_qty: Math.max(1, Number(formStopQty.value) || 1),
@@ -385,6 +439,7 @@ async function start() {
       body: JSON.stringify(body),
     })
     bot.value = res.bot
+    formPassword.value = ''
     pushToast(`${bot.value.label} dimulai.`)
     await pollLive(true)
     scheduleNextPoll()
@@ -523,38 +578,36 @@ onBeforeUnmount(() => {
 
           <!-- Script Picker -->
           <div class="space-y-2.5">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <label class="text-sm font-medium text-[#f1eadb]">Script</label>
-              <div class="inline-flex rounded-md border border-[#5d4c32] bg-[#130f0c] p-0.5 text-xs">
-                <button
-                  type="button"
-                  class="rounded px-3 py-1 font-semibold cursor-pointer"
-                  :aria-pressed="scriptMode === 'saved'"
-                  :class="scriptMode === 'saved' ? 'bg-[#e6b333] text-[#1c120c]' : 'text-[#b8aa97] hover:text-[#f1eadb]'"
-                  @click="scriptMode = 'saved'"
-                >
-                  Template
-                </button>
-                <button
-                  type="button"
-                  class="rounded px-3 py-1 font-semibold cursor-pointer"
-                  :aria-pressed="scriptMode === 'file'"
-                  :class="scriptMode === 'file' ? 'bg-[#e6b333] text-[#1c120c]' : 'text-[#b8aa97] hover:text-[#f1eadb]'"
-                  @click="scriptMode = 'file'"
-                >
-                  File dari komputer
-                </button>
-              </div>
+            <label class="block text-sm font-medium text-[#f1eadb]">Script</label>
+            <div class="grid grid-cols-2 rounded-md border border-[#5d4c32] bg-[#130f0c] p-0.5 text-xs">
+              <button
+                type="button"
+                class="rounded px-3 py-2 font-semibold cursor-pointer transition-colors"
+                :aria-pressed="scriptMode === 'saved'"
+                :class="scriptMode === 'saved' ? 'bg-[#e6b333] text-[#1c120c]' : 'text-[#b8aa97] hover:text-[#f1eadb]'"
+                @click="scriptMode = 'saved'"
+              >
+                Template
+              </button>
+              <button
+                type="button"
+                class="rounded px-3 py-2 font-semibold cursor-pointer transition-colors"
+                :aria-pressed="scriptMode === 'file'"
+                :class="scriptMode === 'file' ? 'bg-[#e6b333] text-[#1c120c]' : 'text-[#b8aa97] hover:text-[#f1eadb]'"
+                @click="scriptMode = 'file'"
+              >
+                File dari komputer
+              </button>
             </div>
 
             <!-- Template mode -->
             <div v-if="scriptMode === 'saved'" class="space-y-2">
-              <div v-if="scripts.length > 5" class="relative">
+              <div class="relative">
                 <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#b8aa97] pointer-events-none" />
                 <input
                   v-model="scriptSearch"
                   type="text"
-                  class="field-input pl-8 pr-8 py-1.5 text-xs"
+                  class="field-input pl-8 pr-8 py-2 text-xs"
                   placeholder="Cari script"
                 />
                 <button
@@ -568,24 +621,24 @@ onBeforeUnmount(() => {
                 </button>
               </div>
 
-              <div class="max-h-56 overflow-auto rounded-md border border-[#5d4c32]/70 bg-black/35 p-1.5 space-y-1">
+              <div class="max-h-56 overflow-auto rounded-md border border-[#5d4c32]/70 bg-black/35 p-1.5 space-y-1.5">
                 <button
                   v-for="sc in filteredScripts"
                   :key="sc.id"
                   type="button"
-                  class="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-left text-xs transition-colors cursor-pointer"
+                  class="flex w-full items-center justify-between gap-3 rounded px-3 py-2 text-left text-xs transition-colors cursor-pointer"
                   :class="
                     formScriptId === sc.id
                       ? 'bg-[#3c3120] border border-[#e6b333]/80 text-[#f9db85]'
-                      : 'border border-transparent text-[#f1eadb] hover:bg-[#1f1914]'
+                      : 'border border-[#5d4c32]/40 bg-[#130f0c]/60 text-[#f1eadb] hover:bg-[#1f1914]'
                   "
                   @click="formScriptId = sc.id"
                 >
-                  <div class="min-w-0">
-                    <div class="font-semibold truncate">{{ sc.name }}</div>
-                    <div class="text-[11px] text-[#b8aa97]">{{ sc.command_count }} command</div>
-                  </div>
-                  <Check v-if="formScriptId === sc.id" class="h-4 w-4 shrink-0 text-[#e6b333]" />
+                  <span class="font-medium truncate">{{ sc.name }}</span>
+                  <span class="shrink-0 inline-flex items-center gap-1.5 text-[11px] text-[#b8aa97]">
+                    <span>{{ sc.command_count }} command</span>
+                    <Check v-if="formScriptId === sc.id" class="h-3.5 w-3.5 text-[#e6b333]" />
+                  </span>
                 </button>
                 <p v-if="filteredScripts.length === 0" class="p-4 text-center text-xs text-[#b8aa97]">
                   {{ scripts.length === 0 ? 'Belum ada template. Pakai file dari komputer.' : 'Tidak ada script yang cocok.' }}
@@ -643,23 +696,72 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- Account, Server, Class -->
-          <div class="grid gap-3 md:grid-cols-2">
-            <div>
-              <label for="bot-char" class="mb-1 block text-xs text-[#b8aa97]">Akun Karakter (Vault Terenkripsi)</label>
-              <select id="bot-char" v-model="formCharacterId" class="field-input">
-                <option :value="null">— Akun lokal default —</option>
+          <!-- Mode notice when simulator -->
+          <div
+            v-if="bot.engine_mode === 'simulator'"
+            class="rounded-md border border-amber-600/60 bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed"
+          >
+            Saat ini panel berjalan di mode <strong>simulator</strong> (data contoh <code>ShadowKnight_ID</code> hanya punya 4 class).
+            Isi <strong>Username AQW</strong> &amp; <strong>Password AQW</strong> asli di bawah lalu tekan <strong>Ambil daftar class</strong> untuk menarik class &amp; inventory asli dari server AQW.
+            Untuk menjalankan bot socket penuh, aktifkan <code>ENGINE_MODE=external</code> di <code>.env</code> dan jalankan <code>npm run worker</code>.
+          </div>
+
+          <!-- Account Login (Direct AQW Username & Password + Optional Vault) -->
+          <div class="space-y-3 rounded-md border border-[#5d4c32]/70 bg-black/30 p-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-semibold uppercase tracking-wider text-[#f9db85]">Login Akun AQW</span>
+              <select
+                v-if="characters.length > 0"
+                v-model="formCharacterId"
+                class="rounded border border-[#5d4c32] bg-[#130f0c] px-2.5 py-1 text-xs text-[#f1eadb]"
+                aria-label="Pilih dari Vault"
+              >
+                <option :value="null">Isi manual…</option>
                 <option v-for="ch in characters" :key="ch.id" :value="ch.id">
-                  {{ ch.username }}
+                  Vault: {{ ch.username }}
                 </option>
               </select>
-              <router-link to="/settings/profile" class="mt-1 inline-block text-[11px] text-[#f9db85] hover:underline">
-                Tambah / kelola password di Vault Karakter →
-              </router-link>
             </div>
 
+            <div class="grid gap-3 md:grid-cols-2">
+              <div>
+                <label for="aqw-username" class="mb-1 block text-xs text-[#b8aa97]">Username AQW</label>
+                <input
+                  id="aqw-username"
+                  v-model="formUsername"
+                  type="text"
+                  class="field-input"
+                  placeholder="NamaKarakterAQW"
+                  autocomplete="off"
+                />
+              </div>
+
+              <div>
+                <label for="aqw-password" class="mb-1 block text-xs text-[#b8aa97]">Password AQW</label>
+                <input
+                  id="aqw-password"
+                  v-model="formPassword"
+                  type="password"
+                  class="field-input"
+                  placeholder="••••••••"
+                  autocomplete="new-password"
+                />
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#b8aa97]">
+              <label class="inline-flex items-center gap-2 cursor-pointer">
+                <input v-model="formSaveToVault" type="checkbox" class="accent-[#e6b333]" />
+                <span>Simpan password terenkripsi ke Vault Karakter lokal</span>
+              </label>
+              <span v-if="!formSaveToVault">Password tidak disimpan; dikosongkan setelah bot dimulai.</span>
+            </div>
+          </div>
+
+          <!-- Server | Class + Ambil daftar class (2-col matching reference) -->
+          <div class="grid gap-3 md:grid-cols-2 items-start">
             <div>
-              <label for="bot-server" class="mb-1 block text-xs text-[#b8aa97]">Server ({{ servers.length }})</label>
+              <label for="bot-server" class="mb-1 block text-xs text-[#f1eadb]">Server</label>
               <select id="bot-server" v-model="formServer" class="field-input">
                 <option value="">Otomatis</option>
                 <option
@@ -672,56 +774,57 @@ onBeforeUnmount(() => {
                 </option>
               </select>
             </div>
-          </div>
 
-          <div class="grid gap-3 md:grid-cols-2 items-end">
             <div>
-              <label for="bot-class" class="mb-1 block text-xs text-[#b8aa97]">Class</label>
-              <select id="bot-class" v-model="formClass" class="field-input">
-                <option value="">Tidak diganti</option>
-                <option v-for="c in availableClasses" :key="c.name" :value="c.name">
-                  {{ c.name }}{{ c.equipped ? ' · dipakai' : '' }}
-                </option>
-              </select>
-            </div>
-            <div class="flex flex-col gap-1">
-              <button
-                type="button"
-                class="btn-outline px-3 py-2 text-xs self-start"
-                :disabled="fetchingClasses"
-                @click="fetchClasses"
-              >
-                <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': fetchingClasses }" />
-                <span>{{ fetchingClasses ? 'Mengambil...' : 'Ambil daftar class' }}</span>
-              </button>
-              <p v-if="classMsg" class="text-[11px] text-[#f9db85]">{{ classMsg }}</p>
+              <label for="bot-class" class="mb-1 block text-xs text-[#f1eadb]">Class</label>
+              <div class="flex items-center gap-2">
+                <select id="bot-class" v-model="formClass" class="field-input flex-1 min-w-0">
+                  <option value="">Tidak diganti</option>
+                  <option v-for="c in availableClasses" :key="c.name" :value="c.name">
+                    {{ c.name }}{{ c.equipped ? ' · dipakai' : '' }}
+                  </option>
+                </select>
+                <button
+                  type="button"
+                  class="btn-outline shrink-0 px-3 py-2 text-xs whitespace-nowrap"
+                  :disabled="fetchingClasses"
+                  @click="fetchClasses"
+                >
+                  <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': fetchingClasses }" />
+                  <span>{{ fetchingClasses ? 'Mengambil...' : 'Ambil daftar class' }}</span>
+                </button>
+              </div>
+              <p v-if="classMsg" class="mt-1 text-[11px] text-[#f9db85]">{{ classMsg }}</p>
+              <p v-else class="mt-1 text-[11px] text-[#b8aa97]">
+                Isi username dan password AQW dulu. Script yang mengganti class sendiri tetap memakai pilihannya.
+              </p>
             </div>
           </div>
-          <p class="-mt-3 text-[11px] text-[#b8aa97]">
-            Daftar dari sesi bot terakhir. Script yang mengganti class sendiri tetap memakai pilihannya.
-          </p>
 
           <!-- Stop Condition -->
-          <div class="grid gap-3 sm:grid-cols-4">
-            <div class="sm:col-span-3">
-              <label for="stop-item" class="mb-1 block text-xs text-[#b8aa97]">Stop setelah dapat item</label>
-              <input
-                id="stop-item"
-                v-model="formStopItem"
-                type="text"
-                class="field-input"
-                placeholder="opsional (mis. Legion Token)"
-              />
-            </div>
-            <div>
-              <label for="stop-qty" class="mb-1 block text-xs text-[#b8aa97]">Jumlah</label>
-              <input
-                id="stop-qty"
-                v-model.number="formStopQty"
-                type="number"
-                min="1"
-                class="field-input"
-              />
+          <div class="grid gap-3 md:grid-cols-2">
+            <div class="grid grid-cols-3 gap-2">
+              <div class="col-span-2">
+                <label for="stop-item" class="mb-1 block text-xs text-[#f1eadb]">Stop setelah dapat item</label>
+                <input
+                  id="stop-item"
+                  v-model="formStopItem"
+                  type="text"
+                  class="field-input"
+                  placeholder="opsional"
+                />
+              </div>
+              <div>
+                <label for="stop-qty" class="mb-1 block text-xs text-[#f1eadb]">Jumlah</label>
+                <input
+                  id="stop-qty"
+                  v-model.number="formStopQty"
+                  type="number"
+                  min="1"
+                  class="field-input"
+                  placeholder="1"
+                />
+              </div>
             </div>
           </div>
 

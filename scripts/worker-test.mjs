@@ -14,13 +14,13 @@ const WORKER_PORT = 3299
 const MOCK_API_PORT = 3399
 
 const receivedXt = []
-let sfsBuffer = ''
 let mockSocketRef = null
 
 function startMockSfs() {
   return new Promise((resolve) => {
     const server = net.createServer((socket) => {
       mockSocketRef = socket
+      let sfsBuffer = ''
       socket.setEncoding('utf8')
       socket.on('data', (chunk) => {
         sfsBuffer += chunk
@@ -213,6 +213,18 @@ async function run() {
     }, cookie)
     assert.equal(bot.res.status, 201)
     const botId = bot.json.bot.id
+
+    const fetchRes = await api(`/api/bots/${botId}/classes`, {
+      method: 'POST',
+      body: JSON.stringify({
+        username: 'MockHero',
+        password: TEST_GAME_PASSWORD,
+        server: 'Sepulchure',
+      }),
+    }, cookie)
+    assert.equal(fetchRes.res.status, 200, JSON.stringify(fetchRes.json))
+    assert.equal(fetchRes.json.live, true, 'expected live class fetch')
+    assert.equal(fetchRes.json.classes.length, 1, 'expected 1 class from mock SFS')
 
     const start = await api(`/api/bots/${botId}/start`, { method: 'POST', body: '{}' }, cookie)
     assert.equal(start.res.status, 200, JSON.stringify(start.json))
