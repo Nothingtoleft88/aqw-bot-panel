@@ -148,7 +148,8 @@ export class SmartFoxClient extends EventEmitter {
       try {
         const json = JSON.parse(frame)
         this.emit('json', json)
-      } catch {
+      } catch (err) {
+        this.emit('json_error', { len: frame.length, message: err.message })
         this.emit('unknown', frame)
       }
       return

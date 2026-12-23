@@ -50,6 +50,14 @@ function normalizeFaction(raw) {
   }
 }
 
+function extractItemsList(obj) {
+  if (Array.isArray(obj?.items)) return obj.items
+  if (obj?.items && typeof obj.items === 'object') return Object.values(obj.items)
+  if (Array.isArray(obj?.o?.items)) return obj.o.items
+  if (Array.isArray(obj?.data?.items)) return obj.data.items
+  return null
+}
+
 /**
  * Briefly logs into AQW via HTTP + SmartFoxServer 1.x TCP, fetches inventory/classes/factions,
  * and disconnects immediately. Never logs or returns the password or session token.
@@ -59,7 +67,7 @@ export async function fetchAqwCharacterSnapshot({
   password,
   preferredServer = '',
   loginUrl,
-  timeoutMs = 25000,
+  timeoutMs = 28000,
 }) {
   const auth = await aqwHttpLogin({
     username,
@@ -79,27 +87,52 @@ export async function fetchAqwCharacterSnapshot({
   return new Promise((resolve, reject) => {
     let done = false
     let userId = auth.userId
+    let roomId = 1
     let stage = `tcp_connecting:${chosen.name}`
     let loginSent = false
-    const rxTags = []
+    let invSentCount = 0
+    let retryTimer = null
+    let gold = null
+    let acs = null
+    let factions = null
+    const seenCmds = new Set()
+    const rxLog = []
 
-    const trackRx = (tag) => {
-      rxTags.push(tag)
-      if (rxTags.length > 6) rxTags.shift()
+    const track = (tag) => {
+      seenCmds.add(tag)
+      rxLog.push(tag)
+      if (rxLog.length > 10) rxLog.shift()
+    }
+
+    const requestInventory = (reason) => {
+      if (done || invSentCount >= 3) return
+      invSentCount += 1
+      stage = `retrieveInventory_sent#${invSentCount}(${reason},r=${roomId},u=${userId ? 'ok' : 'empty'})`
+      if (userId) {
+        client.sendXt('retrieveInventory', roomId, userId)
+        client.sendXt('retrieveUserData', roomId, userId)
+      } else {
+        client.sendXt('retrieveInventory', roomId)
+      }
     }
 
     const finish = (err, data) => {
       if (done) return
       done = true
       clearTimeout(timer)
+      if (retryTimer) clearTimeout(retryTimer)
       client.destroy()
       if (err) reject(err)
       else resolve(data)
     }
 
     const timer = setTimeout(() => {
-      const seen = rxTags.length ? ` | rx=[${rxTags.join(', ')}]` : ''
-      finish(new Error(`Timeout pada tahap [${stage}] saat membaca inventory/class dari ${chosen.name}.${seen}`))
+      const cmds = Array.from(seenCmds).slice(0, 14).join(', ')
+      finish(
+        new Error(
+          `Timeout pada tahap [${stage}] di ${chosen.name}. cmd=[${cmds}] | tail=[${rxLog.join(', ')}]`,
+        ),
+      )
     }, timeoutMs)
 
     client.on('connected', () => {
@@ -107,8 +140,7 @@ export async function fetchAqwCharacterSnapshot({
     })
 
     client.on('apiOK', () => {
-      stage = 'apiOK_sending_login'
-      trackRx('apiOK')
+      track('apiOK')
       if (!loginSent) {
         loginSent = true
         client.sendLogin(auth.username, auth.token)
@@ -117,7 +149,7 @@ export async function fetchAqwCharacterSnapshot({
     })
 
     client.on('rndK', () => {
-      trackRx('rndK')
+      track('rndK')
       if (!loginSent) {
         loginSent = true
         client.sendLogin(auth.username, auth.token)
@@ -129,8 +161,18 @@ export async function fetchAqwCharacterSnapshot({
       finish(new Error('Server menolak versi client (apiKO). Sesuaikan SFS_VERSION di .env.'))
     })
 
+    client.on('joinOK', ({ roomId: joinedRoom }) => {
+      roomId = joinedRoom || roomId
+      track(`joinOK:${roomId}`)
+      requestInventory('joinOK')
+    })
+
+    client.on('json_error', ({ len, message }) => {
+      track(`json_err(${len}):${message.slice(0, 24)}`)
+    })
+
     client.on('xt', (pkt) => {
-      trackRx(`xt:${pkt.cmd}`)
+      track(`xt:${pkt.cmd}`)
       if (pkt.cmd === 'loginResponse') {
         const ok = pkt.args[0] === 'true' || pkt.args[0] === '1'
         if (!ok) {
@@ -138,36 +180,63 @@ export async function fetchAqwCharacterSnapshot({
           finish(new Error(reason || 'loginResponse ditolak server AQW.'))
           return
         }
-        stage = 'loginResponse_ok_sending_firstJoin'
         if (pkt.args[1] && pkt.args[1] !== '-1') userId = pkt.args[1]
+        stage = 'loginResponse_ok_sending_firstJoin'
         client.sendXt('firstJoin', 1)
-        setTimeout(() => {
-          if (done) return
-          stage = 'retrieveInventory_sent'
-          client.sendXt('retrieveInventory', 1, userId)
-        }, 450)
+
+        // Fallback triggers if joinOK/moveToArea hasn't fired retrieveInventory yet
+        retryTimer = setTimeout(() => {
+          if (!done && invSentCount === 0) requestInventory('fallback_1.5s')
+          retryTimer = setTimeout(() => {
+            if (!done && invSentCount < 2) requestInventory('retry_4.5s')
+            retryTimer = setTimeout(() => {
+              if (!done && invSentCount < 3) {
+                roomId = -1
+                requestInventory('retry_r-1')
+              }
+            }, 4000)
+          }, 3000)
+        }, 1500)
       }
     })
 
     client.on('json', (json) => {
       const obj = json?.b?.o || json
       const cmd = obj?.cmd || 'unknown'
-      trackRx(`json:${cmd}`)
-      if (cmd === 'loadInventoryBig' || Array.isArray(obj?.items)) {
-        const rawItems = Array.isArray(obj.items) ? obj.items : []
-        const items = rawItems.map(normalizeItem)
+      track(`json:${cmd}`)
+
+      if (cmd === 'moveToArea') {
+        if (obj.areaId) roomId = Number(obj.areaId)
+        // Trigger retrieveInventory using the real joined roomId right away
+        if (invSentCount === 0) requestInventory('moveToArea')
+        return
+      }
+
+      if (cmd === 'initUserData' || cmd === 'retrieveUserData' || obj?.data) {
+        const d = obj.data || obj
+        if (d.intGold !== undefined) gold = Number(d.intGold)
+        if (d.intCoins !== undefined) acs = Number(d.intCoins)
+        if (Array.isArray(d.factions)) factions = d.factions.map(normalizeFaction)
+      }
+
+      if (obj.iGold !== undefined) gold = Number(obj.iGold)
+      if (obj.iCoins !== undefined) acs = Number(obj.iCoins)
+      if (Array.isArray(obj.factions)) factions = obj.factions.map(normalizeFaction)
+
+      const rawItems = extractItemsList(obj)
+      if (cmd === 'loadInventoryBig' || rawItems) {
+        const items = (rawItems || []).map(normalizeItem)
         const classes = items
           .filter((i) => i.type === 'Class' || i.slot.toLowerCase() === 'ar')
           .map((i) => ({ name: i.name, equipped: i.equipped, rank: i.quantity || 1 }))
-        const reputation = Array.isArray(obj.factions) ? obj.factions.map(normalizeFaction) : null
 
         finish(null, {
           username: auth.username,
           server: chosen.name,
-          gold: obj.iGold !== undefined ? Number(obj.iGold) : null,
-          acs: obj.iCoins !== undefined ? Number(obj.iCoins) : null,
+          gold,
+          acs,
           items,
-          reputation,
+          reputation: factions,
           classes,
         })
       }
@@ -176,8 +245,12 @@ export async function fetchAqwCharacterSnapshot({
     client.on('error', (err) => finish(err))
     client.on('close', ({ closedByCaller }) => {
       if (!closedByCaller && !done) {
-        const seen = rxTags.length ? ` | rx=[${rxTags.join(', ')}]` : ''
-        finish(new Error(`Koneksi ditutup server pada tahap [${stage}] sebelum inventory diterima.${seen}`))
+        const cmds = Array.from(seenCmds).slice(0, 14).join(', ')
+        finish(
+          new Error(
+            `Koneksi ditutup server pada tahap [${stage}]. cmd=[${cmds}] | tail=[${rxLog.join(', ')}]`,
+          ),
+        )
       }
     })
 
