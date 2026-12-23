@@ -16,6 +16,7 @@ export class SmartFoxClient extends EventEmitter {
     this.port = Number(options.port || 5588)
     this.zone = options.zone || process.env.SFS_ZONE || 'zone_master'
     this.version = options.version || process.env.SFS_VERSION || '157'
+    this.gameVersion = options.gameVersion || process.env.SFS_GAME_VERSION || '5.31'
     this.nickPrefix = options.nickPrefix || process.env.SFS_NICK_PREFIX || 'SPIDER#0001'
     this.connectTimeoutMs = Number(options.connectTimeoutMs || 15000)
     this.socket = null
@@ -96,9 +97,9 @@ export class SmartFoxClient extends EventEmitter {
   }
 
   sendLogin(username, token) {
-    const nick = `${this.nickPrefix}~${username}~`
+    const nick = `${this.nickPrefix}~${username}~${this.gameVersion}`
     // Never emit token value in tx logs
-    this.emit('tx', `<msg t='sys'><body action='login' r='0'><login z='${this.zone}'><nick>${username}</nick><pword>[REDACTED]</pword></login></body></msg>`)
+    this.emit('tx', `<msg t='sys'><body action='login' r='0'><login z='${this.zone}'><nick>${nick}</nick><pword>[REDACTED]</pword></login></body></msg>`)
     return this.sendRaw(
       `<msg t='sys'><body action='login' r='0'><login z='${this.zone}'><nick><![CDATA[${escapeXmlCdata(nick)}]]></nick><pword><![CDATA[${escapeXmlCdata(token)}]]></pword></login></body></msg>`,
     )
@@ -159,7 +160,6 @@ export class SmartFoxClient extends EventEmitter {
   _handleXml(xml) {
     if (xml.includes("action='apiOK'") || xml.includes('action="apiOK"')) {
       this.emit('apiOK')
-      this.sendRaw(`<msg t='sys'><body action='rndK' r='-1'></body></msg>`)
       return
     }
 

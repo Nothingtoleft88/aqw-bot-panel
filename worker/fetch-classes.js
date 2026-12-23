@@ -11,7 +11,7 @@ function mapType(raw) {
     polearm: 'Polearm', staff: 'Staff', pet: 'Pet',
     'quest item': 'Quest Item', resource: 'Resource',
   }
-  return lookup[s] || 'Item'
+  return lookup[s] || (raw ? String(raw) : 'Item')
 }
 
 function normalizeItem(raw, idx) {
@@ -79,6 +79,14 @@ export async function fetchAqwCharacterSnapshot({
   return new Promise((resolve, reject) => {
     let done = false
     let userId = auth.userId
+    let stage = `tcp_connecting:${chosen.name}`
+    let loginSent = false
+    const rxTags = []
+
+    const trackRx = (tag) => {
+      rxTags.push(tag)
+      if (rxTags.length > 6) rxTags.shift()
+    }
 
     const finish = (err, data) => {
       if (done) return
@@ -90,11 +98,31 @@ export async function fetchAqwCharacterSnapshot({
     }
 
     const timer = setTimeout(() => {
-      finish(new Error('Timeout membaca inventory/class dari server AQW.'))
+      const seen = rxTags.length ? ` | rx=[${rxTags.join(', ')}]` : ''
+      finish(new Error(`Timeout pada tahap [${stage}] saat membaca inventory/class dari ${chosen.name}.${seen}`))
     }, timeoutMs)
 
+    client.on('connected', () => {
+      stage = 'verChk_sent'
+    })
+
+    client.on('apiOK', () => {
+      stage = 'apiOK_sending_login'
+      trackRx('apiOK')
+      if (!loginSent) {
+        loginSent = true
+        client.sendLogin(auth.username, auth.token)
+        stage = 'login_sent_waiting_loginResponse'
+      }
+    })
+
     client.on('rndK', () => {
-      client.sendLogin(auth.username, auth.token)
+      trackRx('rndK')
+      if (!loginSent) {
+        loginSent = true
+        client.sendLogin(auth.username, auth.token)
+        stage = 'login_sent_waiting_loginResponse'
+      }
     })
 
     client.on('apiKO', () => {
@@ -102,21 +130,30 @@ export async function fetchAqwCharacterSnapshot({
     })
 
     client.on('xt', (pkt) => {
+      trackRx(`xt:${pkt.cmd}`)
       if (pkt.cmd === 'loginResponse') {
         const ok = pkt.args[0] === 'true' || pkt.args[0] === '1'
         if (!ok) {
-          finish(new Error(pkt.args.slice(1).join(' ') || 'loginResponse ditolak server AQW.'))
+          const reason = pkt.args.slice(2).filter(Boolean).join(' ') || pkt.args.slice(1).filter(Boolean).join(' ')
+          finish(new Error(reason || 'loginResponse ditolak server AQW.'))
           return
         }
-        if (pkt.args[1]) userId = pkt.args[1]
+        stage = 'loginResponse_ok_sending_firstJoin'
+        if (pkt.args[1] && pkt.args[1] !== '-1') userId = pkt.args[1]
         client.sendXt('firstJoin', 1)
-        client.sendXt('retrieveInventory', 1, userId)
+        setTimeout(() => {
+          if (done) return
+          stage = 'retrieveInventory_sent'
+          client.sendXt('retrieveInventory', 1, userId)
+        }, 450)
       }
     })
 
     client.on('json', (json) => {
       const obj = json?.b?.o || json
-      if (obj?.cmd === 'loadInventoryBig' || Array.isArray(obj?.items)) {
+      const cmd = obj?.cmd || 'unknown'
+      trackRx(`json:${cmd}`)
+      if (cmd === 'loadInventoryBig' || Array.isArray(obj?.items)) {
         const rawItems = Array.isArray(obj.items) ? obj.items : []
         const items = rawItems.map(normalizeItem)
         const classes = items
@@ -139,7 +176,8 @@ export async function fetchAqwCharacterSnapshot({
     client.on('error', (err) => finish(err))
     client.on('close', ({ closedByCaller }) => {
       if (!closedByCaller && !done) {
-        finish(new Error('Koneksi ditutup server sebelum inventory diterima.'))
+        const seen = rxTags.length ? ` | rx=[${rxTags.join(', ')}]` : ''
+        finish(new Error(`Koneksi ditutup server pada tahap [${stage}] sebelum inventory diterima.${seen}`))
       }
     })
 

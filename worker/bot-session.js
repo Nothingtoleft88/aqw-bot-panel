@@ -264,10 +264,21 @@ export class BotSession {
     const loginDone = new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('Timeout menunggu loginResponse')), 15000)
 
+      let loginSent = false
       client.on('tx', (pkt) => this.log(`[tx] ${pkt}`))
+      client.on('apiOK', () => {
+        if (!loginSent) {
+          loginSent = true
+          this.log('[net] apiOK diterima, mengirim login SmartFox...')
+          client.sendLogin(auth.username, auth.token)
+        }
+      })
       client.on('rndK', () => {
-        this.log('[net] handshake apiOK & rndK diterima, mengirim login...')
-        client.sendLogin(auth.username, auth.token)
+        if (!loginSent) {
+          loginSent = true
+          this.log('[net] rndK diterima, mengirim login SmartFox...')
+          client.sendLogin(auth.username, auth.token)
+        }
       })
       client.on('apiKO', () => {
         clearTimeout(timeout)
@@ -313,10 +324,11 @@ export class BotSession {
     if (pkt.cmd === 'loginResponse') {
       const ok = pkt.args[0] === 'true' || pkt.args[0] === '1'
       if (ok) {
-        if (pkt.args[1]) this.userId = pkt.args[1]
+        if (pkt.args[1] && pkt.args[1] !== '-1') this.userId = pkt.args[1]
         onLoginOk()
       } else {
-        onLoginFail(pkt.args.slice(1).join(' ') || 'loginResponse ditolak server')
+        const reason = pkt.args.slice(2).filter(Boolean).join(' ') || pkt.args.slice(1).filter(Boolean).join(' ')
+        onLoginFail(reason || 'loginResponse ditolak server')
       }
       return
     }

@@ -49,11 +49,8 @@ function handleMockFrame(socket, frame) {
     sendFrame(socket, `<msg t='sys'><body action='apiOK' r='0'></body></msg>`)
     return
   }
-  if (frame.includes("action='rndK'")) {
-    sendFrame(socket, `<msg t='sys'><body action='rndK' r='-1'><k>MOCKKEY123</k></body></msg>`)
-    return
-  }
   if (frame.includes("action='login'")) {
+    assert.ok(frame.includes('~5.31'), 'Expected AQW gameVersion ~5.31 in SFS login nick')
     assert.ok(frame.includes(TEST_SESSION_TOKEN), 'Expected session token in SFS login packet')
     sendFrame(socket, `%xt%loginResponse%-1%true%777001%MockHero%`)
     return
