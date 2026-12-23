@@ -45,6 +45,7 @@ const invCategory = ref('Semua')
 
 // Start form state
 const scriptMode = ref('saved') // 'saved' | 'file'
+const scriptCategory = ref('Semua')
 const scriptSearch = ref('')
 const formServer = ref('')
 const formScriptId = ref(null)
@@ -91,10 +92,28 @@ const statusLabel = computed(() => {
   return 'Berhenti'
 })
 
+const scriptCategories = computed(() => {
+  const order = ['Story', 'Class', 'Farming', 'Endgame', 'Daily', 'Custom']
+  const present = Array.from(new Set(scripts.value.map((s) => s.category || 'Custom')))
+  present.sort((a, b) => {
+    const ia = order.indexOf(a)
+    const ib = order.indexOf(b)
+    if (ia !== -1 && ib !== -1) return ia - ib
+    if (ia !== -1) return -1
+    if (ib !== -1) return 1
+    return a.localeCompare(b)
+  })
+  return ['Semua', ...present]
+})
+
 const filteredScripts = computed(() => {
   const q = scriptSearch.value.trim().toLowerCase()
-  if (!q) return scripts.value
-  return scripts.value.filter((s) => s.name.toLowerCase().includes(q))
+  return scripts.value.filter((s) => {
+    const cat = s.category || 'Custom'
+    const matchCat = scriptCategory.value === 'Semua' || cat === scriptCategory.value
+    const matchQ = !q || s.name.toLowerCase().includes(q) || cat.toLowerCase().includes(q)
+    return matchCat && matchQ
+  })
 })
 
 const selectedCharacter = computed(() =>
@@ -615,6 +634,23 @@ onBeforeUnmount(() => {
 
             <!-- Template mode -->
             <div v-if="scriptMode === 'saved'" class="space-y-2">
+              <div v-if="scriptCategories.length > 2" class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="cat in scriptCategories"
+                  :key="cat"
+                  type="button"
+                  class="rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer"
+                  :class="
+                    scriptCategory === cat
+                      ? 'border-[#e6b333] bg-[#e6b333] text-[#1c120c]'
+                      : 'border-[#5d4c32]/70 bg-[#130f0c] text-[#b8aa97] hover:text-[#f1eadb]'
+                  "
+                  @click="scriptCategory = cat"
+                >
+                  {{ cat }}
+                </button>
+              </div>
+
               <div class="relative">
                 <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#b8aa97] pointer-events-none" />
                 <input
@@ -647,7 +683,12 @@ onBeforeUnmount(() => {
                   "
                   @click="formScriptId = sc.id"
                 >
-                  <span class="font-medium truncate">{{ sc.name }}</span>
+                  <span class="min-w-0 flex items-center gap-2 truncate">
+                    <span class="shrink-0 rounded border border-[#5d4c32] bg-black/40 px-1.5 py-0.5 text-[10px] text-[#b8aa97]">
+                      {{ sc.category || 'Custom' }}
+                    </span>
+                    <span class="font-medium truncate">{{ sc.name }}</span>
+                  </span>
                   <span class="shrink-0 inline-flex items-center gap-1.5 text-[11px] text-[#b8aa97]">
                     <span>{{ sc.command_count }} command</span>
                     <Check v-if="formScriptId === sc.id" class="h-3.5 w-3.5 text-[#e6b333]" />

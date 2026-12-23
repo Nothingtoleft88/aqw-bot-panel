@@ -3,7 +3,7 @@ import { config } from './config.js'
 import { encryptSecret, hashPassword } from './crypto.js'
 import { buildInitialInventory } from './data/items.js'
 import { buildInitialReputation } from './data/factions.js'
-import { parseGbot, STARTER_SCRIPTS } from './gbot.js'
+import { inferScriptCategory, parseGbot, STARTER_SCRIPTS } from './gbot.js'
 
 export const db = new DatabaseSync(config.dbPath)
 db.exec('PRAGMA journal_mode = WAL;')
@@ -48,6 +48,7 @@ export function initDatabase() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Custom',
       description TEXT NOT NULL DEFAULT '',
       source_format TEXT NOT NULL DEFAULT 'simple-json',
       raw_content TEXT NOT NULL,
@@ -103,6 +104,11 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_bot_runs_bot ON bot_runs(bot_id, id DESC);
   `)
 
+  const scriptCols = new Set(db.prepare('PRAGMA table_info(scripts)').all().map((c) => c.name))
+  if (!scriptCols.has('category')) {
+    db.exec("ALTER TABLE scripts ADD COLUMN category TEXT NOT NULL DEFAULT 'Custom';")
+  }
+
   const botCols = new Set(db.prepare('PRAGMA table_info(bots)').all().map((c) => c.name))
   if (!botCols.has('allow_sell')) db.exec('ALTER TABLE bots ADD COLUMN allow_sell INTEGER NOT NULL DEFAULT 0;')
   if (!botCols.has('selected_class')) db.exec("ALTER TABLE bots ADD COLUMN selected_class TEXT NOT NULL DEFAULT '';")
@@ -129,13 +135,49 @@ export function initDatabase() {
     if (config.seedSampleData) {
       seedUserWorkspace(userId, now)
     }
+  } else if (config.seedSampleData) {
+    // Sync categories on existing scripts and add any newly introduced starter scripts without duplicates
+    const existingUsers = db.prepare('SELECT id FROM users').all()
+    const now = new Date().toISOString()
+    for (const u of existingUsers) {
+      const userScripts = db.prepare('SELECT id, name, category, description FROM scripts WHERE user_id = ?').all(u.id)
+      const names = new Set(userScripts.map((s) => s.name))
+      for (const s of userScripts) {
+        if (!s.category || s.category === 'Custom') {
+          const inferred = inferScriptCategory(s.name, s.description)
+          if (inferred !== s.category) {
+            db.prepare('UPDATE scripts SET category = ? WHERE id = ?').run(inferred, s.id)
+          }
+        }
+      }
+      const insertScript = db.prepare(`
+        INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      for (const s of STARTER_SCRIPTS) {
+        if (names.has(s.name)) continue
+        const parsed = parseGbot(s.raw_content)
+        insertScript.run(
+          u.id,
+          s.name,
+          s.category || inferScriptCategory(s.name, s.description),
+          s.description,
+          parsed.meta.format,
+          s.raw_content,
+          JSON.stringify(parsed.commands),
+          parsed.commands.length,
+          now,
+          now,
+        )
+      }
+    }
   }
 }
 
 function seedUserWorkspace(userId, now) {
   const insertScript = db.prepare(`
-    INSERT INTO scripts (user_id, name, description, source_format, raw_content, commands_json, command_count, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
 
   const scriptIds = []
@@ -144,6 +186,7 @@ function seedUserWorkspace(userId, now) {
     const r = insertScript.run(
       userId,
       s.name,
+      s.category || inferScriptCategory(s.name, s.description),
       s.description,
       parsed.meta.format,
       s.raw_content,

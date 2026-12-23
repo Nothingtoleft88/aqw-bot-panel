@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { db } from '../db.js'
-import { parseGbot } from '../gbot.js'
+import { inferScriptCategory, parseGbot, SCRIPT_CATEGORIES } from '../gbot.js'
 import { requireAuth } from './auth.js'
 
 const router = Router()
@@ -16,6 +16,7 @@ function formatScript(row, includeRaw = false) {
   const base = {
     id: row.id,
     name: row.name,
+    category: row.category || inferScriptCategory(row.name, row.description),
     description: row.description,
     source_format: row.source_format,
     command_count: row.command_count,
@@ -29,9 +30,9 @@ function formatScript(row, includeRaw = false) {
 
 router.get('/', (req, res) => {
   const rows = db
-    .prepare('SELECT * FROM scripts WHERE user_id = ? ORDER BY updated_at DESC')
+    .prepare('SELECT * FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC')
     .all(req.user.id)
-  res.json({ scripts: rows.map((r) => formatScript(r, false)) })
+  res.json({ scripts: rows.map((r) => formatScript(r, false)), categories: SCRIPT_CATEGORIES })
 })
 
 router.post('/check', (req, res) => {
@@ -73,6 +74,9 @@ router.get('/:id', (req, res) => {
 router.post('/', (req, res) => {
   const name = String(req.body?.name || '').trim()
   const description = String(req.body?.description || '').trim()
+  const category = SCRIPT_CATEGORIES.includes(req.body?.category)
+    ? req.body.category
+    : inferScriptCategory(name, description)
   const rawContent = String(req.body?.raw_content || '')
   if (!name) return res.status(400).json({ error: 'Nama script wajib diisi.' })
 
@@ -86,12 +90,13 @@ router.post('/', (req, res) => {
   const now = new Date().toISOString()
   const info = db
     .prepare(`
-      INSERT INTO scripts (user_id, name, description, source_format, raw_content, commands_json, command_count, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     .run(
       req.user.id,
       name,
+      category,
       description,
       parsed.meta.format,
       rawContent,
@@ -113,6 +118,9 @@ router.patch('/:id', (req, res) => {
 
   const name = req.body?.name !== undefined ? String(req.body.name).trim() : row.name
   const description = req.body?.description !== undefined ? String(req.body.description).trim() : row.description
+  const category = req.body?.category !== undefined
+    ? (SCRIPT_CATEGORIES.includes(req.body.category) ? req.body.category : 'Custom')
+    : (row.category || inferScriptCategory(name, description))
   const rawContent = req.body?.raw_content !== undefined ? String(req.body.raw_content) : row.raw_content
 
   if (!name) return res.status(400).json({ error: 'Nama script wajib diisi.' })
@@ -126,10 +134,11 @@ router.patch('/:id', (req, res) => {
 
   db.prepare(`
     UPDATE scripts
-    SET name = ?, description = ?, source_format = ?, raw_content = ?, commands_json = ?, command_count = ?, updated_at = ?
+    SET name = ?, category = ?, description = ?, source_format = ?, raw_content = ?, commands_json = ?, command_count = ?, updated_at = ?
     WHERE id = ?
   `).run(
     name,
+    category,
     description,
     parsed.meta.format,
     rawContent,

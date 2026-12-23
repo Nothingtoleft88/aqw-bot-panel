@@ -157,11 +157,12 @@ router.get('/:id', async (req, res) => {
   const { servers: liveServers, live: serversLive } = await fetchLiveServers(false)
 
   const scripts = db
-    .prepare('SELECT id, name, description, source_format, command_count, commands_json, updated_at FROM scripts WHERE user_id = ? ORDER BY name ASC')
+    .prepare('SELECT id, name, category, description, source_format, command_count, commands_json, updated_at FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC')
     .all(req.user.id)
     .map((s) => ({
       id: s.id,
       name: s.name,
+      category: s.category || 'Custom',
       description: s.description,
       source_format: s.source_format,
       command_count: s.command_count,
