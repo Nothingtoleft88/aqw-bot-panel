@@ -34,6 +34,34 @@ router.get('/', (req, res) => {
   res.json({ scripts: rows.map((r) => formatScript(r, false)) })
 })
 
+router.post('/check', (req, res) => {
+  const rawContent = String(req.body?.raw_content || '')
+  const filename = String(req.body?.filename || 'script.gbot')
+  if (rawContent.length > 1024 * 1024) {
+    return res.status(400).json({ rejected: true, reason: 'Ukuran file maksimal 1 MB.' })
+  }
+  if (!/\.(gbot|json|txt)$/i.test(filename)) {
+    return res.status(400).json({ rejected: true, reason: 'Pilih file .gbot, .json, atau .txt.' })
+  }
+  try {
+    const parsed = parseGbot(rawContent)
+    res.json({
+      ok: true,
+      rejected: false,
+      filename,
+      format: parsed.meta.format,
+      command_count: parsed.commands.length,
+      commands: parsed.commands.slice(0, 20),
+    })
+  } catch (err) {
+    res.status(422).json({
+      ok: false,
+      rejected: true,
+      reason: err.message,
+    })
+  }
+})
+
 router.get('/:id', (req, res) => {
   const row = db
     .prepare('SELECT * FROM scripts WHERE id = ? AND user_id = ?')

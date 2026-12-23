@@ -5,6 +5,7 @@ import { config } from '../config.js'
 import { SERVERS } from '../data/servers.js'
 import { INVENTORY_CATEGORIES } from '../data/items.js'
 import { buildBotPayload, getLatestRun, requestExternalInventoryRefresh, startBot, stopBot } from '../runner.js'
+import { parseGbot } from '../gbot.js'
 import { requireAuth } from './auth.js'
 
 const router = Router()
@@ -165,8 +166,23 @@ router.get('/:id', (req, res) => {
     }))
 
   const characters = db
-    .prepare('SELECT id, username, note, gold, acs, updated_at FROM characters WHERE user_id = ? ORDER BY username ASC')
+    .prepare('SELECT id, username, note, gold, acs, inventory_json, updated_at FROM characters WHERE user_id = ? ORDER BY username ASC')
     .all(req.user.id)
+    .map((ch) => {
+      const inv = parseJsonSafe(ch.inventory_json, [])
+      const classes = inv
+        .filter((i) => i.type === 'Class')
+        .map((i) => ({ name: i.name, equipped: Boolean(i.equipped), rank: i.quantity || 1 }))
+      return {
+        id: ch.id,
+        username: ch.username,
+        note: ch.note,
+        gold: ch.gold,
+        acs: ch.acs,
+        classes,
+        updated_at: ch.updated_at,
+      }
+    })
 
   res.json({
     bot: buildBotPayload(bot),
@@ -208,6 +224,25 @@ router.delete('/:id', async (req, res) => {
   res.json({ ok: true })
 })
 
+router.post('/:id/classes', (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  const characterId = req.body?.character_id ? Number(req.body.character_id) : bot.character_id
+  const character = characterId
+    ? db
+        .prepare('SELECT id, username, inventory_json FROM characters WHERE id = ? AND user_id = ?')
+        .get(characterId, req.user.id)
+    : null
+  if (!character) {
+    return res.status(400).json({ error: 'Pilih akun karakter dulu.' })
+  }
+  const inv = parseJsonSafe(character.inventory_json, [])
+  const classes = inv
+    .filter((i) => i.type === 'Class')
+    .map((i) => ({ name: i.name, equipped: Boolean(i.equipped), rank: i.quantity || 1 }))
+  res.json({ username: character.username, classes })
+})
+
 router.post('/:id/start', async (req, res) => {
   const bot = getOwnedBot(req.user.id, req.params.id)
   if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
@@ -221,13 +256,31 @@ router.post('/:id/start', async (req, res) => {
     return res.status(400).json({ error: 'Akun karakter tidak ditemukan.' })
   }
 
+  let inlineCommands = null
+  let inlineScriptName = ''
+  if (req.body?.inline_raw_content) {
+    try {
+      const parsed = parseGbot(String(req.body.inline_raw_content))
+      inlineCommands = parsed.commands
+      inlineScriptName = String(req.body?.inline_filename || 'Uploaded.gbot').replace(/\.(gbot|json|txt)$/i, '')
+    } catch (err) {
+      return res.status(400).json({ error: err.message })
+    }
+  }
+
   try {
     const updated = await startBot(bot.id, {
       server: req.body?.server || bot.server,
-      script_id: scriptId,
+      script_id: inlineCommands ? null : scriptId,
+      inline_commands: inlineCommands,
+      inline_script_name: inlineScriptName,
       character_id: characterId,
       auto_reconnect: req.body?.auto_reconnect,
       loop_script: req.body?.loop_script,
+      allow_sell: req.body?.allow_sell,
+      selected_class: req.body?.selected_class,
+      stop_item: req.body?.stop_item,
+      stop_qty: req.body?.stop_qty,
     })
     res.json({ bot: updated })
   } catch (err) {

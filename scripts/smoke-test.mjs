@@ -79,13 +79,45 @@ async function run() {
   })
   assert.equal(newBot.res.status, 201)
 
-  const started = await req(`/api/bots/${newBot.json.bot.id}/start`, {
+  const checkOk = await req('/api/scripts/check', {
+    method: 'POST',
+    cookie,
+    body: JSON.stringify({ filename: 'test.gbot', raw_content: 'join yulgar-1e99\nkill *' }),
+  })
+  assert.equal(checkOk.res.status, 200)
+  assert.equal(checkOk.json.command_count, 2)
+
+  const checkBad = await req('/api/scripts/check', {
+    method: 'POST',
+    cookie,
+    body: JSON.stringify({ filename: 'bad.exe', raw_content: 'join yulgar' }),
+  })
+  assert.equal(checkBad.res.status, 400)
+  assert.equal(checkBad.json.rejected, true)
+
+  const classesRes = await req(`/api/bots/${botId}/classes`, {
     method: 'POST',
     cookie,
     body: JSON.stringify({}),
   })
+  assert.equal(classesRes.res.status, 200)
+  assert.ok(Array.isArray(classesRes.json.classes))
+
+  const started = await req(`/api/bots/${newBot.json.bot.id}/start`, {
+    method: 'POST',
+    cookie,
+    body: JSON.stringify({
+      selected_class: 'Legion Revenant',
+      stop_item: 'Relic of Chaos',
+      stop_qty: 5,
+      allow_sell: false,
+    }),
+  })
   assert.equal(started.res.status, 200)
   assert.equal(started.json.bot.status, 'running')
+  assert.equal(started.json.bot.selected_class, 'Legion Revenant')
+  assert.equal(started.json.bot.stop_item, 'Relic of Chaos')
+  assert.equal(started.json.bot.stop_qty, 5)
 
   const stopped = await req(`/api/bots/${newBot.json.bot.id}/stop`, {
     method: 'POST',

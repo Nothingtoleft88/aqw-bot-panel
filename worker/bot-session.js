@@ -79,6 +79,10 @@ export class BotSession {
     this.scriptName = String(job.script_name || 'Untitled')
     this.loopScript = job.loop_script !== false
     this.autoReconnect = job.auto_reconnect !== false
+    this.allowSell = Boolean(job.allow_sell)
+    this.selectedClass = String(job.selected_class || '')
+    this.stopItem = String(job.stop_item || '').trim()
+    this.stopQty = Math.max(1, Number(job.stop_qty || 1))
 
     this.panelUrl = String(config.panelUrl).replace(/\/$/, '')
     this.ingestToken = String(config.workerToken || '')
@@ -120,6 +124,8 @@ export class BotSession {
       script_restarts: 0,
       stuck_restarts: 0,
       classes: [],
+      items: [],
+      reputation: [],
     }
   }
 
@@ -327,7 +333,20 @@ export class BotSession {
     }
 
     if (pkt.cmd === 'dropItem') {
-      this.log(`[drop] item drop: ${pkt.args[0] || ''}`)
+      const droppedName = pkt.args[0] || ''
+      this.log(`[drop] item drop: ${droppedName}`)
+      if (droppedName) {
+        let entry = this.summary.items.find((i) => i.name.toLowerCase() === droppedName.toLowerCase())
+        if (!entry) {
+          entry = { item_id: droppedName, name: droppedName, quantity: 0 }
+          this.summary.items.push(entry)
+        }
+        entry.quantity += 1
+        if (this.stopItem && droppedName.toLowerCase() === this.stopItem.toLowerCase() && entry.quantity >= this.stopQty) {
+          this.log(`[stop-cond] target tercapai: ${droppedName} (${entry.quantity}/${this.stopQty})`)
+          this.stop(`Target item tercapai: ${droppedName} (${entry.quantity}x)`)
+        }
+      }
       return
     }
 

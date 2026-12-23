@@ -67,6 +67,10 @@ export function initDatabase() {
       character_id INTEGER REFERENCES characters(id) ON DELETE SET NULL,
       auto_reconnect INTEGER NOT NULL DEFAULT 1,
       loop_script INTEGER NOT NULL DEFAULT 1,
+      allow_sell INTEGER NOT NULL DEFAULT 0,
+      selected_class TEXT NOT NULL DEFAULT '',
+      stop_item TEXT NOT NULL DEFAULT '',
+      stop_qty INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -98,6 +102,12 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_bot_logs_run_seq ON bot_logs(run_id, seq);
     CREATE INDEX IF NOT EXISTS idx_bot_runs_bot ON bot_runs(bot_id, id DESC);
   `)
+
+  const botCols = new Set(db.prepare('PRAGMA table_info(bots)').all().map((c) => c.name))
+  if (!botCols.has('allow_sell')) db.exec('ALTER TABLE bots ADD COLUMN allow_sell INTEGER NOT NULL DEFAULT 0;')
+  if (!botCols.has('selected_class')) db.exec("ALTER TABLE bots ADD COLUMN selected_class TEXT NOT NULL DEFAULT '';")
+  if (!botCols.has('stop_item')) db.exec("ALTER TABLE bots ADD COLUMN stop_item TEXT NOT NULL DEFAULT '';")
+  if (!botCols.has('stop_qty')) db.exec('ALTER TABLE bots ADD COLUMN stop_qty INTEGER NOT NULL DEFAULT 1;')
 
   const userCount = db.prepare('SELECT COUNT(*) AS c FROM users').get().c
   if (userCount === 0) {

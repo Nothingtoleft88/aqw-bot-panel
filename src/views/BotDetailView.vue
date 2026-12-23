@@ -1,11 +1,21 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { RefreshCw, Play, Square, Search, ArrowLeft, Terminal, Coins, Shield, Package } from 'lucide-vue-next'
+import {
+  RefreshCw, Play, Square, Search, ArrowLeft, Terminal, Coins, Shield, Package,
+  Upload, X, Check, AlertTriangle, FileCode,
+} from 'lucide-vue-next'
 import AppShell from '@/components/AppShell.vue'
 import BotStage from '@/components/BotStage.vue'
 import { apiFetch } from '@/lib/api'
 import { formatDuration, formatNumber } from '@/lib/format'
+import { pushToast } from '@/lib/toast'
+
+const CATEGORY_ORDER = [
+  'Class', 'Armor', 'Helm', 'Cape', 'Sword', 'Axe', 'Dagger',
+  'Gun', 'Mace', 'Polearm', 'Staff', 'Wand', 'Bow', 'Pet',
+]
+const RANK_THRESHOLDS = [0, 900, 3600, 10000, 22500, 44100, 78400, 129600, 202500, 302500]
 
 const route = useRoute()
 const router = useRouter()
@@ -15,43 +25,97 @@ const bot = ref(null)
 const servers = ref([])
 const scripts = ref([])
 const characters = ref([])
-const categories = ref([
-  'Semua', 'Class', 'Armor', 'Helm', 'Cape', 'Sword', 'Axe', 'Dagger',
-  'Mace', 'Polearm', 'Staff', 'Pet', 'Item', 'Quest Item', 'Resource',
-])
 
 const logs = ref([])
 const lastSeq = ref(0)
 const lastRunId = ref(null)
 const logEl = ref(null)
-const warning = ref(null)
+const warning = ref('')
 
 const gold = ref(0)
 const acs = ref(0)
 const items = ref([])
 const reputation = ref([])
 const loadingInv = ref(true)
+const invError = ref('')
 
 const repSearch = ref('')
 const invSearch = ref('')
 const invCategory = ref('Semua')
 
+// Start form state
+const scriptMode = ref('saved') // 'saved' | 'file'
+const scriptSearch = ref('')
 const formServer = ref('')
 const formScriptId = ref(null)
 const formCharacterId = ref(null)
+const formClass = ref('')
+const formStopItem = ref('')
+const formStopQty = ref(1)
 const formLoop = ref(true)
+const formAllowSell = ref(false)
 const formReconnect = ref(true)
+
+// File upload state
+const fileInput = ref(null)
+const dragOver = ref(false)
+const uploadedFileName = ref('')
+const uploadedFileSize = ref(0)
+const uploadedFileRaw = ref('')
+const uploadedInfo = ref(null)
+const uploadError = ref('')
+const checkingFile = ref(false)
+
+// Class fetch state
+const fetchedClasses = ref(null)
+const fetchingClasses = ref(false)
+const classMsg = ref('')
 
 const busy = ref(false)
 const error = ref('')
 const loading = ref(true)
 let liveTimer = null
 
+const isRunning = computed(() => bot.value?.status === 'running')
 const summary = computed(() => bot.value?.latest_run?.summary || {})
 const stepCurrent = computed(() => Number(summary.value.step) || 0)
 const stepTotal = computed(() => Math.max(1, Number(summary.value.steps) || 1))
-const stepPercent = computed(() =>
-  Math.min(100, Math.round((stepCurrent.value / stepTotal.value) * 100)),
+const stepPercent = computed(() => Math.min(100, Math.round((stepCurrent.value / stepTotal.value) * 100)))
+
+const statusLabel = computed(() => {
+  if (isRunning.value) return 'Berjalan'
+  if (!bot.value?.latest_run) return 'Belum dijalankan'
+  return 'Berhenti'
+})
+
+const filteredScripts = computed(() => {
+  const q = scriptSearch.value.trim().toLowerCase()
+  if (!q) return scripts.value
+  return scripts.value.filter((s) => s.name.toLowerCase().includes(q))
+})
+
+const selectedCharacter = computed(() =>
+  characters.value.find((c) => c.id === formCharacterId.value) || null,
+)
+
+const availableClasses = computed(() => {
+  if (fetchedClasses.value) return fetchedClasses.value
+  return selectedCharacter.value?.classes || []
+})
+
+const canStart = computed(() => {
+  if (busy.value || checkingFile.value) return false
+  if (scriptMode.value === 'file') return Boolean(uploadedFileRaw.value && uploadedInfo.value && !uploadError.value)
+  return Boolean(formScriptId.value)
+})
+
+const sessionDrops = computed(() => {
+  const arr = Array.isArray(summary.value.items) ? [...summary.value.items] : []
+  return arr.sort((a, b) => (Number(b.quantity) || 0) - (Number(a.quantity) || 0))
+})
+
+const sessionReps = computed(() =>
+  Array.isArray(summary.value.reputation) ? summary.value.reputation : [],
 )
 
 const filteredReputation = computed(() => {
@@ -60,22 +124,89 @@ const filteredReputation = computed(() => {
   return reputation.value.filter((r) => r.name.toLowerCase().includes(q))
 })
 
-const filteredInventory = computed(() => {
-  const q = invSearch.value.trim().toLowerCase()
-  return items.value.filter((item) => {
-    const matchCat = invCategory.value === 'Semua' || item.type === invCategory.value
-    const matchQuery = !q || item.name.toLowerCase().includes(q)
-    return matchCat && matchQuery
+function classRankFromValue(qty) {
+  const n = Number(qty) || 1
+  if (n <= 10) return n
+  let rank = 1
+  for (let i = 1; i < RANK_THRESHOLDS.length; i++) {
+    if (n >= RANK_THRESHOLDS[i]) rank = i + 1
+  }
+  return rank
+}
+
+const itemCategories = computed(() => {
+  const types = Array.from(new Set(items.value.map((i) => i.type || 'Lainnya')))
+  types.sort((a, b) => {
+    const ia = CATEGORY_ORDER.indexOf(a)
+    const ib = CATEGORY_ORDER.indexOf(b)
+    if (ia !== -1 && ib !== -1) return ia - ib
+    if (ia !== -1) return -1
+    if (ib !== -1) return 1
+    return a.localeCompare(b)
   })
+  return ['Semua', ...types]
+})
+
+const groupedInventory = computed(() => {
+  const q = invSearch.value.trim().toLowerCase()
+  const filtered = items.value.filter((item) => {
+    const t = item.type || 'Lainnya'
+    const matchCat = invCategory.value === 'Semua' || t === invCategory.value
+    const matchQ = !q || item.name.toLowerCase().includes(q)
+    return matchCat && matchQ
+  })
+
+  const map = new Map()
+  for (const item of filtered) {
+    const t = item.type || 'Lainnya'
+    if (!map.has(t)) map.set(t, [])
+    map.get(t).push(item)
+  }
+
+  return Array.from(map.entries())
+    .sort(([a], [b]) => {
+      const ia = CATEGORY_ORDER.indexOf(a)
+      const ib = CATEGORY_ORDER.indexOf(b)
+      if (ia !== -1 && ib !== -1) return ia - ib
+      if (ia !== -1) return -1
+      if (ib !== -1) return 1
+      return a.localeCompare(b)
+    })
+    .map(([type, list]) => ({
+      type,
+      items: list.sort((a, b) => a.name.localeCompare(b.name)),
+    }))
 })
 
 function syncFormFromBot(b) {
   if (!b) return
-  formServer.value = b.server || servers.value[0]?.name || 'Artix'
+  formServer.value = b.server || ''
   formScriptId.value = b.script_id || scripts.value[0]?.id || null
   formCharacterId.value = b.character_id || characters.value[0]?.id || null
+  formClass.value = b.selected_class || ''
+  formStopItem.value = b.stop_item || ''
+  formStopQty.value = Number(b.stop_qty || 1)
   formLoop.value = b.loop_script !== false
+  formAllowSell.value = Boolean(b.allow_sell)
   formReconnect.value = b.auto_reconnect !== false
+  if (scripts.value.length === 0) scriptMode.value = 'file'
+}
+
+watch(formCharacterId, () => {
+  fetchedClasses.value = null
+  classMsg.value = ''
+  if (formClass.value && !availableClasses.value.some((c) => c.name === formClass.value)) {
+    formClass.value = ''
+  }
+})
+
+function scheduleNextPoll() {
+  if (liveTimer) clearTimeout(liveTimer)
+  const delay = isRunning.value ? 2000 : 10000
+  liveTimer = setTimeout(async () => {
+    await pollLive(false)
+    scheduleNextPoll()
+  }, delay)
 }
 
 async function loadInitial() {
@@ -87,11 +218,9 @@ async function loadInitial() {
     servers.value = res.servers || []
     scripts.value = res.scripts || []
     characters.value = res.characters || []
-    if (Array.isArray(res.categories) && res.categories.length > 0) {
-      categories.value = res.categories
-    }
     syncFormFromBot(res.bot)
-    await Promise.all([pollLive(true), loadInventory()])
+    await Promise.all([pollLive(true), loadInventory(false)])
+    scheduleNextPoll()
   } catch (err) {
     error.value = err.message
   } finally {
@@ -101,30 +230,28 @@ async function loadInitial() {
 
 async function pollLive(reset = false) {
   if (!bot.value && !reset) return
+  const wasNearBottom =
+    !logEl.value || logEl.value.scrollHeight - logEl.value.scrollTop - logEl.value.clientHeight <= 24
+
   try {
     const runParam = lastRunId.value ? `&run=${lastRunId.value}` : ''
     const afterVal = reset ? 0 : lastSeq.value
     const res = await apiFetch(`/api/bots/${botId.value}/live?after=${afterVal}${runParam}`)
     bot.value = res.bot
-    warning.value = res.warning || null
+    warning.value = res.warning || ''
 
     const runId = res.bot?.latest_run?.id || null
     if (reset || runId !== lastRunId.value) {
-      logs.value = res.lines || []
+      logs.value = (res.lines || []).slice(-500)
       lastRunId.value = runId
     } else if (res.lines?.length) {
-      logs.value.push(...res.lines)
-      if (logs.value.length > 400) {
-        logs.value = logs.value.slice(-400)
-      }
+      logs.value = [...logs.value, ...res.lines].slice(-500)
     }
     lastSeq.value = res.next || afterVal
 
-    if (res.lines?.length) {
+    if ((reset || wasNearBottom) && res.lines?.length) {
       await nextTick()
-      if (logEl.value) {
-        logEl.value.scrollTop = logEl.value.scrollHeight
-      }
+      if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
     }
   } catch {
     // quiet retry on next poll
@@ -133,8 +260,9 @@ async function pollLive(reset = false) {
 
 async function loadInventory(askWorker = false) {
   loadingInv.value = true
+  invError.value = ''
   try {
-    if (askWorker && bot.value?.engine_mode === 'external' && bot.value?.status === 'running') {
+    if (askWorker && bot.value?.engine_mode === 'external' && isRunning.value) {
       await apiFetch(`/api/bots/${botId.value}/refresh-inventory`, { method: 'POST' }).catch(() => {})
       await new Promise((r) => setTimeout(r, 600))
     }
@@ -144,9 +272,90 @@ async function loadInventory(askWorker = false) {
     items.value = res.items || []
     reputation.value = res.reputation || []
   } catch (err) {
-    error.value = err.message
+    invError.value = err.message
   } finally {
     loadingInv.value = false
+  }
+}
+
+async function handleSelectedFile(file) {
+  uploadError.value = ''
+  uploadedInfo.value = null
+  uploadedFileRaw.value = ''
+  if (!file) return
+
+  if (!/\.(gbot|json|txt)$/i.test(file.name)) {
+    uploadError.value = 'Pilih file .gbot atau .json.'
+    return
+  }
+  if (file.size > 1024 * 1024) {
+    uploadError.value = 'Ukuran file maksimal 1 MB.'
+    return
+  }
+
+  checkingFile.value = true
+  uploadedFileName.value = file.name
+  uploadedFileSize.value = Math.max(1, Math.round(file.size / 1024))
+  try {
+    const raw = await file.text()
+    const check = await apiFetch('/api/scripts/check', {
+      method: 'POST',
+      body: JSON.stringify({ filename: file.name, raw_content: raw }),
+    })
+    if (check.rejected) {
+      uploadError.value = check.reason || 'Script belum didukung.'
+    } else {
+      uploadedFileRaw.value = raw
+      uploadedInfo.value = check
+    }
+  } catch (err) {
+    uploadError.value = err.message || 'Gagal memeriksa script.'
+  } finally {
+    checkingFile.value = false
+  }
+}
+
+function onFileInputChange(e) {
+  const file = e.target.files?.[0]
+  handleSelectedFile(file)
+  e.target.value = ''
+}
+
+function onDropFile(e) {
+  dragOver.value = false
+  const file = e.dataTransfer?.files?.[0]
+  handleSelectedFile(file)
+}
+
+function clearUploadedFile() {
+  uploadedFileName.value = ''
+  uploadedFileSize.value = 0
+  uploadedFileRaw.value = ''
+  uploadedInfo.value = null
+  uploadError.value = ''
+}
+
+async function fetchClasses() {
+  if (!formCharacterId.value) {
+    classMsg.value = 'Pilih akun karakter dulu.'
+    return
+  }
+  fetchingClasses.value = true
+  classMsg.value = ''
+  try {
+    const res = await apiFetch(`/api/bots/${botId.value}/classes`, {
+      method: 'POST',
+      body: JSON.stringify({ character_id: formCharacterId.value }),
+    })
+    fetchedClasses.value = res.classes || []
+    classMsg.value =
+      fetchedClasses.value.length > 0
+        ? `${fetchedClasses.value.length} class ditemukan.`
+        : 'Karakter ini belum punya class di inventory.'
+  } catch (err) {
+    classMsg.value = err.message
+  } finally {
+    fetchingClasses.value = false
   }
 }
 
@@ -154,20 +363,34 @@ async function start() {
   busy.value = true
   error.value = ''
   try {
+    const body = {
+      server: formServer.value || '',
+      character_id: formCharacterId.value,
+      selected_class: formClass.value,
+      stop_item: formStopItem.value.trim(),
+      stop_qty: Math.max(1, Number(formStopQty.value) || 1),
+      loop_script: formLoop.value,
+      allow_sell: formAllowSell.value,
+      auto_reconnect: formReconnect.value,
+    }
+    if (scriptMode.value === 'file') {
+      body.inline_raw_content = uploadedFileRaw.value
+      body.inline_filename = uploadedFileName.value
+    } else {
+      body.script_id = formScriptId.value
+    }
+
     const res = await apiFetch(`/api/bots/${botId.value}/start`, {
       method: 'POST',
-      body: JSON.stringify({
-        server: formServer.value,
-        script_id: formScriptId.value,
-        character_id: formCharacterId.value,
-        loop_script: formLoop.value,
-        auto_reconnect: formReconnect.value,
-      }),
+      body: JSON.stringify(body),
     })
     bot.value = res.bot
+    pushToast(`${bot.value.label} dimulai.`)
     await pollLive(true)
+    scheduleNextPoll()
   } catch (err) {
     error.value = err.message
+    pushToast(err.message, 'error')
   } finally {
     busy.value = false
   }
@@ -182,9 +405,12 @@ async function stop() {
       body: JSON.stringify({ reason: 'Dihentikan dari monitor panel' }),
     })
     bot.value = res.bot
+    pushToast(`${bot.value.label} dihentikan.`)
     await pollLive(false)
+    scheduleNextPoll()
   } catch (err) {
     error.value = err.message
+    pushToast(err.message, 'error')
   } finally {
     busy.value = false
   }
@@ -194,16 +420,13 @@ watch(botId, () => {
   lastSeq.value = 0
   lastRunId.value = null
   logs.value = []
+  clearUploadedFile()
   loadInitial()
 })
 
-onMounted(() => {
-  loadInitial()
-  liveTimer = setInterval(() => pollLive(false), 2500)
-})
-
+onMounted(loadInitial)
 onBeforeUnmount(() => {
-  if (liveTimer) clearInterval(liveTimer)
+  if (liveTimer) clearTimeout(liveTimer)
 })
 </script>
 
@@ -223,57 +446,47 @@ onBeforeUnmount(() => {
       <p v-if="error" class="rounded border border-red-700/70 bg-red-950/60 px-3 py-2 text-sm text-red-200">
         {{ error }}
       </p>
-      <p v-if="warning" class="rounded border border-amber-600/70 bg-amber-950/50 px-3 py-2 text-xs text-amber-200">
-        {{ warning }}
-      </p>
 
       <div v-if="loading" class="panel p-8 text-center text-sm text-[#b8aa97]">
         Memuat monitor bot...
       </div>
 
       <template v-else-if="bot">
-        <!-- Status & Control Card -->
+        <!-- Status Card -->
         <section class="panel p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="font-display text-xl font-bold text-[#e6b333]">
-                {{ bot.label }} — {{ bot.status === 'running' ? 'Berjalan' : 'Berhenti' }}
+                {{ bot.label }} — {{ statusLabel }}
               </h2>
               <p class="mt-0.5 text-xs text-[#b8aa97]">
-                <template v-if="bot.status === 'running'">
+                <template v-if="isRunning">
                   Aktif selama {{ formatDuration(bot.uptime_seconds) }} • Tanpa batas waktu
                 </template>
                 <template v-else>
-                  Siap dijalankan • Pilih server, script, dan akun karakter
+                  Siap dijalankan • Tanpa batas waktu
                 </template>
               </p>
             </div>
 
-            <div class="flex items-center gap-2">
-              <button
-                v-if="bot.status === 'running'"
-                type="button"
-                class="btn-danger px-4 py-2 text-sm font-semibold"
-                :disabled="busy"
-                @click="stop"
-              >
-                <Square class="h-4 w-4" />
-                <span>Stop bot</span>
-              </button>
-              <button
-                v-else
-                type="button"
-                class="btn-battle px-5 py-2 text-sm"
-                :disabled="busy"
-                @click="start"
-              >
-                <Play class="h-4 w-4" />
-                <span>Start bot</span>
-              </button>
-            </div>
+            <button
+              v-if="isRunning"
+              type="button"
+              class="btn-danger px-4 py-2 text-sm font-semibold"
+              :disabled="busy"
+              @click="stop"
+            >
+              <Square class="h-4 w-4" />
+              <span>Stop bot</span>
+            </button>
           </div>
 
-          <BotStage :status="bot.status" :stage="summary.stage || ''" />
+          <BotStage
+            :status="bot.status"
+            :stage="summary.stage || ''"
+            :has-run="Boolean(bot.latest_run)"
+            :warning="warning"
+          />
 
           <dl class="grid gap-3 sm:grid-cols-3 text-sm">
             <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 px-3 py-2.5">
@@ -286,65 +499,280 @@ onBeforeUnmount(() => {
             </div>
             <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 px-3 py-2.5">
               <dt class="text-xs text-[#b8aa97]">Status</dt>
-              <dd class="mt-0.5 font-semibold" :class="bot.status === 'running' ? 'text-emerald-400' : 'text-[#b8aa97]'">
-                {{ bot.status }}
+              <dd class="mt-0.5 font-semibold" :class="isRunning ? 'text-emerald-400' : 'text-[#b8aa97]'">
+                {{ bot.latest_run?.state || bot.status }}
               </dd>
             </div>
           </dl>
+        </section>
 
-          <!-- Start configuration when stopped -->
-          <div v-if="bot.status !== 'running'" class="grid gap-3 md:grid-cols-3 pt-1">
-            <div>
-              <label class="mb-1 block text-xs text-[#b8aa97]">Server ({{ servers.length }})</label>
-              <select v-model="formServer" class="field-input">
-                <option v-for="srv in servers" :key="srv.name" :value="srv.name">
-                  {{ srv.name }} ({{ srv.count }}/{{ srv.max }}){{ srv.member ? ' ★' : '' }}{{ srv.muted ? ' • muted' : '' }}
-                </option>
-              </select>
+        <!-- Warning / Error banners -->
+        <p v-if="warning" class="flex items-center gap-2 rounded border border-amber-600/70 bg-amber-950/50 px-3 py-2 text-xs text-amber-300">
+          <AlertTriangle class="h-4 w-4 shrink-0" />
+          <span>{{ warning }}</span>
+        </p>
+        <p v-if="bot.latest_run?.error" class="rounded border border-red-700/70 bg-red-950/50 px-3 py-2 text-xs text-red-300">
+          {{ bot.latest_run.error }}
+        </p>
+
+        <!-- Full Start / Config Form (when stopped) -->
+        <form v-if="!isRunning" class="panel p-5 space-y-5" @submit.prevent="start">
+          <div class="text-center sm:text-left">
+            <h2 class="plaque">Konfigurasi Start</h2>
+          </div>
+
+          <!-- Script Picker -->
+          <div class="space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="text-sm font-medium text-[#f1eadb]">Script</label>
+              <div class="inline-flex rounded-md border border-[#5d4c32] bg-[#130f0c] p-0.5 text-xs">
+                <button
+                  type="button"
+                  class="rounded px-3 py-1 font-semibold cursor-pointer"
+                  :aria-pressed="scriptMode === 'saved'"
+                  :class="scriptMode === 'saved' ? 'bg-[#e6b333] text-[#1c120c]' : 'text-[#b8aa97] hover:text-[#f1eadb]'"
+                  @click="scriptMode = 'saved'"
+                >
+                  Template
+                </button>
+                <button
+                  type="button"
+                  class="rounded px-3 py-1 font-semibold cursor-pointer"
+                  :aria-pressed="scriptMode === 'file'"
+                  :class="scriptMode === 'file' ? 'bg-[#e6b333] text-[#1c120c]' : 'text-[#b8aa97] hover:text-[#f1eadb]'"
+                  @click="scriptMode = 'file'"
+                >
+                  File dari komputer
+                </button>
+              </div>
             </div>
-            <div>
-              <label class="mb-1 block text-xs text-[#b8aa97]">Script ({{ scripts.length }})</label>
-              <select v-model="formScriptId" class="field-input">
-                <option :value="null">— Tanpa script —</option>
-                <option v-for="sc in scripts" :key="sc.id" :value="sc.id">
-                  {{ sc.name }} ({{ sc.command_count }} step)
-                </option>
-              </select>
+
+            <!-- Template mode -->
+            <div v-if="scriptMode === 'saved'" class="space-y-2">
+              <div v-if="scripts.length > 5" class="relative">
+                <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#b8aa97] pointer-events-none" />
+                <input
+                  v-model="scriptSearch"
+                  type="text"
+                  class="field-input pl-8 pr-8 py-1.5 text-xs"
+                  placeholder="Cari script"
+                />
+                <button
+                  v-if="scriptSearch"
+                  type="button"
+                  class="absolute right-2 top-1/2 -translate-y-1/2 text-[#b8aa97] hover:text-[#f1eadb] cursor-pointer"
+                  aria-label="Hapus pencarian"
+                  @click="scriptSearch = ''"
+                >
+                  <X class="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div class="max-h-56 overflow-auto rounded-md border border-[#5d4c32]/70 bg-black/35 p-1.5 space-y-1">
+                <button
+                  v-for="sc in filteredScripts"
+                  :key="sc.id"
+                  type="button"
+                  class="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-left text-xs transition-colors cursor-pointer"
+                  :class="
+                    formScriptId === sc.id
+                      ? 'bg-[#3c3120] border border-[#e6b333]/80 text-[#f9db85]'
+                      : 'border border-transparent text-[#f1eadb] hover:bg-[#1f1914]'
+                  "
+                  @click="formScriptId = sc.id"
+                >
+                  <div class="min-w-0">
+                    <div class="font-semibold truncate">{{ sc.name }}</div>
+                    <div class="text-[11px] text-[#b8aa97]">{{ sc.command_count }} command</div>
+                  </div>
+                  <Check v-if="formScriptId === sc.id" class="h-4 w-4 shrink-0 text-[#e6b333]" />
+                </button>
+                <p v-if="filteredScripts.length === 0" class="p-4 text-center text-xs text-[#b8aa97]">
+                  {{ scripts.length === 0 ? 'Belum ada template. Pakai file dari komputer.' : 'Tidak ada script yang cocok.' }}
+                </p>
+              </div>
+              <div class="text-right">
+                <router-link to="/scripts" class="text-xs text-[#f9db85] hover:underline">
+                  Kelola template script →
+                </router-link>
+              </div>
             </div>
+
+            <!-- FileDrop mode -->
+            <div v-else class="space-y-2">
+              <input
+                ref="fileInput"
+                type="file"
+                accept=".gbot,.json,.txt"
+                class="hidden"
+                @change="onFileInputChange"
+              />
+              <div
+                class="flex flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed p-6 text-center transition-colors cursor-pointer"
+                :class="dragOver ? 'border-[#e6b333] bg-[#3c3120]/40' : 'border-[#5d4c32] bg-black/30 hover:border-[#e6b333]/70'"
+                @click="fileInput?.click()"
+                @dragover.prevent="dragOver = true"
+                @dragleave.prevent="dragOver = false"
+                @drop.prevent="onDropFile"
+              >
+                <Upload class="h-6 w-6 text-[#e6b333]" />
+                <template v-if="checkingFile">
+                  <p class="text-xs text-[#f9db85]">Memeriksa {{ uploadedFileName }}…</p>
+                </template>
+                <template v-else-if="uploadedInfo">
+                  <div class="flex items-center gap-2 text-xs text-emerald-300 font-semibold">
+                    <FileCode class="h-4 w-4" />
+                    <span>{{ uploadedFileName }} ({{ uploadedFileSize }} KB • {{ uploadedInfo.command_count }} command)</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn-outline px-2.5 py-1 text-[11px]"
+                    @click.stop="clearUploadedFile"
+                  >
+                    Hapus file
+                  </button>
+                </template>
+                <template v-else>
+                  <p class="text-xs font-medium text-[#f1eadb]">Klik untuk pilih file, atau seret ke sini</p>
+                  <p class="text-[11px] text-[#b8aa97]">.gbot atau .json, maks. 1 MB.</p>
+                </template>
+              </div>
+              <p v-if="uploadError" class="rounded border border-red-700/70 bg-red-950/60 px-3 py-2 text-xs text-red-200">
+                {{ uploadError }}
+              </p>
+            </div>
+          </div>
+
+          <!-- Account, Server, Class -->
+          <div class="grid gap-3 md:grid-cols-2">
             <div>
-              <label class="mb-1 block text-xs text-[#b8aa97]">Akun Karakter ({{ characters.length }})</label>
-              <select v-model="formCharacterId" class="field-input">
+              <label for="bot-char" class="mb-1 block text-xs text-[#b8aa97]">Akun Karakter (Vault Terenkripsi)</label>
+              <select id="bot-char" v-model="formCharacterId" class="field-input">
                 <option :value="null">— Akun lokal default —</option>
                 <option v-for="ch in characters" :key="ch.id" :value="ch.id">
                   {{ ch.username }}
                 </option>
               </select>
-            </div>
-            <div class="md:col-span-3 flex flex-wrap items-center gap-5 text-xs text-[#b8aa97]">
-              <label class="inline-flex items-center gap-2 cursor-pointer">
-                <input v-model="formLoop" type="checkbox" class="accent-[#e6b333]" />
-                <span>Loop script otomatis</span>
-              </label>
-              <label class="inline-flex items-center gap-2 cursor-pointer">
-                <input v-model="formReconnect" type="checkbox" class="accent-[#e6b333]" />
-                <span>Auto-reconnect jika terputus</span>
-              </label>
-              <router-link to="/scripts" class="ml-auto text-[#f9db85] hover:underline">
-                Kelola / upload .gbot →
+              <router-link to="/settings/profile" class="mt-1 inline-block text-[11px] text-[#f9db85] hover:underline">
+                Tambah / kelola password di Vault Karakter →
               </router-link>
             </div>
+
+            <div>
+              <label for="bot-server" class="mb-1 block text-xs text-[#b8aa97]">Server ({{ servers.length }})</label>
+              <select id="bot-server" v-model="formServer" class="field-input">
+                <option value="">Otomatis</option>
+                <option
+                  v-for="srv in servers"
+                  :key="srv.name"
+                  :value="srv.name"
+                  :disabled="srv.live !== false && srv.count >= srv.max"
+                >
+                  {{ srv.name }} ({{ srv.count }}/{{ srv.max }}){{ srv.muted ? ' · muted' : '' }}{{ srv.member ? ' · member' : '' }}{{ srv.live !== false && srv.count >= srv.max ? ' · penuh' : '' }}
+                </option>
+              </select>
+            </div>
           </div>
-        </section>
+
+          <div class="grid gap-3 md:grid-cols-2 items-end">
+            <div>
+              <label for="bot-class" class="mb-1 block text-xs text-[#b8aa97]">Class</label>
+              <select id="bot-class" v-model="formClass" class="field-input">
+                <option value="">Tidak diganti</option>
+                <option v-for="c in availableClasses" :key="c.name" :value="c.name">
+                  {{ c.name }}{{ c.equipped ? ' · dipakai' : '' }}
+                </option>
+              </select>
+            </div>
+            <div class="flex flex-col gap-1">
+              <button
+                type="button"
+                class="btn-outline px-3 py-2 text-xs self-start"
+                :disabled="fetchingClasses"
+                @click="fetchClasses"
+              >
+                <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': fetchingClasses }" />
+                <span>{{ fetchingClasses ? 'Mengambil...' : 'Ambil daftar class' }}</span>
+              </button>
+              <p v-if="classMsg" class="text-[11px] text-[#f9db85]">{{ classMsg }}</p>
+            </div>
+          </div>
+          <p class="-mt-3 text-[11px] text-[#b8aa97]">
+            Daftar dari sesi bot terakhir. Script yang mengganti class sendiri tetap memakai pilihannya.
+          </p>
+
+          <!-- Stop Condition -->
+          <div class="grid gap-3 sm:grid-cols-4">
+            <div class="sm:col-span-3">
+              <label for="stop-item" class="mb-1 block text-xs text-[#b8aa97]">Stop setelah dapat item</label>
+              <input
+                id="stop-item"
+                v-model="formStopItem"
+                type="text"
+                class="field-input"
+                placeholder="opsional (mis. Legion Token)"
+              />
+            </div>
+            <div>
+              <label for="stop-qty" class="mb-1 block text-xs text-[#b8aa97]">Jumlah</label>
+              <input
+                id="stop-qty"
+                v-model.number="formStopQty"
+                type="number"
+                min="1"
+                class="field-input"
+              />
+            </div>
+          </div>
+
+          <!-- Toggles -->
+          <div class="space-y-3 text-xs">
+            <label class="flex items-start gap-2.5 cursor-pointer">
+              <input v-model="formLoop" type="checkbox" class="mt-0.5 accent-[#e6b333]" />
+              <span>
+                <strong class="block text-[#f1eadb]">Ulangi script terus-menerus (loop)</strong>
+                <span class="text-[#b8aa97]">
+                  Cocok untuk farming. Matikan untuk script sekali jalan seperti story/misi: bot berhenti sendiri setelah script selesai.
+                </span>
+              </span>
+            </label>
+
+            <label class="flex items-start gap-2.5 cursor-pointer">
+              <input v-model="formAllowSell" type="checkbox" class="mt-0.5 accent-[#e6b333]" />
+              <span>
+                <strong class="block text-[#f1eadb]">Izinkan script menjual item</strong>
+                <span class="text-[#b8aa97]">
+                  Hanya perlu kalau script punya perintah jual (CmdSell). Penjualan permanen dan tidak bisa dibatalkan. Item dipakai dan item AC tidak dijual.
+                </span>
+              </span>
+            </label>
+
+            <label class="flex items-start gap-2.5 cursor-pointer">
+              <input v-model="formReconnect" type="checkbox" class="mt-0.5 accent-[#e6b333]" />
+              <span>
+                <strong class="block text-[#f1eadb]">Auto-reconnect jika terputus</strong>
+                <span class="text-[#b8aa97]">Coba sambung ulang otomatis dengan backoff bila koneksi socket terputus.</span>
+              </span>
+            </label>
+          </div>
+
+          <button type="submit" class="btn-battle w-full sm:w-auto px-6 py-2.5 text-sm" :disabled="!canStart">
+            <Play class="h-4 w-4" />
+            <span>{{ busy ? 'Memulai...' : 'Start' }}</span>
+          </button>
+        </form>
 
         <!-- Hasil sesi ini -->
-        <section class="panel p-5 space-y-4">
+        <section v-if="bot.latest_run" class="panel p-5 space-y-4">
           <div class="text-center sm:text-left">
             <h2 class="plaque">Hasil sesi ini</h2>
           </div>
 
-          <div class="space-y-1.5">
+          <div v-if="summary.steps > 0" class="space-y-1.5">
             <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span class="font-semibold text-[#f1eadb]">Progres misi</span>
+              <span class="font-semibold text-[#f1eadb]">
+                {{ summary.loop === false ? 'Progres misi' : 'Langkah script' }}
+              </span>
               <span class="text-[#b8aa97]">
                 Langkah {{ stepCurrent }} dari {{ stepTotal }} ({{ stepPercent }}%)
               </span>
@@ -355,9 +783,9 @@ onBeforeUnmount(() => {
                 :style="{ width: `${stepPercent}%` }"
               />
             </div>
-            <p class="text-xs text-[#b8aa97]">
+            <p v-if="summary.stage" class="text-xs text-[#b8aa97]">
               Bagian sekarang:
-              <span class="text-[#f9db85]">{{ summary.stage || 'Menunggu mulai...' }}</span>
+              <span class="text-[#f9db85]">{{ summary.stage }}</span>
             </p>
           </div>
 
@@ -383,16 +811,51 @@ onBeforeUnmount(() => {
               <div class="mt-0.5 text-lg font-semibold text-[#f1eadb]">{{ formatNumber(summary.quests_completed) }}</div>
             </div>
           </div>
+
+          <!-- Session reputation gained -->
+          <div v-if="sessionReps.length > 0" class="space-y-2 pt-1">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-[#f9db85]">Reputation</h3>
+            <div class="grid gap-2 sm:grid-cols-2">
+              <div
+                v-for="r in sessionReps"
+                :key="r.name"
+                class="flex items-center justify-between gap-2 rounded-md border border-[#5d4c32]/60 bg-black/35 px-3 py-2 text-xs"
+              >
+                <div>
+                  <div class="font-medium text-[#f1eadb]">{{ r.name }}</div>
+                  <div class="text-[11px] text-[#b8aa97]">
+                    Rank {{ r.rank }} · total {{ formatNumber(r.total) }}
+                  </div>
+                </div>
+                <span class="font-semibold text-emerald-400">+{{ formatNumber(r.gained) }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Session drops gained -->
+          <div v-if="sessionDrops.length > 0" class="space-y-2 pt-1">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-[#f9db85]">Item sesi ini</h3>
+            <ul class="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+              <li
+                v-for="d in sessionDrops"
+                :key="d.item_id || d.name"
+                class="flex items-center justify-between gap-2 rounded border border-[#5d4c32]/60 bg-black/35 px-3 py-1.5"
+              >
+                <span class="truncate text-[#f1eadb]">{{ d.name || d.item_id }}</span>
+                <span class="font-semibold text-[#f9db85]">×{{ formatNumber(d.quantity) }}</span>
+              </li>
+            </ul>
+          </div>
         </section>
 
         <!-- Live Log -->
-        <section class="panel p-5 space-y-3">
+        <section v-if="bot.latest_run" class="panel p-5 space-y-3">
           <div class="flex items-center justify-between gap-2">
             <h2 class="plaque">
               <Terminal class="h-4 w-4 text-[#e6b333]" />
               <span>Log</span>
             </h2>
-            <span class="text-xs text-[#b8aa97]">{{ logs.length }} baris</span>
+            <span class="text-xs text-[#b8aa97]">{{ logs.length }} baris (maks. 500)</span>
           </div>
           <pre
             ref="logEl"
@@ -415,6 +878,7 @@ onBeforeUnmount(() => {
           </div>
 
           <p v-if="loadingInv" class="text-sm text-[#b8aa97]">Memuat gold dan ACs...</p>
+          <p v-else-if="invError" class="text-sm text-red-300">Gold dan ACs gagal dimuat. Coba lagi.</p>
           <div v-else class="grid grid-cols-2 gap-3">
             <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
               <div class="text-xs text-[#b8aa97]">Gold</div>
@@ -452,6 +916,9 @@ onBeforeUnmount(() => {
           </div>
 
           <p v-if="loadingInv" class="text-sm text-[#b8aa97]">Memuat reputation...</p>
+          <p v-else-if="invError" class="text-sm text-red-300">Reputation gagal dimuat. Coba lagi.</p>
+          <p v-else-if="reputation.length === 0" class="text-sm text-[#b8aa97]">Belum ada reputation.</p>
+          <p v-else-if="filteredReputation.length === 0" class="text-sm text-[#b8aa97]">Tidak ada faction yang cocok.</p>
           <div v-else class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 max-h-96 overflow-auto pr-1">
             <div
               v-for="rep in filteredReputation"
@@ -460,14 +927,11 @@ onBeforeUnmount(() => {
             >
               <div class="flex items-center justify-between gap-2 text-xs">
                 <span class="font-medium text-[#f1eadb] truncate">{{ rep.name }}</span>
-                <span
-                  class="shrink-0 font-semibold"
-                  :class="rep.maxed ? 'text-[#e6b333]' : 'text-[#b8aa97]'"
-                >
-                  {{ rep.maxed ? 'Maksimal' : `Rank ${rep.rank}` }}
+                <span class="shrink-0 font-semibold" :class="rep.maxed ? 'text-[#e6b333]' : 'text-[#b8aa97]'">
+                  Rank {{ rep.rank }}
                 </span>
               </div>
-              <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/50">
+              <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#2b221a]">
                 <div
                   class="h-full rounded-full bg-[#e6b333]"
                   :style="{
@@ -476,14 +940,14 @@ onBeforeUnmount(() => {
                 />
               </div>
               <div class="mt-1 text-[10px] text-[#b8aa97]">
-                <template v-if="rep.maxed">Rank 10 • 302.500 XP</template>
-                <template v-else>{{ formatNumber(rep.current_xp) }} / {{ formatNumber(rep.required_xp) }} XP</template>
+                <template v-if="rep.maxed">Maksimal</template>
+                <template v-else>{{ formatNumber(rep.xp) }} / {{ formatNumber(rep.next_xp) }}</template>
               </div>
             </div>
           </div>
         </section>
 
-        <!-- Inventory -->
+        <!-- Inventory (Grouped Cards matching original) -->
         <section class="panel p-5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="plaque">
@@ -507,9 +971,9 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="flex flex-wrap gap-1.5">
+          <div v-if="itemCategories.length > 2" class="flex flex-wrap gap-1.5">
             <button
-              v-for="cat in categories"
+              v-for="cat in itemCategories"
               :key="cat"
               type="button"
               class="rounded-full border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer"
@@ -525,40 +989,47 @@ onBeforeUnmount(() => {
           </div>
 
           <p v-if="loadingInv" class="text-sm text-[#b8aa97]">Memuat inventory...</p>
-          <div v-else class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            <div
-              v-for="item in filteredInventory"
-              :key="item.char_item_id"
-              class="flex items-center justify-between gap-2 rounded-md border border-[#5d4c32]/60 bg-black/35 px-3 py-2 text-xs"
-            >
-              <div class="min-w-0">
-                <div
-                  class="font-medium truncate"
-                  :class="item.ac ? 'text-[#f9db85]' : 'text-[#f1eadb]'"
-                >
-                  {{ item.name }}
-                </div>
-                <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#b8aa97]">
-                  <span>{{ item.type }}</span>
-                  <span v-if="item.equipped" class="rounded bg-emerald-950/80 px-1.5 py-0.5 text-emerald-300 border border-emerald-700/60">
-                    dipakai
-                  </span>
-                  <span v-if="item.member" class="rounded bg-sky-950/80 px-1.5 py-0.5 text-sky-300 border border-sky-700/60">
-                    member
-                  </span>
-                </div>
-              </div>
-              <div class="shrink-0 text-right font-semibold text-[#f1eadb]">
-                <template v-if="item.type === 'Class'">Rank {{ item.quantity }}</template>
-                <template v-else-if="item.quantity > 1">×{{ formatNumber(item.quantity) }}</template>
-                <template v-else>—</template>
-              </div>
-            </div>
-          </div>
-
-          <p v-if="!loadingInv && filteredInventory.length === 0" class="text-center text-xs text-[#b8aa97] py-4">
+          <p v-else-if="invError" class="text-sm text-red-300">Inventory gagal dimuat. Coba lagi.</p>
+          <p v-else-if="groupedInventory.length === 0" class="text-center text-xs text-[#b8aa97] py-4">
             Tidak ada item yang cocok dengan filter.
           </p>
+
+          <div v-else class="sm:columns-2 lg:columns-3 gap-3 space-y-3">
+            <div
+              v-for="group in groupedInventory"
+              :key="group.type"
+              class="break-inside-avoid rounded-md border border-[#5d4c32]/70 bg-black/35 overflow-hidden"
+            >
+              <div class="flex items-center justify-between border-b border-[#5d4c32]/60 bg-[#1a1410] px-3 py-2 text-xs">
+                <span class="font-display font-bold uppercase tracking-wider text-[#f9db85]">{{ group.type }}</span>
+                <span class="text-[#b8aa97]">{{ group.items.length }}</span>
+              </div>
+              <ul class="max-h-80 overflow-auto divide-y divide-[#5d4c32]/30">
+                <li
+                  v-for="item in group.items"
+                  :key="item.char_item_id"
+                  class="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                >
+                  <div class="min-w-0">
+                    <span
+                      class="font-medium break-words"
+                      :class="item.ac ? 'text-amber-400' : 'text-[#f1eadb]'"
+                    >
+                      {{ item.name }}
+                    </span>
+                    <div class="mt-0.5 flex flex-wrap gap-1.5 text-[10px]">
+                      <span v-if="item.member" class="text-sky-300">member</span>
+                      <span v-if="item.equipped" class="text-green-400">dipakai</span>
+                    </div>
+                  </div>
+                  <div class="shrink-0 text-right font-semibold text-[#f1eadb]">
+                    <template v-if="item.type === 'Class'">Rank {{ classRankFromValue(item.quantity) }}</template>
+                    <template v-else-if="item.quantity > 1">×{{ formatNumber(item.quantity) }}</template>
+                  </div>
+                </li>
+              </ul>
+            </div>
+          </div>
 
           <p class="text-[11px] text-[#b8aa97]">Nama emas berarti item AC.</p>
         </section>

@@ -79,6 +79,10 @@ export function buildBotPayload(botRow) {
     aqw_user: character?.username || latestRun?.aqw_user || '-',
     auto_reconnect: Boolean(botRow.auto_reconnect),
     loop_script: Boolean(botRow.loop_script),
+    allow_sell: Boolean(botRow.allow_sell),
+    selected_class: botRow.selected_class || '',
+    stop_item: botRow.stop_item || '',
+    stop_qty: Number(botRow.stop_qty || 1),
     uptime_seconds: runningSeconds,
     engine_mode: config.engineMode,
     created_at: botRow.created_at,
@@ -128,6 +132,8 @@ function createInitialSummary(runId, commands, character) {
     script_restarts: 0,
     stuck_restarts: 0,
     classes,
+    items: [],
+    reputation: [],
     items_count: inventory.length,
     reputation_count: reputation.length,
   }
@@ -173,17 +179,34 @@ function runSimulationTick(botId, runId) {
     goldDelta = 1250 + Math.floor(Math.random() * 800)
     expDelta = 2400 + Math.floor(Math.random() * 1400)
     logLine = `[quest] Turn-in #${cmd.quest_id} selesai (+${goldDelta} gold, +${expDelta} exp)`
+    recordSessionRep(summary, 'Chaos', 250 + Math.floor(Math.random() * 150))
   } else if (cmd.type === 'kill' || cmd.type === 'kill_for') {
     const killsNow = 1 + Math.floor(Math.random() * 2)
     summary.kills = (summary.kills || 0) + killsNow
     goldDelta = 420 * killsNow + Math.floor(Math.random() * 250)
     expDelta = 960 * killsNow + Math.floor(Math.random() * 520)
     logLine = `[combat] Kalahin ${killsNow}x ${cmd.target || 'monster'} (+${goldDelta} gold, +${expDelta} exp)`
+    if (cmd.item) {
+      const hitQty = recordSessionDrop(summary, cmd.item, 1)
+      if (bot.stop_item && cmd.item.toLowerCase() === bot.stop_item.toLowerCase() && hitQty >= Number(bot.stop_qty || 1)) {
+        summary.gold = (summary.gold || 0) + goldDelta
+        summary.exp = (summary.exp || 0) + expDelta
+        appendLog(runId, `[stop-cond] Target tercapai: ${cmd.item} (${hitQty}/${bot.stop_qty})`)
+        stopBot(botId, `Target item tercapai: ${cmd.item} (${hitQty}x)`)
+        return
+      }
+    }
   } else if (cmd.type === 'skill') {
     logLine = `%xt%zm%gar%1%0%a${cmd.index || 1}>m:1%wvz%`
   } else if (cmd.type === 'get_drop') {
     logLine = `[drop] Mengambil item: ${cmd.item}`
     incrementDropIfExists(bot.character_id, cmd.item)
+    const hitQty = recordSessionDrop(summary, cmd.item, 1)
+    if (bot.stop_item && cmd.item.toLowerCase() === bot.stop_item.toLowerCase() && hitQty >= Number(bot.stop_qty || 1)) {
+      appendLog(runId, `[stop-cond] Target tercapai: ${cmd.item} (${hitQty}/${bot.stop_qty})`)
+      stopBot(botId, `Target item tercapai: ${cmd.item} (${hitQty}x)`)
+      return
+    }
   } else if (cmd.type === 'delay') {
     logLine = `[wait] Delay ${cmd.ms || 500}ms selesai`
   } else if (cmd.type === 'goto' || cmd.type === 'label') {
@@ -219,6 +242,28 @@ function runSimulationTick(botId, runId) {
   }
 
   appendLog(runId, logLine)
+}
+
+function recordSessionDrop(summary, name, qty = 1) {
+  if (!name || name === '*') return 0
+  if (!Array.isArray(summary.items)) summary.items = []
+  let entry = summary.items.find((i) => i.name.toLowerCase() === name.toLowerCase())
+  if (!entry) {
+    entry = { item_id: name, name, quantity: 0 }
+    summary.items.push(entry)
+  }
+  entry.quantity += qty
+  return entry.quantity
+}
+
+function recordSessionRep(summary, factionName, gained) {
+  if (!Array.isArray(summary.reputation)) summary.reputation = []
+  let entry = summary.reputation.find((r) => r.name.toLowerCase() === factionName.toLowerCase())
+  if (!entry) {
+    entry = { name: factionName, rank: 10, total: 302500, gained: 0 }
+    summary.reputation.push(entry)
+  }
+  entry.gained += gained
 }
 
 function incrementDropIfExists(characterId, itemName) {
@@ -268,17 +313,25 @@ export async function startBot(botId, options = {}) {
   const characterId = options.character_id !== undefined ? options.character_id : bot.character_id
   const autoReconnect = options.auto_reconnect !== undefined ? (options.auto_reconnect ? 1 : 0) : bot.auto_reconnect
   const loopScript = options.loop_script !== undefined ? (options.loop_script ? 1 : 0) : bot.loop_script
+  const allowSell = options.allow_sell !== undefined ? (options.allow_sell ? 1 : 0) : bot.allow_sell
+  const selectedClass = options.selected_class !== undefined ? String(options.selected_class || '') : (bot.selected_class || '')
+  const stopItem = options.stop_item !== undefined ? String(options.stop_item || '').trim() : (bot.stop_item || '')
+  const stopQty = options.stop_qty !== undefined ? Math.max(1, Number(options.stop_qty) || 1) : Number(bot.stop_qty || 1)
 
   const script = scriptId ? db.prepare('SELECT * FROM scripts WHERE id = ?').get(scriptId) : null
   const character = characterId ? db.prepare('SELECT * FROM characters WHERE id = ?').get(characterId) : null
-  const commands = script ? parseJsonSafe(script.commands_json, []) : []
+  const commands = Array.isArray(options.inline_commands) && options.inline_commands.length > 0
+    ? options.inline_commands
+    : (script ? parseJsonSafe(script.commands_json, []) : [])
+  const scriptName = options.inline_script_name || script?.name || 'No Script'
   const serverObj = SERVERS.find((s) => s.name === serverName) || SERVERS[0]
 
   db.prepare(`
     UPDATE bots
-    SET status = 'running', server = ?, script_id = ?, character_id = ?, auto_reconnect = ?, loop_script = ?, updated_at = ?
+    SET status = 'running', server = ?, script_id = ?, character_id = ?, auto_reconnect = ?, loop_script = ?,
+        allow_sell = ?, selected_class = ?, stop_item = ?, stop_qty = ?, updated_at = ?
     WHERE id = ?
-  `).run(serverObj.name, scriptId || null, characterId || null, autoReconnect, loopScript, now, botId)
+  `).run(serverObj.name, scriptId || null, characterId || null, autoReconnect, loopScript, allowSell, selectedClass, stopItem, stopQty, now, botId)
 
   // Close any stale running run
   db.prepare(`
@@ -291,7 +344,7 @@ export async function startBot(botId, options = {}) {
     VALUES (?, ?, ?, ?, 'running', '{}', ?, ?, ?)
   `).run(
     botId,
-    script?.name || 'No Script',
+    scriptName,
     character?.username || 'LocalAccount',
     serverObj.name,
     now,
@@ -304,7 +357,10 @@ export async function startBot(botId, options = {}) {
 
   db.prepare('UPDATE bot_runs SET summary_json = ? WHERE id = ?').run(JSON.stringify(summary), runId)
 
-  appendLog(runId, `[engine] mode=${config.engineMode} | script="${script?.name || 'None'}" (${commands.length} steps)`)
+  appendLog(runId, `[engine] mode=${config.engineMode} | script="${scriptName}" (${commands.length} steps)`)
+  if (selectedClass) appendLog(runId, `[class] target class: ${selectedClass}`)
+  if (stopItem) appendLog(runId, `[stop-cond] stop setelah dapat ${stopItem} ×${stopQty}`)
+  if (allowSell) appendLog(runId, `[warn] izin jual item (CmdSell) aktif`)
   appendLog(runId, `[net] connecting ${serverObj.name} (${serverObj.host}:${serverObj.port})...`)
   appendLog(runId, `[auth] session initialized for ${character?.username || 'LocalAccount'}`)
   appendLog(runId, `%xt%zm%getQuests%1%2857%4849%`)
@@ -320,12 +376,16 @@ export async function startBot(botId, options = {}) {
         bot_id: botId,
         run_id: runId,
         server: serverObj,
-        script_name: script?.name || '',
+        script_name: scriptName,
         commands,
         username: character.username,
         password,
         loop_script: Boolean(loopScript),
         auto_reconnect: Boolean(autoReconnect),
+        allow_sell: Boolean(allowSell),
+        selected_class: selectedClass,
+        stop_item: stopItem,
+        stop_qty: stopQty,
       })
     } catch (err) {
       await stopBot(botId, err.message)

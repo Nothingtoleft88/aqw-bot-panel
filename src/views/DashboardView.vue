@@ -3,8 +3,11 @@ import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { Plus, Play, Square, Trash2, Server, ScrollText, Clock, X } from 'lucide-vue-next'
 import AppShell from '@/components/AppShell.vue'
+import BotStage from '@/components/BotStage.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import { apiFetch } from '@/lib/api'
 import { formatDuration, formatNumber } from '@/lib/format'
+import { pushToast } from '@/lib/toast'
 
 const router = useRouter()
 const bots = ref([])
@@ -22,6 +25,12 @@ const serverOptions = [
   'Twilly', 'Twig', 'Zorbak', 'Galanoth', 'Swordhaven (EU)', 'Safiria', 'Espada',
 ]
 
+function statusLabel(bot) {
+  if (bot.status === 'running') return 'Berjalan'
+  if (!bot.latest_run) return 'Belum dijalankan'
+  return 'Berhenti'
+}
+
 async function loadBots() {
   try {
     const res = await apiFetch('/api/bots')
@@ -36,7 +45,7 @@ async function loadBots() {
 
 onMounted(() => {
   loadBots()
-  pollTimer = setInterval(loadBots, 4000)
+  pollTimer = setInterval(loadBots, 10000)
 })
 
 onBeforeUnmount(() => {
@@ -56,10 +65,12 @@ async function createBot() {
     })
     showCreateModal.value = false
     newLabel.value = ''
+    pushToast(`${res.bot.label} berhasil dibuat.`)
     await loadBots()
     router.push(`/bots/${res.bot.id}`)
   } catch (err) {
     error.value = err.message
+    pushToast(err.message, 'error')
   } finally {
     creating.value = false
   }
@@ -70,22 +81,27 @@ async function quickToggle(bot) {
   try {
     if (bot.status === 'running') {
       await apiFetch(`/api/bots/${bot.id}/stop`, { method: 'POST', body: JSON.stringify({}) })
+      pushToast(`${bot.label} dihentikan.`)
     } else {
       await apiFetch(`/api/bots/${bot.id}/start`, { method: 'POST', body: JSON.stringify({}) })
+      pushToast(`${bot.label} dimulai.`)
     }
     await loadBots()
   } catch (err) {
     error.value = err.message
+    pushToast(err.message, 'error')
   }
 }
 
 async function removeBot(bot) {
-  if (!window.confirm(`Hapus ${bot.label}?`)) return
+  if (!window.confirm(`Hapus ${bot.label}? Riwayat sesinya ikut hilang dari dashboard.`)) return
   try {
     await apiFetch(`/api/bots/${bot.id}`, { method: 'DELETE' })
+    pushToast(`${bot.label} dihapus.`)
     await loadBots()
   } catch (err) {
     error.value = err.message
+    pushToast(err.message, 'error')
   }
 }
 </script>
@@ -101,7 +117,7 @@ async function removeBot(bot) {
 
         <button
           type="button"
-          class="btn-battle px-4 py-2 text-xs sm:text-sm md:self-end"
+          class="btn-battle w-full md:w-auto px-4 py-2 text-xs sm:text-sm md:self-end"
           @click="showCreateModal = true"
         >
           <Plus class="h-4 w-4" />
@@ -117,14 +133,12 @@ async function removeBot(bot) {
         Memuat daftar bot...
       </div>
 
-      <div v-else-if="bots.length === 0" class="panel p-10 text-center">
-        <p class="font-display text-lg font-bold text-[#f9db85]">Belum ada bot</p>
-        <p class="mt-1 text-sm text-[#b8aa97]">Klik Tambah bot untuk membuat slot bot pertamamu.</p>
-        <button type="button" class="btn-battle mt-4 px-5 py-2 text-sm" @click="showCreateModal = true">
+      <EmptyState v-else-if="bots.length === 0">
+        <button type="button" class="btn-battle px-5 py-2 text-sm" @click="showCreateModal = true">
           <Plus class="h-4 w-4" />
           <span>Tambah bot</span>
         </button>
-      </div>
+      </EmptyState>
 
       <div v-else class="grid gap-3 md:grid-cols-3">
         <article
@@ -133,10 +147,19 @@ async function removeBot(bot) {
           class="panel panel-hover flex flex-col gap-3 p-4 cursor-pointer"
           @click="router.push(`/bots/${bot.id}`)"
         >
+          <BotStage
+            :status="bot.status"
+            :stage="bot.latest_run?.summary?.stage || ''"
+            :has-run="Boolean(bot.latest_run)"
+            compact
+          />
+
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
               <h2 class="text-2xl font-semibold text-[#f1eadb] truncate">{{ bot.label }}</h2>
-              <p class="text-sm text-[#f9db85] truncate">{{ bot.aqw_user }}</p>
+              <p class="text-sm text-[#f9db85] truncate">
+                {{ bot.aqw_user !== '-' ? bot.aqw_user : 'Akun belum diisi' }}
+              </p>
             </div>
             <span
               class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold border"
@@ -146,7 +169,7 @@ async function removeBot(bot) {
                   : 'border-[#5d4c32] bg-[#130f0c] text-[#b8aa97]'
               "
             >
-              {{ bot.status === 'running' ? 'Berjalan' : 'Berhenti' }}
+              {{ statusLabel(bot) }}
             </span>
           </div>
 
