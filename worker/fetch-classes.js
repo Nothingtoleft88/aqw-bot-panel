@@ -157,7 +157,7 @@ export async function fetchAqwCharacterSnapshot({
         const rawItems = Array.isArray(obj.items) ? obj.items : []
         const items = rawItems.map(normalizeItem)
         const classes = items
-          .filter((i) => i.type === 'Class')
+          .filter((i) => i.type === 'Class' || i.slot.toLowerCase() === 'ar')
           .map((i) => ({ name: i.name, equipped: i.equipped, rank: i.quantity || 1 }))
         const reputation = Array.isArray(obj.factions) ? obj.factions.map(normalizeFaction) : null
 

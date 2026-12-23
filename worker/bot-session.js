@@ -389,7 +389,7 @@ export class BotSession {
         this.reputation = obj.factions.map(normalizeFaction)
       }
       this.summary.classes = this.inventory
-        .filter((i) => i.type === 'Class')
+        .filter((i) => i.type === 'Class' || i.slot.toLowerCase() === 'ar')
         .map((i) => ({ name: i.name, equipped: i.equipped }))
       this.dirtyInventory = true
       this.log(`[inv] loaded ${this.inventory.length} items${this.reputation ? `, ${this.reputation.length} factions` : ''}`)

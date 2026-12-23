@@ -170,19 +170,21 @@ router.get('/:id', async (req, res) => {
     }))
 
   const characters = db
-    .prepare('SELECT id, username, note, gold, acs, inventory_json, updated_at FROM characters WHERE user_id = ? ORDER BY username ASC')
+    .prepare('SELECT id, username, note, gold, acs, password_enc, inventory_json, updated_at FROM characters WHERE user_id = ? ORDER BY username ASC')
     .all(req.user.id)
     .map((ch) => {
       const inv = parseJsonSafe(ch.inventory_json, [])
       const classes = inv
         .filter((i) => i.type === 'Class')
         .map((i) => ({ name: i.name, equipped: Boolean(i.equipped), rank: i.quantity || 1 }))
+      const decrypted = ch.password_enc ? (() => { try { return decryptSecret(ch.password_enc) } catch { return '' } })() : ''
       return {
         id: ch.id,
         username: ch.username,
         note: ch.note,
         gold: ch.gold,
         acs: ch.acs,
+        has_password: Boolean(decrypted && decrypted !== 'placeholder-not-real'),
         classes,
         updated_at: ch.updated_at,
       }
@@ -336,31 +338,44 @@ router.post('/:id/classes', async (req, res) => {
     return res.status(400).json({ error: 'Isi username dan password AQW dulu.' })
   }
 
-  // If saved character has a real encrypted password in external mode, offer live refresh via worker
+  // If saved character has a real encrypted password, do a live fetch in both live and external modes!
   const savedPass = character.password_enc ? decryptSecret(character.password_enc) : ''
-  if (savedPass && savedPass !== 'placeholder-not-real' && config.engineMode === 'external' && config.externalWorkerUrl) {
+  if (savedPass && savedPass !== 'placeholder-not-real' && (config.engineMode === 'live' || config.engineMode === 'external')) {
     try {
-      const wRes = await fetch(`${config.externalWorkerUrl.replace(/\/$/, '')}/fetch-classes`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(config.externalWorkerToken ? { Authorization: `Bearer ${config.externalWorkerToken}` } : {}),
-        },
-        body: JSON.stringify({ username: character.username, password: savedPass, server }),
-        signal: AbortSignal.timeout(30000),
-      })
-      const wData = await wRes.json().catch(() => ({}))
-      if (wRes.ok) {
-        upsertCharacterFromSnapshot(req.user.id, wData, savedPass, false)
-        return res.json({
-          live: true,
-          character_id: character.id,
-          username: wData.username,
-          classes: wData.classes || [],
+      let snapshot
+      if (config.engineMode === 'external' && config.externalWorkerUrl) {
+        const wRes = await fetch(`${config.externalWorkerUrl.replace(/\/$/, '')}/fetch-classes`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(config.externalWorkerToken ? { Authorization: `Bearer ${config.externalWorkerToken}` } : {}),
+          },
+          body: JSON.stringify({ username: character.username, password: savedPass, server }),
+          signal: AbortSignal.timeout(30000),
+        })
+        const wData = await wRes.json().catch(() => ({}))
+        if (!wRes.ok) throw new Error(wData?.error || `Worker fetch-classes error (${wRes.status})`)
+        snapshot = wData
+      } else {
+        snapshot = await fetchAqwCharacterSnapshot({
+          username: character.username,
+          password: savedPass,
+          preferredServer: server,
         })
       }
-    } catch {
-      // fall through to cached
+      upsertCharacterFromSnapshot(req.user.id, snapshot, savedPass, false)
+      return res.json({
+        live: true,
+        character_id: character.id,
+        username: snapshot.username,
+        server: snapshot.server,
+        gold: snapshot.gold,
+        acs: snapshot.acs,
+        items_count: snapshot.items?.length || 0,
+        classes: snapshot.classes || [],
+      })
+    } catch (err) {
+      return res.status(502).json({ error: `Gagal login/ambil class dari AQW: ${err.message}` })
     }
   }
 

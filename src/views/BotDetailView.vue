@@ -366,16 +366,19 @@ async function refreshServerList() {
 async function fetchClasses() {
   const u = formUsername.value.trim()
   const p = formPassword.value
-  if (!u || !p) {
-    if (!formCharacterId.value) {
-      classMsg.value = 'Isi username dan password AQW dulu.'
-      return
-    }
-    classMsg.value = 'Isi password AQW untuk narik class asli terbaru dari server.'
+  const hasSavedPassword = Boolean(selectedCharacter.value?.has_password)
+
+  if (!u) {
+    classMsg.value = 'Isi Username AQW dulu.'
+    return
+  }
+  if (!p && !hasSavedPassword) {
+    classMsg.value = 'Isi Password AQW dulu untuk narik class asli dari server AQW (atau centang Simpan ke Vault saat login).'
+    return
   }
 
   fetchingClasses.value = true
-  classMsg.value = u && p ? 'Login sebentar ke AQW untuk membaca class (10–30 detik)...' : 'Membaca cache...'
+  classMsg.value = 'Login sebentar ke AQW untuk membaca class (10–30 detik)...'
   try {
     const res = await apiFetch(`/api/bots/${botId.value}/classes`, {
       method: 'POST',
