@@ -92,6 +92,10 @@ function handleMockFrame(socket, frame) {
           },
         },
       }))
+    } else if (frame.includes('%gar%')) {
+      // Simulate monster dying + drop appearing on attack
+      sendFrame(socket, JSON.stringify({ b: { o: { cmd: 'ct', m: { 7: { intHP: 0, intState: 0 } } } } }))
+      sendFrame(socket, JSON.stringify({ b: { o: { cmd: 'dropItem', items: { 5551: { sName: 'Legion Token', iQty: 1 } } } } }))
     } else if (frame.includes('%tryQuestComplete%')) {
       sendFrame(socket, `%xt%ccqr%-1%4849%`)
       sendFrame(socket, `%xt%addGoldExp%-1%1500%3000%`)
@@ -258,7 +262,7 @@ async function run() {
     assert.equal(start.json.bot.status, 'running')
 
     // Give worker time to complete handshake, init, run commands, and flush ingest
-    await new Promise((r) => setTimeout(r, 5200))
+    await new Promise((r) => setTimeout(r, 6200))
 
     const live = await api(`/api/bots/${botId}/live?after=0`, {}, cookie)
     assert.equal(live.res.status, 200)
@@ -279,7 +283,10 @@ async function run() {
     assert.ok(receivedXt.some((p) => p.includes('%tfer%MockHero%dreadrock-99999%')), `missing numeric tfer packet: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('%acceptQuest%42%4849%')), `missing acceptQuest with updated roomId=42: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('>m:7%')), `expected real monster targeting >m:7: ${receivedXt.join(' | ')}`)
+    assert.ok(receivedXt.some((p) => p.includes('%moveToCell%42%r2%')), `expected moveToCell to monster frame r2: ${receivedXt.join(' | ')}`)
+    assert.ok(receivedXt.some((p) => p.includes('%getDrop%42%5551%')), `expected auto-pickup getDrop 5551: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('%tryQuestComplete%42%4849%-1%false%')), `missing tryQuestComplete packet: ${receivedXt.join(' | ')}`)
+    assert.equal(live.json.bot.latest_run.summary.kills, 1, 'expected 1 real kill from ct tick')
 
     const stop = await api(`/api/bots/${botId}/stop`, { method: 'POST', body: '{}' }, cookie)
     assert.equal(stop.res.status, 200)

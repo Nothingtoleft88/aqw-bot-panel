@@ -372,9 +372,11 @@ export async function startBot(botId, options = {}) {
   if (selectedClass) appendLog(runId, `[class] target class: ${selectedClass}`)
   if (stopItem) appendLog(runId, `[stop-cond] stop setelah dapat ${stopItem} ×${stopQty}`)
   if (allowSell) appendLog(runId, `[warn] izin jual item (CmdSell) aktif`)
-  appendLog(runId, `[net] connecting ${serverObj.name} (${serverObj.host}:${serverObj.port})...`)
-  appendLog(runId, `[auth] session initialized for ${character?.username || 'LocalAccount'}`)
-  appendLog(runId, `%xt%zm%getQuests%1%2857%4849%`)
+  if (config.engineMode === 'simulator') {
+    appendLog(runId, `[net] connecting ${serverObj.name} (${serverObj.host}:${serverObj.port})...`)
+    appendLog(runId, `[auth] session initialized for ${character?.username || 'LocalAccount'}`)
+    appendLog(runId, `%xt%zm%getQuests%1%2857%4849%`)
+  }
 
   if (config.engineMode === 'external' || config.engineMode === 'live') {
     const password = options.direct_password || (character?.password_enc ? decryptSecret(character.password_enc) : '')
