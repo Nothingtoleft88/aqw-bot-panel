@@ -54,6 +54,9 @@ const formUsername = ref('')
 const formPassword = ref('')
 const formSaveToVault = ref(false)
 const formClass = ref('')
+const formCombatMode = ref('auto')
+const formAutoEnhance = ref(false)
+const formEnhanceType = ref('auto')
 const formStopItem = ref('')
 const formStopQty = ref(1)
 const formLoop = ref(true)
@@ -214,6 +217,9 @@ function syncFormFromBot(b) {
   formUsername.value = linked?.username || (b.aqw_user && b.aqw_user !== '-' ? b.aqw_user : '')
   formPassword.value = ''
   formClass.value = b.selected_class || ''
+  formCombatMode.value = b.combat_mode || 'auto'
+  formAutoEnhance.value = Boolean(b.auto_enhance)
+  formEnhanceType.value = b.enhance_type || 'auto'
   formStopItem.value = b.stop_item || ''
   formStopQty.value = Number(b.stop_qty || 1)
   formLoop.value = b.loop_script !== false
@@ -453,6 +459,9 @@ async function start() {
       password: formPassword.value,
       save_to_vault: formSaveToVault.value,
       selected_class: formClass.value,
+      combat_mode: formCombatMode.value,
+      auto_enhance: formAutoEnhance.value,
+      enhance_type: formEnhanceType.value,
       stop_item: formStopItem.value.trim(),
       stop_qty: Math.max(1, Number(formStopQty.value) || 1),
       loop_script: formLoop.value,
@@ -863,7 +872,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- Stop Condition -->
+          <!-- Stop Condition & Skill Mode -->
           <div class="grid gap-3 md:grid-cols-2">
             <div class="grid grid-cols-3 gap-2">
               <div class="col-span-2">
@@ -887,6 +896,43 @@ onBeforeUnmount(() => {
                   placeholder="1"
                 />
               </div>
+            </div>
+
+            <div>
+              <label for="combat-mode" class="mb-1 block text-xs text-[#f1eadb]">Mode rotasi skill</label>
+              <select id="combat-mode" v-model="formCombatMode" class="field-input">
+                <option value="auto">Otomatis (deteksi Boss / Farm)</option>
+                <option value="farm">Farming (AoE / DPS cepat)</option>
+                <option value="boss">Boss (sustain / nuke / debuff)</option>
+              </select>
+              <p class="mt-1 text-[11px] text-[#b8aa97]">
+                Rotasi &amp; cooldown skill otomatis disesuaikan dengan class yang dipakai (Ninja, LR, VHL, AP, SC, Shaman, dll.).
+              </p>
+            </div>
+          </div>
+
+          <!-- Auto-enhance checkbox -->
+          <div class="rounded-md border border-[#5d4c32]/60 bg-black/25 p-3 space-y-2.5 text-xs">
+            <label class="flex items-start gap-2.5 cursor-pointer">
+              <input v-model="formAutoEnhance" type="checkbox" class="mt-0.5 accent-[#e6b333]" />
+              <span>
+                <strong class="block text-[#f1eadb]">Enhance gear otomatis sebelum mulai quest</strong>
+                <span class="text-[#b8aa97]">
+                  Mencoba enhance Class, Weapon, Helm &amp; Cape terpasang sebelum script berjalan (menggunakan gold akun).
+                </span>
+              </span>
+            </label>
+            <div v-if="formAutoEnhance" class="pl-6 max-w-xs">
+              <label for="enhance-type" class="mb-1 block text-[11px] text-[#b8aa97]">Tipe Enhancement</label>
+              <select id="enhance-type" v-model="formEnhanceType" class="field-input py-1.5 text-xs">
+                <option value="auto">Otomatis sesuai class</option>
+                <option value="Lucky">Lucky</option>
+                <option value="Wizard">Wizard</option>
+                <option value="Fighter">Fighter</option>
+                <option value="Thief">Thief</option>
+                <option value="Healer">Healer</option>
+                <option value="Spellbreaker">Spellbreaker</option>
+              </select>
             </div>
           </div>
 

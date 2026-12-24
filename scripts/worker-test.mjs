@@ -257,7 +257,14 @@ async function run() {
     assert.equal(fetchRes.json.live, true, 'expected live class fetch')
     assert.equal(fetchRes.json.classes.length, 1, 'expected 1 class from mock SFS')
 
-    const start = await api(`/api/bots/${botId}/start`, { method: 'POST', body: '{}' }, cookie)
+    const start = await api(`/api/bots/${botId}/start`, {
+      method: 'POST',
+      body: JSON.stringify({
+        combat_mode: 'boss',
+        auto_enhance: true,
+        enhance_type: 'auto',
+      }),
+    }, cookie)
     assert.equal(start.res.status, 200, JSON.stringify(start.json))
     assert.equal(start.json.bot.status, 'running')
 
@@ -283,6 +290,7 @@ async function run() {
     assert.ok(receivedXt.some((p) => p.includes('%tfer%MockHero%dreadrock-99999%')), `missing numeric tfer packet: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('%acceptQuest%42%4849%')), `missing acceptQuest with updated roomId=42: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('>m:7%')), `expected real monster targeting >m:7: ${receivedXt.join(' | ')}`)
+    assert.ok(receivedXt.some((p) => p.includes('%enhanceItemShop%')), `expected enhanceItemShop before questing: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('%moveToCell%42%r2%')), `expected moveToCell to monster frame r2: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('%getDrop%42%5551%')), `expected auto-pickup getDrop 5551: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('%tryQuestComplete%42%4849%-1%false%')), `missing tryQuestComplete packet: ${receivedXt.join(' | ')}`)

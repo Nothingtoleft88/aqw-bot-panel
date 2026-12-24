@@ -1,5 +1,12 @@
 import { aqwHttpLogin } from './aqw-api.js'
 import { SmartFoxClient } from './sfs-client.js'
+import {
+  ENHANCE_BASE_IDS,
+  ENHANCE_SHOP_ID,
+  getClassProfile,
+  pickNextSkill,
+  resolveCombatMode,
+} from './class-profiles.js'
 
 function nowTime() {
   const d = new Date()
@@ -80,6 +87,12 @@ export class BotSession {
     this.autoReconnect = job.auto_reconnect !== false
     this.allowSell = Boolean(job.allow_sell)
     this.selectedClass = String(job.selected_class || '')
+    this.combatMode = ['auto', 'farm', 'boss'].includes(job.combat_mode) ? job.combat_mode : 'auto'
+    this.autoEnhance = Boolean(job.auto_enhance)
+    this.enhanceType = String(job.enhance_type || 'auto')
+    this.activeClassName = this.selectedClass
+    this.classProfile = getClassProfile(this.selectedClass)
+    this.skillLastUsed = new Map()
     this.stopItem = String(job.stop_item || '').trim()
     this.stopQty = Math.max(1, Number(job.stop_qty || 1))
 
@@ -380,18 +393,34 @@ export class BotSession {
     await initDone
     if (this.stopping) return
 
-    if (this.selectedClass && Array.isArray(this.inventory)) {
-      const clsItem = this.inventory.find(
-        (i) =>
-          (i.type === 'Class' || i.slot.toLowerCase() === 'ar') &&
-          i.name.toLowerCase() === this.selectedClass.toLowerCase(),
+    if (Array.isArray(this.inventory)) {
+      const equippedClass = this.inventory.find((i) => (i.type === 'Class' || i.slot.toLowerCase() === 'ar') && i.equipped)
+      if (this.selectedClass) {
+        const clsItem = this.inventory.find(
+          (i) =>
+            (i.type === 'Class' || i.slot.toLowerCase() === 'ar') &&
+            i.name.toLowerCase() === this.selectedClass.toLowerCase(),
+        )
+        if (clsItem && !clsItem.equipped) {
+          client.sendXt('equipItem', this.roomId, clsItem.item_id)
+          this.log(`[class] equip ${clsItem.name} (id=${clsItem.item_id})`)
+          this.activeClassName = clsItem.name
+          await this._abortableSleep(500)
+        } else if (clsItem?.equipped) {
+          this.activeClassName = clsItem.name
+          this.log(`[class] ${clsItem.name} sudah dipakai`)
+        }
+      } else if (equippedClass) {
+        this.activeClassName = equippedClass.name
+      }
+
+      this.classProfile = getClassProfile(this.activeClassName)
+      this.log(
+        `[class] profile=${this.classProfile.label} | mode=${this.combatMode} | rekomendasi enhance=${this.classProfile.enhance}`,
       )
-      if (clsItem && !clsItem.equipped) {
-        client.sendXt('equipItem', this.roomId, clsItem.item_id)
-        this.log(`[class] equip ${clsItem.name} (id=${clsItem.item_id})`)
-        await this._abortableSleep(500)
-      } else if (clsItem?.equipped) {
-        this.log(`[class] ${clsItem.name} sudah dipakai`)
+
+      if (this.autoEnhance && !this.stopping) {
+        await this._runAutoEnhance(client)
       }
     }
 
@@ -624,6 +653,31 @@ export class BotSession {
     if (obj?.cmd) this.log(`[json] cmd=${obj.cmd}`)
   }
 
+  async _runAutoEnhance(client) {
+    const resolvedType =
+      this.enhanceType && this.enhanceType !== 'auto'
+        ? this.enhanceType
+        : (this.classProfile?.enhance || 'Lucky')
+    const enhanceId = ENHANCE_BASE_IDS[resolvedType] || ENHANCE_BASE_IDS.Lucky
+    const gearSlots = new Set(['ar', 'weapon', 'he', 'ba'])
+    const equippedGear = (this.inventory || []).filter(
+      (i) => i.equipped && (gearSlots.has(String(i.slot).toLowerCase()) || i.type === 'Class' || i.type === 'Helm' || i.type === 'Cape'),
+    )
+
+    if (equippedGear.length === 0) {
+      this.log(`[enhance] tidak ada gear terpasang untuk di-enhance`)
+      return
+    }
+
+    this.log(`[enhance] mulai enhance ${equippedGear.length} gear ke "${resolvedType}" (shop=${ENHANCE_SHOP_ID}, enhId=${enhanceId})`)
+    for (const item of equippedGear) {
+      if (this.stopping || !client.connected) break
+      client.sendXt('enhanceItemShop', this.roomId, item.char_item_id, ENHANCE_SHOP_ID, enhanceId)
+      this.log(`[enhance] → ${item.name} (${item.type})`)
+      await this._abortableSleep(450)
+    }
+  }
+
   _waitForMove(timeoutMs = 7000) {
     return new Promise((resolve) => {
       const t = setTimeout(resolve, timeoutMs)
@@ -681,8 +735,10 @@ export class BotSession {
       await this._moveToCell(client, mob.frame, 'Left')
     }
 
-    this.log(`[combat] serang ${mob.name} (id=${mob.monMapId}, cell=${mob.frame}, hp=${mob.hp})`)
-    const skills = [1, 2, 3, 4]
+    const effectiveMode = resolveCombatMode(this.combatMode, mob, this.scriptName)
+    this.log(
+      `[combat] (${this.classProfile.label} • ${effectiveMode.toUpperCase()}) serang ${mob.name} (id=${mob.monMapId}, cell=${mob.frame}, hp=${mob.hp})`,
+    )
     const deadline = Date.now() + maxMs
     const startKills = this.summary.kills
     let swings = 0
@@ -699,11 +755,10 @@ export class BotSession {
         break
       }
 
-      const skillIdx = skills[this.skillCursor % skills.length]
-      this.skillCursor += 1
+      const skillKey = pickNextSkill(this.classProfile, effectiveMode, this.skillLastUsed, Date.now())
       this.actionId += 1
       swings += 1
-      client.sendXt('gar', this.roomId, this.actionId, `a${skillIdx}>m:${mob.monMapId}`, 'wvz')
+      client.sendXt('gar', this.roomId, this.actionId, `${skillKey}>m:${mob.monMapId}`, 'wvz')
 
       // Rest check if HP drops below 40%
       if (this.playerMaxHp > 0 && this.playerHp > 0 && this.playerHp < this.playerMaxHp * 0.4) {

@@ -70,6 +70,9 @@ export function initDatabase() {
       loop_script INTEGER NOT NULL DEFAULT 1,
       allow_sell INTEGER NOT NULL DEFAULT 0,
       selected_class TEXT NOT NULL DEFAULT '',
+      combat_mode TEXT NOT NULL DEFAULT 'auto',
+      auto_enhance INTEGER NOT NULL DEFAULT 0,
+      enhance_type TEXT NOT NULL DEFAULT 'auto',
       stop_item TEXT NOT NULL DEFAULT '',
       stop_qty INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
@@ -112,6 +115,9 @@ export function initDatabase() {
   const botCols = new Set(db.prepare('PRAGMA table_info(bots)').all().map((c) => c.name))
   if (!botCols.has('allow_sell')) db.exec('ALTER TABLE bots ADD COLUMN allow_sell INTEGER NOT NULL DEFAULT 0;')
   if (!botCols.has('selected_class')) db.exec("ALTER TABLE bots ADD COLUMN selected_class TEXT NOT NULL DEFAULT '';")
+  if (!botCols.has('combat_mode')) db.exec("ALTER TABLE bots ADD COLUMN combat_mode TEXT NOT NULL DEFAULT 'auto';")
+  if (!botCols.has('auto_enhance')) db.exec('ALTER TABLE bots ADD COLUMN auto_enhance INTEGER NOT NULL DEFAULT 0;')
+  if (!botCols.has('enhance_type')) db.exec("ALTER TABLE bots ADD COLUMN enhance_type TEXT NOT NULL DEFAULT 'auto';")
   if (!botCols.has('stop_item')) db.exec("ALTER TABLE bots ADD COLUMN stop_item TEXT NOT NULL DEFAULT '';")
   if (!botCols.has('stop_qty')) db.exec('ALTER TABLE bots ADD COLUMN stop_qty INTEGER NOT NULL DEFAULT 1;')
 

@@ -461,6 +461,9 @@ router.post('/:id/start', async (req, res) => {
       loop_script: req.body?.loop_script,
       allow_sell: req.body?.allow_sell,
       selected_class: req.body?.selected_class,
+      combat_mode: req.body?.combat_mode,
+      auto_enhance: req.body?.auto_enhance,
+      enhance_type: req.body?.enhance_type,
       stop_item: req.body?.stop_item,
       stop_qty: req.body?.stop_qty,
     })

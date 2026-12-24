@@ -83,6 +83,9 @@ export function buildBotPayload(botRow) {
     loop_script: Boolean(botRow.loop_script),
     allow_sell: Boolean(botRow.allow_sell),
     selected_class: botRow.selected_class || '',
+    combat_mode: botRow.combat_mode || 'auto',
+    auto_enhance: Boolean(botRow.auto_enhance),
+    enhance_type: botRow.enhance_type || 'auto',
     stop_item: botRow.stop_item || '',
     stop_qty: Number(botRow.stop_qty || 1),
     uptime_seconds: runningSeconds,
@@ -317,6 +320,9 @@ export async function startBot(botId, options = {}) {
   const loopScript = options.loop_script !== undefined ? (options.loop_script ? 1 : 0) : bot.loop_script
   const allowSell = options.allow_sell !== undefined ? (options.allow_sell ? 1 : 0) : bot.allow_sell
   const selectedClass = options.selected_class !== undefined ? String(options.selected_class || '') : (bot.selected_class || '')
+  const combatMode = ['auto', 'farm', 'boss'].includes(options.combat_mode) ? options.combat_mode : (bot.combat_mode || 'auto')
+  const autoEnhance = options.auto_enhance !== undefined ? (options.auto_enhance ? 1 : 0) : (bot.auto_enhance || 0)
+  const enhanceType = options.enhance_type !== undefined ? String(options.enhance_type || 'auto') : (bot.enhance_type || 'auto')
   const stopItem = options.stop_item !== undefined ? String(options.stop_item || '').trim() : (bot.stop_item || '')
   const stopQty = options.stop_qty !== undefined ? Math.max(1, Number(options.stop_qty) || 1) : Number(bot.stop_qty || 1)
 
@@ -340,9 +346,9 @@ export async function startBot(botId, options = {}) {
   db.prepare(`
     UPDATE bots
     SET status = 'running', server = ?, script_id = ?, character_id = ?, auto_reconnect = ?, loop_script = ?,
-        allow_sell = ?, selected_class = ?, stop_item = ?, stop_qty = ?, updated_at = ?
+        allow_sell = ?, selected_class = ?, combat_mode = ?, auto_enhance = ?, enhance_type = ?, stop_item = ?, stop_qty = ?, updated_at = ?
     WHERE id = ?
-  `).run(serverObj.name, scriptId || null, characterId || null, autoReconnect, loopScript, allowSell, selectedClass, stopItem, stopQty, now, botId)
+  `).run(serverObj.name, scriptId || null, characterId || null, autoReconnect, loopScript, allowSell, selectedClass, combatMode, autoEnhance, enhanceType, stopItem, stopQty, now, botId)
 
   // Close any stale running run
   db.prepare(`
@@ -370,6 +376,8 @@ export async function startBot(botId, options = {}) {
 
   appendLog(runId, `[engine] mode=${config.engineMode} | script="${scriptName}" (${commands.length} steps)`)
   if (selectedClass) appendLog(runId, `[class] target class: ${selectedClass}`)
+  appendLog(runId, `[combat] mode rotasi skill: ${combatMode}`)
+  if (autoEnhance) appendLog(runId, `[enhance] auto-enhance aktif (tipe=${enhanceType})`)
   if (stopItem) appendLog(runId, `[stop-cond] stop setelah dapat ${stopItem} ×${stopQty}`)
   if (allowSell) appendLog(runId, `[warn] izin jual item (CmdSell) aktif`)
   if (config.engineMode === 'simulator') {
@@ -398,6 +406,9 @@ export async function startBot(botId, options = {}) {
       auto_reconnect: Boolean(autoReconnect),
       allow_sell: Boolean(allowSell),
       selected_class: selectedClass,
+      combat_mode: combatMode,
+      auto_enhance: Boolean(autoEnhance),
+      enhance_type: enhanceType,
       stop_item: stopItem,
       stop_qty: stopQty,
     }
