@@ -330,6 +330,13 @@ export async function startBot(botId, options = {}) {
   const serverPool = liveServers.length > 0 ? liveServers : SERVERS
   const serverObj = serverPool.find((s) => s.name === serverName) || serverPool[0]
 
+  // Stop any previous in-process session BEFORE inserting the new bot_runs row
+  const prevLive = liveSessions.get(botId)
+  if (prevLive) {
+    liveSessions.delete(botId)
+    await prevLive.stop('Restarted').catch(() => {})
+  }
+
   db.prepare(`
     UPDATE bots
     SET status = 'running', server = ?, script_id = ?, character_id = ?, auto_reconnect = ?, loop_script = ?,
@@ -394,11 +401,6 @@ export async function startBot(botId, options = {}) {
     }
 
     if (config.engineMode === 'live') {
-      const prev = liveSessions.get(botId)
-      if (prev) {
-        liveSessions.delete(botId)
-        await prev.stop('Restarted').catch(() => {})
-      }
       const session = new BotSession(jobPayload, {
         panelUrl: `http://${config.host}:${config.port}`,
         workerToken: config.externalWorkerToken,

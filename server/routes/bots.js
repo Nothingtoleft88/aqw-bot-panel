@@ -44,10 +44,15 @@ router.post('/:id/ingest', (req, res) => {
   const botId = Number(req.params.id)
   const bot = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
   if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
-  const run = db
+  const latestRun = db
     .prepare('SELECT * FROM bot_runs WHERE bot_id = ? ORDER BY id DESC LIMIT 1')
     .get(botId)
-  if (!run) return res.status(409).json({ error: 'Tidak ada run aktif.' })
+  const requestedRunId = req.body?.run_id ? Number(req.body.run_id) : null
+  const run = requestedRunId
+    ? db.prepare('SELECT * FROM bot_runs WHERE id = ? AND bot_id = ?').get(requestedRunId, botId)
+    : latestRun
+  if (!run) return res.status(409).json({ error: 'Run tidak ditemukan.' })
+  const isLatestRun = latestRun && run.id === latestRun.id
 
   const now = new Date().toISOString()
   if (req.body?.summary && typeof req.body.summary === 'object') {
@@ -101,7 +106,9 @@ router.post('/:id/ingest', (req, res) => {
     db.prepare(
       "UPDATE bot_runs SET state = 'stopped', stop_reason = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ?",
     ).run(reason, errText, now, now, run.id)
-    db.prepare("UPDATE bots SET status = 'stopped', updated_at = ? WHERE id = ?").run(now, bot.id)
+    if (isLatestRun) {
+      db.prepare("UPDATE bots SET status = 'stopped', updated_at = ? WHERE id = ?").run(now, bot.id)
+    }
   }
 
   res.json({ ok: true })

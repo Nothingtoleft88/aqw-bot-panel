@@ -112,6 +112,8 @@ export class BotSession {
     this.dropMap = new Map()
     this.moveWaiters = []
     this.invWaiters = []
+    this.sleepTimers = new Set()
+    this.lastTferAt = 0
     this.gold = null
     this.acs = null
     this.inventory = null
@@ -151,14 +153,40 @@ export class BotSession {
     }
   }
 
+  _abortableSleep(ms) {
+    if (this.stopping) return Promise.resolve()
+    return new Promise((resolve) => {
+      const done = () => {
+        this.sleepTimers.delete(cancel)
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      const cancel = () => {
+        clearTimeout(timer)
+        done()
+      }
+      this.sleepTimers.add(cancel)
+    })
+  }
+
+  _wakeAllWaiters() {
+    for (const fn of this.moveWaiters.splice(0)) fn()
+    for (const fn of this.invWaiters.splice(0)) fn()
+    for (const cancel of Array.from(this.sleepTimers)) cancel()
+    this.sleepTimers.clear()
+  }
+
   async flush(extra = {}) {
+    if (this.stopping && !extra.force) return
     this.summary.duration_seconds = Math.max(0, Math.floor((Date.now() - this.startedAt) / 1000))
     const logs = this.logBuffer.splice(0, this.logBuffer.length)
     const body = {
+      run_id: this.runId,
       summary: this.summary,
       logs,
       ...extra,
     }
+    delete body.force
     if (this.dirtyInventory) {
       if (this.gold !== null) body.gold = this.gold
       if (this.acs !== null) body.acs = this.acs
@@ -184,31 +212,35 @@ export class BotSession {
 
   start() {
     this.flushTimer = setInterval(() => {
-      if (this.logBuffer.length > 0 || this.dirtyInventory || !this.stopping) {
+      if (this.stopping) return
+      if (this.logBuffer.length > 0 || this.dirtyInventory) {
         this.flush()
       }
     }, 1500)
     this.flushTimer.unref?.()
 
     this._runLoop().catch(async (err) => {
+      if (this.stopping) return
       this.summary.state = 'error'
       this.summary.stage = err.message
       this.log(`[error] ${err.message}`)
-      await this.flush({ state: 'stopped', error: err.message, stop_reason: err.message })
+      await this.flush({ state: 'stopped', error: err.message, stop_reason: err.message, force: true })
       this._cleanupTimers()
     })
   }
 
   async stop(reason = 'Dihentikan oleh operator') {
+    if (this.stopping) return
     this.stopping = true
     this.summary.state = 'stopped'
     this.log(`[worker] stop requested: ${reason}`)
+    this._wakeAllWaiters()
     if (this.client) {
       this.client.destroy()
       this.client = null
     }
     this._cleanupTimers()
-    await this.flush({ state: 'stopped', stop_reason: reason })
+    await this.flush({ state: 'stopped', stop_reason: reason, force: true })
   }
 
   refreshInventory() {
@@ -248,7 +280,7 @@ export class BotSession {
 
     if (!this.stopping) {
       this.summary.state = 'stopped'
-      await this.flush({ state: 'stopped', stop_reason: 'Script selesai (mode non-loop)' })
+      await this.flush({ state: 'stopped', stop_reason: 'Script selesai (mode non-loop)', force: true })
       this._cleanupTimers()
     }
   }
@@ -560,24 +592,30 @@ export class BotSession {
 
       if (cmd.type === 'join') {
         const cleanMap = normalizeMapName(cmd.map || 'battleon-99999')
+        const sinceTfer = Date.now() - this.lastTferAt
+        if (sinceTfer < 2200) {
+          await this._abortableSleep(2200 - sinceTfer)
+        }
+        if (this.stopping || !client.connected) break
+        this.lastTferAt = Date.now()
         client.sendXt('cmd', this.roomId, 'tfer', this.username, cleanMap)
         await this._waitForMove(6000)
-        await sleep(300)
+        await this._abortableSleep(350)
       } else if (cmd.type === 'move') {
         client.sendXt('moveToCell', this.roomId, cmd.cell || 'Enter', cmd.pad || 'Spawn')
-        await sleep(300)
+        await this._abortableSleep(300)
       } else if (cmd.type === 'quest_accept') {
         client.sendXt('acceptQuest', this.roomId, cmd.quest_id || '0')
-        await sleep(350)
+        await this._abortableSleep(350)
       } else if (cmd.type === 'quest_complete') {
         client.sendXt('tryQuestComplete', this.roomId, cmd.quest_id || '0', -1, 'false')
-        await sleep(450)
+        await this._abortableSleep(450)
       } else if (cmd.type === 'skill' || cmd.type === 'kill' || cmd.type === 'kill_for') {
         this.actionId += 1
         const skillIdx = Number(cmd.index || 1)
         const monId = this._pickMonsterId(cmd.target)
         client.sendXt('gar', this.roomId, this.actionId, `a${skillIdx}>m:${monId}`, 'wvz')
-        await sleep(this.stepDelayMs)
+        await this._abortableSleep(this.stepDelayMs)
       } else if (cmd.type === 'get_drop') {
         const key = String(cmd.item_id || cmd.item || '').toLowerCase()
         const resolvedId = /^\d+$/.test(key) ? key : (this.dropMap.get(key) || '')
@@ -586,15 +624,16 @@ export class BotSession {
         } else {
           this.log(`[drop] skip "${cmd.item}" (belum ada ID drop dari server)`)
         }
-        await sleep(250)
+        await this._abortableSleep(250)
       } else if (cmd.type === 'delay') {
-        await sleep(Math.min(10000, Number(cmd.ms || 500)))
+        await this._abortableSleep(Math.min(10000, Number(cmd.ms || 500)))
       } else if (cmd.type === 'goto' && cmd.target && this.labelIndex.has(String(cmd.target))) {
         idx = this.labelIndex.get(String(cmd.target))
         this.summary.script_restarts += 1
         continue
       }
 
+      if (this.stopping) break
       idx += 1
       if (idx >= cmds.length) {
         if (!this.loopScript) break
