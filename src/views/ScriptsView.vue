@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { Plus, Upload, Trash2, Save, FileCode, X, Search } from 'lucide-vue-next'
+import { Plus, Upload, Trash2, Save, FileCode, X, Search, ShieldCheck, CheckCircle2, XCircle } from 'lucide-vue-next'
 import AppShell from '@/components/AppShell.vue'
 import { apiFetch } from '@/lib/api'
 import { pushToast } from '@/lib/toast'
@@ -23,6 +23,17 @@ const formDesc = ref('')
 const formContent = ref('')
 const saving = ref(false)
 const fileInput = ref(null)
+
+// Live quest ID verifier state
+const showVerifier = ref(false)
+const characters = ref([])
+const verifyCharId = ref(null)
+const verifyUser = ref('')
+const verifyPass = ref('')
+const verifyServer = ref('')
+const verifying = ref(false)
+const verifyErr = ref('')
+const verifyReport = ref(null)
 
 const categoryTabs = computed(() => {
   const counts = new Map()
@@ -97,8 +108,19 @@ function badgeClass(cat) {
 async function loadScripts() {
   loading.value = true
   try {
-    const res = await apiFetch('/api/scripts')
+    const [res, chRes] = await Promise.all([
+      apiFetch('/api/scripts'),
+      apiFetch('/api/characters').catch(() => ({ characters: [] })),
+    ])
     scripts.value = res.scripts || []
+    characters.value = chRes.characters || []
+    if (!verifyCharId.value && characters.value.length > 0) {
+      const withPass = characters.value.find((c) => c.has_password)
+      if (withPass) {
+        verifyCharId.value = withPass.id
+        verifyUser.value = withPass.username
+      }
+    }
     if (Array.isArray(res.categories) && res.categories.length > 0) {
       categories.value = res.categories
     }
@@ -106,6 +128,31 @@ async function loadScripts() {
     error.value = err.message
   } finally {
     loading.value = false
+  }
+}
+
+async function runQuestVerification() {
+  verifying.value = true
+  verifyErr.value = ''
+  verifyReport.value = null
+  try {
+    const res = await apiFetch('/api/scripts/verify-quests', {
+      method: 'POST',
+      body: JSON.stringify({
+        character_id: verifyCharId.value,
+        username: verifyUser.value.trim(),
+        password: verifyPass.value,
+        server: verifyServer.value,
+      }),
+    })
+    verifyReport.value = res
+    verifyPass.value = ''
+    pushToast(`Verifikasi selesai: ${res.found_count}/${res.total} quest ID valid di ${res.server}.`)
+  } catch (err) {
+    verifyErr.value = err.message
+    pushToast(err.message, 'error')
+  } finally {
+    verifying.value = false
   }
 }
 
@@ -218,6 +265,10 @@ async function deleteScript(script) {
             class="hidden"
             @change="handleFileUpload"
           />
+          <button type="button" class="btn-outline px-3 py-2 text-xs" @click="showVerifier = !showVerifier">
+            <ShieldCheck class="h-3.5 w-3.5 text-[#e6b333]" />
+            <span>Uji Quest ID Live</span>
+          </button>
           <button type="button" class="btn-outline px-3 py-2 text-xs" @click="triggerUpload">
             <Upload class="h-3.5 w-3.5" />
             <span>Import .gbot</span>
@@ -228,6 +279,89 @@ async function deleteScript(script) {
           </button>
         </div>
       </div>
+
+      <!-- Live Quest ID Verifier Panel -->
+      <section v-if="showVerifier" class="panel p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="plaque">Verifikasi Quest ID (Live Server)</h2>
+          <button type="button" class="text-[#b8aa97] hover:text-[#f1eadb] cursor-pointer" @click="showVerifier = false">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+        <p class="text-xs text-[#b8aa97]">
+          Login sebentar ke server AQW asli lalu uji semua <code>quest_id</code> dari script tersimpan via paket <code>getQuests</code>. Password tidak disimpan.
+        </p>
+
+        <form class="grid gap-2.5 sm:grid-cols-4 items-end" @submit.prevent="runQuestVerification">
+          <div>
+            <label class="mb-1 block text-[11px] text-[#b8aa97]">Karakter Vault</label>
+            <select v-model="verifyCharId" class="field-input py-1.5 text-xs">
+              <option :value="null">Manual…</option>
+              <option v-for="ch in characters" :key="ch.id" :value="ch.id">
+                {{ ch.username }}{{ ch.has_password ? ' (saved)' : '' }}
+              </option>
+            </select>
+          </div>
+          <div>
+            <label class="mb-1 block text-[11px] text-[#b8aa97]">Username AQW</label>
+            <input v-model="verifyUser" type="text" class="field-input py-1.5 text-xs" placeholder="Opsional jika Vault" />
+          </div>
+          <div>
+            <label class="mb-1 block text-[11px] text-[#b8aa97]">Password AQW</label>
+            <input v-model="verifyPass" type="password" class="field-input py-1.5 text-xs" placeholder="••••••••" autocomplete="new-password" />
+          </div>
+          <button type="submit" class="btn-battle py-2 text-xs" :disabled="verifying">
+            <ShieldCheck class="h-3.5 w-3.5" />
+            <span>{{ verifying ? 'Menguji...' : 'Uji Semua Quest ID' }}</span>
+          </button>
+        </form>
+
+        <p v-if="verifyErr" class="rounded border border-red-700/70 bg-red-950/60 px-3 py-2 text-xs text-red-200">
+          {{ verifyErr }}
+        </p>
+
+        <div v-if="verifyReport" class="space-y-2">
+          <div class="text-xs text-[#b8aa97]">
+            Server: <strong class="text-[#f9db85]">{{ verifyReport.server }}</strong> •
+            Valid: <strong class="text-emerald-400">{{ verifyReport.found_count }}</strong> •
+            Tidak ditemukan: <strong class="text-red-400">{{ verifyReport.missing_count }}</strong>
+          </div>
+          <div class="overflow-auto rounded border border-[#5d4c32]/70 bg-black/40 max-h-64">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-[#1a1410] text-[#f9db85] border-b border-[#5d4c32]/60">
+                <tr>
+                  <th class="px-2.5 py-1.5">ID</th>
+                  <th class="px-2.5 py-1.5">Status</th>
+                  <th class="px-2.5 py-1.5">Nama Quest</th>
+                  <th class="px-2.5 py-1.5">Faction</th>
+                  <th class="px-2.5 py-1.5">Rep / Gold / Exp</th>
+                  <th class="px-2.5 py-1.5">Script</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[#5d4c32]/30">
+                <tr v-for="r in verifyReport.results" :key="r.quest_id">
+                  <td class="px-2.5 py-1.5 font-mono text-[#f9db85]">{{ r.quest_id }}</td>
+                  <td class="px-2.5 py-1.5">
+                    <span v-if="r.found" class="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                      <CheckCircle2 class="h-3.5 w-3.5" /> VALID
+                    </span>
+                    <span v-else class="inline-flex items-center gap-1 text-red-400 font-semibold">
+                      <XCircle class="h-3.5 w-3.5" /> SALAH
+                    </span>
+                  </td>
+                  <td class="px-2.5 py-1.5 text-[#f1eadb]">{{ r.name || '-' }}</td>
+                  <td class="px-2.5 py-1.5 text-[#b8aa97]">{{ r.faction || '-' }}</td>
+                  <td class="px-2.5 py-1.5 text-[#b8aa97]">
+                    <template v-if="r.found">+{{ r.rep }} / {{ r.gold }} / {{ r.exp }}</template>
+                    <template v-else>-</template>
+                  </td>
+                  <td class="px-2.5 py-1.5 text-[11px] text-[#b8aa97] max-w-[200px] truncate">{{ r.used_in.join(', ') }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
 
       <!-- Category filter pills + search -->
       <div class="panel p-3.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

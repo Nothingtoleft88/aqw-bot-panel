@@ -95,6 +95,22 @@ function handleMockFrame(socket, frame) {
     } else if (frame.includes('%tryQuestComplete%')) {
       sendFrame(socket, `%xt%ccqr%-1%4849%`)
       sendFrame(socket, `%xt%addGoldExp%-1%1500%3000%`)
+    } else if (frame.includes('%getQuests%')) {
+      const requested = frame.split('%').slice(4).filter((x) => /^\d+$/.test(x))
+      const quests = {}
+      if (requested.includes('4849')) {
+        quests['4849'] = {
+          QuestID: 4849,
+          sName: 'Undead Champion Recruitment',
+          sFactionName: 'Dreadrock',
+          iRep: 250,
+          iGold: 1000,
+          iExp: 2000,
+          iLvl: 1,
+        }
+      }
+      const qPayload = { b: { o: { cmd: 'getQuests', quests } } }
+      sendFrame(socket, 'Z' + zlib.deflateSync(Buffer.from(JSON.stringify(qPayload))).toString('base64'))
     }
   }
 }
@@ -269,8 +285,21 @@ async function run() {
     assert.equal(stop.res.status, 200)
     assert.equal(stop.json.bot.status, 'stopped')
 
+    // Test live quest verifier endpoint against mock SFS using compressed getQuests
+    const { verifyQuestIdsLive } = await import('../worker/verify-quests.js')
+    const vReport = await verifyQuestIdsLive({
+      username: 'MockHero',
+      password: TEST_GAME_PASSWORD,
+      preferredServer: 'Sepulchure',
+      questIds: ['4849', '999999'],
+      loginUrl: `http://127.0.0.1:${MOCK_API_PORT}/api/login/now`,
+    })
+    assert.equal(vReport.found_count, 1, 'expected quest 4849 valid')
+    assert.equal(vReport.missing_count, 1, 'expected quest 999999 missing')
+    assert.equal(vReport.results.find((r) => r.quest_id === '4849').name, 'Undead Champion Recruitment')
+
     console.log(
-      `WORKER_TEST_PASSED: HTTP login + SFS TCP handshake + ${receivedXt.length} XT packets + live inventory/gold/AC/rep sync + secret redaction + stop OK`,
+      `WORKER_TEST_PASSED: HTTP login + SFS TCP handshake + ${receivedXt.length} XT packets + live inventory/gold/AC/rep sync + quest verifier + secret redaction + stop OK`,
     )
   } finally {
     const waitExit = (proc) =>

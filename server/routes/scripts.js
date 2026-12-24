@@ -1,5 +1,7 @@
 import { Router } from 'express'
 import { db } from '../db.js'
+import { decryptSecret } from '../crypto.js'
+import { verifyQuestIdsLive } from '../../worker/verify-quests.js'
 import { inferScriptCategory, parseGbot, SCRIPT_CATEGORIES } from '../gbot.js'
 import { requireAuth } from './auth.js'
 
@@ -33,6 +35,76 @@ router.get('/', (req, res) => {
     .prepare('SELECT * FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC')
     .all(req.user.id)
   res.json({ scripts: rows.map((r) => formatScript(r, false)), categories: SCRIPT_CATEGORIES })
+})
+
+router.post('/verify-quests', async (req, res) => {
+  const rows = db
+    .prepare('SELECT id, name, category, commands_json FROM scripts WHERE user_id = ?')
+    .all(req.user.id)
+
+  const usageMap = new Map()
+  for (const row of rows) {
+    let cmds = []
+    try {
+      cmds = JSON.parse(row.commands_json)
+    } catch {
+      cmds = []
+    }
+    for (const c of cmds) {
+      if ((c.type === 'quest_accept' || c.type === 'quest_complete') && /^\d+$/.test(String(c.quest_id || ''))) {
+        const qid = String(c.quest_id)
+        if (!usageMap.has(qid)) usageMap.set(qid, new Set())
+        usageMap.get(qid).add(row.name)
+      }
+    }
+  }
+
+  const requestedIds = Array.isArray(req.body?.quest_ids) && req.body.quest_ids.length > 0
+    ? req.body.quest_ids.map((x) => String(x).trim()).filter((x) => /^\d+$/.test(x))
+    : Array.from(usageMap.keys())
+
+  let username = String(req.body?.username || '').trim()
+  let password = String(req.body?.password || '')
+  const server = String(req.body?.server || '')
+
+  if ((!username || !password) && req.body?.character_id) {
+    const ch = db
+      .prepare('SELECT username, password_enc FROM characters WHERE id = ? AND user_id = ?')
+      .get(Number(req.body.character_id), req.user.id)
+    if (ch) {
+      username = username || ch.username
+      if (!password && ch.password_enc) {
+        try {
+          const dec = decryptSecret(ch.password_enc)
+          if (dec && dec !== 'placeholder-not-real') password = dec
+        } catch {
+          password = ''
+        }
+      }
+    }
+  }
+
+  if (!username || !password) {
+    return res.status(400).json({
+      error: 'Isi Username & Password AQW (atau pilih karakter Vault yang sudah menyimpan password).',
+    })
+  }
+
+  try {
+    const report = await verifyQuestIdsLive({
+      username,
+      password,
+      preferredServer: server,
+      questIds: requestedIds,
+    })
+    report.results = report.results.map((r) => ({
+      ...r,
+      used_in: Array.from(usageMap.get(r.quest_id) || []),
+    }))
+    res.json(report)
+  } catch (err) {
+    res.status(502).json({ error: `Gagal verifikasi quest ID: ${err.message}` })
+  }
 })
 
 router.post('/check', (req, res) => {
