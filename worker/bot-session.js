@@ -68,6 +68,15 @@ function normalizeFaction(raw) {
   }
 }
 
+function normalizeMapName(raw) {
+  const s = String(raw || 'battleon-99999').trim().toLowerCase()
+  const [base, room] = s.split('-')
+  if (!room) return base || 'battleon'
+  // AQW server rejects scientific notation like "1e99" — must be plain digits!
+  if (/^\d+$/.test(room)) return `${base}-${room}`
+  return `${base}-99999`
+}
+
 export class BotSession {
   constructor(job, config) {
     this.botId = Number(job.bot_id)
@@ -97,6 +106,12 @@ export class BotSession {
     this.roomId = 1
     this.actionId = 0
     this.userId = ''
+    this.inventoryLoaded = false
+    this.joinedFirstRoom = false
+    this.roomMonsters = []
+    this.dropMap = new Map()
+    this.moveWaiters = []
+    this.invWaiters = []
     this.gold = null
     this.acs = null
     this.inventory = null
@@ -312,10 +327,39 @@ export class BotSession {
     this.log(`[auth] loginResponse sukses (userId=${this.userId})`)
 
     // Standard AQW post-login initialization packets
+    const initDone = new Promise((resolve) => {
+      const doneTimer = setTimeout(resolve, 7000)
+      const check = () => {
+        if (this.joinedFirstRoom && this.inventoryLoaded) {
+          clearTimeout(doneTimer)
+          resolve()
+        }
+      }
+      this.moveWaiters.push(check)
+      this.invWaiters.push(check)
+    })
+
     client.sendXt('firstJoin', 1)
-    client.sendXt('retrieveInventory', 1, this.userId)
-    client.sendXt('getQuests', 1)
-    await sleep(350)
+    await sleep(600)
+    client.sendXt('retrieveInventory', this.roomId, this.userId)
+    client.sendXt('getQuests', this.roomId)
+    await initDone
+
+    // Equip requested class once real inventory is loaded
+    if (this.selectedClass && Array.isArray(this.inventory)) {
+      const clsItem = this.inventory.find(
+        (i) =>
+          (i.type === 'Class' || i.slot.toLowerCase() === 'ar') &&
+          i.name.toLowerCase() === this.selectedClass.toLowerCase(),
+      )
+      if (clsItem && !clsItem.equipped) {
+        client.sendXt('equipItem', this.roomId, clsItem.item_id)
+        this.log(`[class] equip ${clsItem.name} (id=${clsItem.item_id})`)
+        await sleep(500)
+      } else if (clsItem?.equipped) {
+        this.log(`[class] ${clsItem.name} sudah dipakai`)
+      }
+    }
 
     await this._executeCommands(client)
   }
@@ -345,20 +389,28 @@ export class BotSession {
     }
 
     if (pkt.cmd === 'dropItem') {
-      const droppedName = pkt.args[0] || ''
-      this.log(`[drop] item drop: ${droppedName}`)
-      if (droppedName) {
-        let entry = this.summary.items.find((i) => i.name.toLowerCase() === droppedName.toLowerCase())
+      const rawDrop = pkt.args[0] || ''
+      this.log(`[drop] item drop: ${rawDrop}`)
+      if (rawDrop) {
+        if (/^\d+$/.test(rawDrop)) {
+          this.dropMap.set(rawDrop, rawDrop)
+        }
+        let entry = this.summary.items.find((i) => i.name.toLowerCase() === rawDrop.toLowerCase())
         if (!entry) {
-          entry = { item_id: droppedName, name: droppedName, quantity: 0 }
+          entry = { item_id: rawDrop, name: rawDrop, quantity: 0 }
           this.summary.items.push(entry)
         }
         entry.quantity += 1
-        if (this.stopItem && droppedName.toLowerCase() === this.stopItem.toLowerCase() && entry.quantity >= this.stopQty) {
-          this.log(`[stop-cond] target tercapai: ${droppedName} (${entry.quantity}/${this.stopQty})`)
-          this.stop(`Target item tercapai: ${droppedName} (${entry.quantity}x)`)
+        if (this.stopItem && rawDrop.toLowerCase() === this.stopItem.toLowerCase() && entry.quantity >= this.stopQty) {
+          this.log(`[stop-cond] target tercapai: ${rawDrop} (${entry.quantity}/${this.stopQty})`)
+          this.stop(`Target item tercapai: ${rawDrop} (${entry.quantity}x)`)
         }
       }
+      return
+    }
+
+    if (pkt.cmd === 'warning') {
+      this.log(`[warn] ${pkt.args.join(' ')}`)
       return
     }
 
@@ -372,6 +424,9 @@ export class BotSession {
       }
       return
     }
+
+    // Ignore noisy other-player movement & exit packets to keep log readable
+    if (pkt.cmd === 'uotls' || pkt.cmd === 'exitArea') return
 
     this.log(`[rx] ${pkt.raw}`)
   }
@@ -391,27 +446,106 @@ export class BotSession {
       this.summary.classes = this.inventory
         .filter((i) => i.type === 'Class' || i.slot.toLowerCase() === 'ar')
         .map((i) => ({ name: i.name, equipped: i.equipped }))
+      this.inventoryLoaded = true
       this.dirtyInventory = true
       this.log(`[inv] loaded ${this.inventory.length} items${this.reputation ? `, ${this.reputation.length} factions` : ''}`)
+      const waiters = this.invWaiters.splice(0)
+      waiters.forEach((fn) => fn())
       return
     }
 
-    if (cmd === 'moveToArea' && obj?.areaId) {
-      this.roomId = Number(obj.areaId)
-      this.log(`[map] masuk area ${obj.areaName || ''} (roomId=${this.roomId})`)
+    if (cmd === 'moveToArea') {
+      if (obj?.areaId) this.roomId = Number(obj.areaId)
+      this.joinedFirstRoom = true
+      // Cache monsters in room for real targeting (MonMapID + monster name from mondef/monBranch)
+      const defs = new Map()
+      if (Array.isArray(obj?.mondef)) {
+        for (const md of obj.mondef) {
+          defs.set(String(md.MonID), String(md.strMonName || '').toLowerCase())
+        }
+      }
+      if (Array.isArray(obj?.monmap) && Array.isArray(obj?.monBranch)) {
+        const branchById = new Map()
+        for (const b of obj.monBranch) {
+          branchById.set(String(b.MonMapID), b)
+        }
+        this.roomMonsters = obj.monmap.map((m) => {
+          const b = branchById.get(String(m.MonMapID)) || {}
+          return {
+            monMapId: String(m.MonMapID),
+            name: defs.get(String(m.MonID)) || '',
+            frame: String(m.strFrame || ''),
+            hp: Number(b.intHP ?? 1),
+            state: Number(b.intState ?? 1),
+          }
+        })
+      } else {
+        this.roomMonsters = []
+      }
+      this.log(`[map] masuk area ${obj.areaName || ''} (roomId=${this.roomId}, mobs=${this.roomMonsters.length})`)
+      const waiters = this.moveWaiters.splice(0)
+      waiters.forEach((fn) => fn())
       return
     }
 
-    if (cmd === 'ct' && obj?.p) {
-      // Combat tick summary
-      this.summary.kills += Number(obj.kills || 0)
-      if (obj.died) this.summary.deaths += 1
+    if (cmd === 'dropItem' && obj?.items && typeof obj.items === 'object') {
+      for (const [itemId, itemObj] of Object.entries(obj.items)) {
+        const name = String(itemObj?.sName || '')
+        if (name) this.dropMap.set(name.toLowerCase(), String(itemId))
+        this.log(`[drop] ${name || itemId} (id=${itemId})`)
+      }
       return
     }
+
+    if (cmd === 'ct') {
+      // Update live monster HP/alive state from combat tick
+      if (obj?.m && typeof obj.m === 'object') {
+        for (const [mid, mState] of Object.entries(obj.m)) {
+          const target = this.roomMonsters.find((m) => m.monMapId === String(mid))
+          if (target) {
+            if (mState.intHP !== undefined) target.hp = Number(mState.intHP)
+            if (mState.intState !== undefined) {
+              if (target.state !== 0 && Number(mState.intState) === 0) {
+                this.summary.kills += 1
+              }
+              target.state = Number(mState.intState)
+            }
+          }
+        }
+      }
+      if (obj?.kills) this.summary.kills += Number(obj.kills || 0)
+      if (obj?.died) this.summary.deaths += 1
+      return
+    }
+
+    // Ignore noisy other-player appearance broadcasts
+    if (cmd === 'uotls' || cmd === 'equipItem' || cmd === 'updateClass' || cmd === 'wearItem' || cmd === 'sars') return
 
     if (obj?.cmd) {
       this.log(`[json] cmd=${obj.cmd}`)
     }
+  }
+
+  _waitForMove(timeoutMs = 6000) {
+    return new Promise((resolve) => {
+      const t = setTimeout(resolve, timeoutMs)
+      this.moveWaiters.push(() => {
+        clearTimeout(t)
+        resolve()
+      })
+    })
+  }
+
+  _pickMonsterId(targetName = '*') {
+    const alive = this.roomMonsters.filter((m) => m.state !== 0 && m.hp > 0)
+    if (targetName && targetName !== '*') {
+      const t = targetName.toLowerCase()
+      const exact = alive.find((m) => m.name.includes(t))
+      if (exact) return exact.monMapId
+      const anyMatch = this.roomMonsters.find((m) => m.name.includes(t))
+      if (anyMatch) return anyMatch.monMapId
+    }
+    return alive[0]?.monMapId || this.roomMonsters[0]?.monMapId || '1'
   }
 
   async _executeCommands(client) {
@@ -425,24 +559,33 @@ export class BotSession {
       this.summary.stage = cmd.label || cmd.type
 
       if (cmd.type === 'join') {
-        client.sendXt('cmd', this.roomId, 'tfer', this.username, cmd.map || 'battleon-1e99')
-        await sleep(Math.max(400, this.stepDelayMs))
+        const cleanMap = normalizeMapName(cmd.map || 'battleon-99999')
+        client.sendXt('cmd', this.roomId, 'tfer', this.username, cleanMap)
+        await this._waitForMove(6000)
+        await sleep(300)
       } else if (cmd.type === 'move') {
         client.sendXt('moveToCell', this.roomId, cmd.cell || 'Enter', cmd.pad || 'Spawn')
-        await sleep(250)
+        await sleep(300)
       } else if (cmd.type === 'quest_accept') {
         client.sendXt('acceptQuest', this.roomId, cmd.quest_id || '0')
-        await sleep(300)
+        await sleep(350)
       } else if (cmd.type === 'quest_complete') {
         client.sendXt('tryQuestComplete', this.roomId, cmd.quest_id || '0', -1, 'false')
-        await sleep(350)
+        await sleep(450)
       } else if (cmd.type === 'skill' || cmd.type === 'kill' || cmd.type === 'kill_for') {
         this.actionId += 1
         const skillIdx = Number(cmd.index || 1)
-        client.sendXt('gar', this.roomId, this.actionId, `a${skillIdx}>m:1`, 'wvz')
+        const monId = this._pickMonsterId(cmd.target)
+        client.sendXt('gar', this.roomId, this.actionId, `a${skillIdx}>m:${monId}`, 'wvz')
         await sleep(this.stepDelayMs)
       } else if (cmd.type === 'get_drop') {
-        client.sendXt('getDrop', this.roomId, cmd.item_id || cmd.item || '0')
+        const key = String(cmd.item_id || cmd.item || '').toLowerCase()
+        const resolvedId = /^\d+$/.test(key) ? key : (this.dropMap.get(key) || '')
+        if (resolvedId) {
+          client.sendXt('getDrop', this.roomId, resolvedId)
+        } else {
+          this.log(`[drop] skip "${cmd.item}" (belum ada ID drop dari server)`)
+        }
         await sleep(250)
       } else if (cmd.type === 'delay') {
         await sleep(Math.min(10000, Number(cmd.ms || 500)))

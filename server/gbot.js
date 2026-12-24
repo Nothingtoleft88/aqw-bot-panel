@@ -14,7 +14,7 @@ export function parseGbot(rawContent) {
     try {
       parsed = JSON.parse(trimmed)
     } catch {
-      // Allow plain line-based mini-scripts: "join icestormarena-1e99", "kill *", "quest 2857"
+      // Allow plain line-based mini-scripts: "join icestormarena-99999", "kill *", "quest 2857"
       return parsePlainScript(trimmed)
     }
   } else {
@@ -63,7 +63,7 @@ function parsePlainScript(text) {
     const [verbRaw, ...rest] = line.split(/\s+/)
     const verb = verbRaw.toLowerCase()
     const arg = rest.join(' ')
-    if (verb === 'join') return { id: idx + 1, type: 'join', map: arg || 'battleon-1e99', label: `Join ${arg || 'battleon-1e99'}` }
+    if (verb === 'join') return { id: idx + 1, type: 'join', map: arg || 'battleon-99999', label: `Join ${arg || 'battleon-99999'}` }
     if (verb === 'kill') return { id: idx + 1, type: 'kill', target: arg || '*', label: `Kill ${arg || '*'}` }
     if (verb === 'accept' || verb === 'quest') return { id: idx + 1, type: 'quest_accept', quest_id: arg || '0', label: `Accept quest ${arg}` }
     if (verb === 'complete' || verb === 'turnin') return { id: idx + 1, type: 'quest_complete', quest_id: arg || '0', label: `Complete quest ${arg}` }
@@ -91,7 +91,7 @@ function normalizeCommand(cmd, idx) {
   const lower = typeTag.toLowerCase()
 
   if (lower.includes('cmdjoin') || lower === 'join') {
-    const map = String(cmd.Map || cmd.map || 'battleon-1e99')
+    const map = String(cmd.Map || cmd.map || 'battleon-99999')
     return { id: idx + 1, type: 'join', map, cell: cmd.Cell || cmd.cell || 'Enter', pad: cmd.Pad || cmd.pad || 'Spawn', label: `Join ${map}` }
   }
   if (lower.includes('cmdkillfor') || lower === 'kill_for') {
@@ -177,29 +177,29 @@ export const STARTER_SCRIPTS = [
     description: 'Rute berurutan 13 Lords of Chaos (matikan loop untuk 1x jalan).',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'oaklore-1e99' },
+      { type: 'join', map: 'oaklore-99999' },
       { type: 'kill', target: 'Bone-Breaker' },
-      { type: 'join', map: 'escherion-1e99' },
+      { type: 'join', map: 'escherion-99999' },
       { type: 'kill', target: 'Escherion' },
-      { type: 'join', map: 'dwarfhold-1e99' },
+      { type: 'join', map: 'dwarfhold-99999' },
       { type: 'kill', target: 'Chaotic Drow' },
-      { type: 'join', map: 'vath-1e99' },
+      { type: 'join', map: 'vath-99999' },
       { type: 'kill', target: 'Vath' },
-      { type: 'join', map: 'kitsune-1e99' },
+      { type: 'join', map: 'kitsune-99999' },
       { type: 'kill', target: 'Kitsune' },
-      { type: 'join', map: 'wolfwing-1e99' },
+      { type: 'join', map: 'wolfwing-99999' },
       { type: 'kill', target: 'Wolfwing' },
-      { type: 'join', map: 'ledgermayne-1e99' },
+      { type: 'join', map: 'ledgermayne-99999' },
       { type: 'kill', target: 'Ledgermayne' },
-      { type: 'join', map: 'tibicenas-1e99' },
+      { type: 'join', map: 'tibicenas-99999' },
       { type: 'kill', target: 'Tibicenas' },
-      { type: 'join', map: 'mythsong-1e99' },
+      { type: 'join', map: 'mythsong-99999' },
       { type: 'kill', target: 'Kimberly' },
-      { type: 'join', map: 'bloodtusk-1e99' },
+      { type: 'join', map: 'bloodtusk-99999' },
       { type: 'kill', target: 'Khasaanda' },
-      { type: 'join', map: 'swordhavenfalls-1e99' },
+      { type: 'join', map: 'swordhavenfalls-99999' },
       { type: 'kill', target: 'Iadoa' },
-      { type: 'join', map: 'mountdoomskull-1e99' },
+      { type: 'join', map: 'mountdoomskull-99999' },
       { type: 'kill', target: 'Drakath' },
       { type: 'delay', ms: 1000 },
     ]),
@@ -210,10 +210,10 @@ export const STARTER_SCRIPTS = [
     description: 'Awal cerita Oaklore & pembersihan area Swordhaven.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'oaklore-1e99' },
+      { type: 'join', map: 'oaklore-99999' },
       { type: 'move', cell: 'Enter', pad: 'Spawn' },
       { type: 'kill', target: 'Bone-Breaker' },
-      { type: 'join', map: 'swordhaven-1e99' },
+      { type: 'join', map: 'swordhaven-99999' },
       { type: 'kill', target: 'Slime' },
       { type: 'delay', ms: 600 },
     ]),
@@ -224,9 +224,9 @@ export const STARTER_SCRIPTS = [
     description: 'Lawan Escherion & Staff of Inversion di Mobius.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'mobius-1e99' },
+      { type: 'join', map: 'mobius-99999' },
       { type: 'kill', target: 'Chaos Sp-Eye' },
-      { type: 'join', map: 'escherion-1e99' },
+      { type: 'join', map: 'escherion-99999' },
       { type: 'move', cell: 'Boss', pad: 'Left' },
       { type: 'skill', index: 4 },
       { type: 'kill', target: 'Staff of Inversion' },
@@ -240,9 +240,9 @@ export const STARTER_SCRIPTS = [
     description: 'Rute Dwarfhold menuju boss Vath & Stalagbite.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'dwarfhold-1e99' },
+      { type: 'join', map: 'dwarfhold-99999' },
       { type: 'kill', target: 'Chaotic Drow' },
-      { type: 'join', map: 'vath-1e99' },
+      { type: 'join', map: 'vath-99999' },
       { type: 'move', cell: 'Boss', pad: 'Left' },
       { type: 'skill', index: 4 },
       { type: 'kill', target: 'Stalagbite' },
@@ -255,9 +255,9 @@ export const STARTER_SCRIPTS = [
     description: 'Rute Yokai menuju Chaos Lord Kitsune.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'akiba-1e99' },
+      { type: 'join', map: 'akiba-99999' },
       { type: 'kill', target: 'Shadow Ninja' },
-      { type: 'join', map: 'kitsune-1e99' },
+      { type: 'join', map: 'kitsune-99999' },
       { type: 'move', cell: 'Boss', pad: 'Left' },
       { type: 'skill', index: 4 },
       { type: 'kill', target: 'Kitsune' },
@@ -269,9 +269,9 @@ export const STARTER_SCRIPTS = [
     description: 'Rute Darkovia menuju Chaos Lord Wolfwing.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'darkoviaforest-1e99' },
+      { type: 'join', map: 'darkoviaforest-99999' },
       { type: 'kill', target: 'Lycan' },
-      { type: 'join', map: 'wolfwing-1e99' },
+      { type: 'join', map: 'wolfwing-99999' },
       { type: 'move', cell: 'Boss', pad: 'Left' },
       { type: 'skill', index: 4 },
       { type: 'kill', target: 'Wolfwing' },
@@ -283,9 +283,9 @@ export const STARTER_SCRIPTS = [
     description: 'Rute Arcangrove menuju Chaos Lord Ledgermayne.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'arcangrove-1e99' },
+      { type: 'join', map: 'arcangrove-99999' },
       { type: 'kill', target: 'Gorillaphant' },
-      { type: 'join', map: 'ledgermayne-1e99' },
+      { type: 'join', map: 'ledgermayne-99999' },
       { type: 'move', cell: 'Boss', pad: 'Left' },
       { type: 'skill', index: 4 },
       { type: 'kill', target: 'Ledgermayne' },
@@ -297,9 +297,9 @@ export const STARTER_SCRIPTS = [
     description: 'Rute Sandsea menuju Chaos Lord Tibicenas.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'sandsea-1e99' },
+      { type: 'join', map: 'sandsea-99999' },
       { type: 'kill', target: 'Desert Golem' },
-      { type: 'join', map: 'tibicenas-1e99' },
+      { type: 'join', map: 'tibicenas-99999' },
       { type: 'move', cell: 'Boss', pad: 'Left' },
       { type: 'skill', index: 4 },
       { type: 'kill', target: 'Tibicenas' },
@@ -311,7 +311,7 @@ export const STARTER_SCRIPTS = [
     description: 'Puncak Chaos Saga di Mount DoomSkull melawan Drakath.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'mountdoomskull-1e99' },
+      { type: 'join', map: 'mountdoomskull-99999' },
       { type: 'move', cell: 'b2', pad: 'Left' },
       { type: 'skill', index: 4 },
       { type: 'kill', target: 'Drakath' },
@@ -326,19 +326,19 @@ export const STARTER_SCRIPTS = [
     description: 'Rute gabungan unlock/rep: Shaman, StoneCrusher, ArchPaladin, Chaos Slayer, Legion Revenant.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'arcangrove-1e99' },
+      { type: 'join', map: 'arcangrove-99999' },
       { type: 'quest_accept', quest_id: '794' },
       { type: 'kill', target: 'Gorillaphant' },
       { type: 'quest_complete', quest_id: '794' },
-      { type: 'join', map: 'mythsong-1e99' },
+      { type: 'join', map: 'mythsong-99999' },
       { type: 'kill', target: 'Skeletal Viking' },
-      { type: 'join', map: 'brightoak-1e99' },
+      { type: 'join', map: 'brightoak-99999' },
       { type: 'kill', target: 'Grove Spirit' },
-      { type: 'join', map: 'temple-1e99' },
+      { type: 'join', map: 'temple-99999' },
       { type: 'kill', target: 'Undead Bruiser' },
-      { type: 'join', map: 'chaosrealm-1e99' },
+      { type: 'join', map: 'chaosrealm-99999' },
       { type: 'kill', target: 'Chaos Lord' },
-      { type: 'join', map: 'dreadrock-1e99' },
+      { type: 'join', map: 'dreadrock-99999' },
       { type: 'quest_accept', quest_id: '4849' },
       { type: 'kill_for', target: 'Fallen Knight', item: 'Soul Fragment', qty: 6 },
       { type: 'quest_complete', quest_id: '4849' },
@@ -350,7 +350,7 @@ export const STARTER_SCRIPTS = [
     description: 'Grind Arcangrove Rep untuk unlock Shaman & Evolved Shaman.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'arcangrove-1e99' },
+      { type: 'join', map: 'arcangrove-99999' },
       { type: 'move', cell: 'LeftBack', pad: 'Left' },
       { type: 'label', name: 'REP' },
       { type: 'quest_accept', quest_id: '794' },
@@ -371,11 +371,11 @@ export const STARTER_SCRIPTS = [
     description: 'Rute farm 3 rep utama syarat StoneCrusher.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'arcangrove-1e99' },
+      { type: 'join', map: 'arcangrove-99999' },
       { type: 'kill', target: 'Gorillaphant' },
-      { type: 'join', map: 'mythsong-1e99' },
+      { type: 'join', map: 'mythsong-99999' },
       { type: 'kill', target: 'Banshee' },
-      { type: 'join', map: 'brightoak-1e99' },
+      { type: 'join', map: 'brightoak-99999' },
       { type: 'kill', target: 'Aelita Guard' },
       { type: 'delay', ms: 700 },
     ]),
@@ -386,11 +386,11 @@ export const STARTER_SCRIPTS = [
     description: 'Farm DoomWood Rep & daily token Pyromancer untuk Blaze Binder.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'xancave-1e99' },
+      { type: 'join', map: 'xancave-99999' },
       { type: 'quest_accept', quest_id: '2209' },
       { type: 'kill', target: 'Shurpu Ring Guardian' },
       { type: 'quest_complete', quest_id: '2209' },
-      { type: 'join', map: 'battleunderb-1e99' },
+      { type: 'join', map: 'battleunderb-99999' },
       { type: 'kill', target: 'Skeleton Warrior' },
       { type: 'delay', ms: 600 },
     ]),
@@ -401,11 +401,11 @@ export const STARTER_SCRIPTS = [
     description: 'Grind Good Rep & monster undead untuk persiapan ArchPaladin.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'castleundead-1e99' },
+      { type: 'join', map: 'castleundead-99999' },
       { type: 'quest_accept', quest_id: '369' },
       { type: 'kill', target: 'Skeletal Viking' },
       { type: 'quest_complete', quest_id: '369' },
-      { type: 'join', map: 'temple-1e99' },
+      { type: 'join', map: 'temple-99999' },
       { type: 'kill', target: 'Undead Bruiser' },
       { type: 'delay', ms: 700 },
     ]),
@@ -416,7 +416,7 @@ export const STARTER_SCRIPTS = [
     description: 'Grind Chaos Rep di mountdoomskull untuk Chaos Slayer.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'mountdoomskull-1e99' },
+      { type: 'join', map: 'mountdoomskull-99999' },
       { type: 'label', name: 'CHAOS' },
       { type: 'kill', target: 'Chaos Drow' },
       { type: 'kill', target: 'Chaos Knight' },
@@ -430,12 +430,12 @@ export const STARTER_SCRIPTS = [
     description: 'Prep Legion Token & revenant essence di dreadrock/judgement.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'dreadrock-1e99' },
+      { type: 'join', map: 'dreadrock-99999' },
       { type: 'quest_accept', quest_id: '4849' },
       { type: 'kill_for', target: 'Fallen Knight', item: 'Soul Fragment', qty: 6 },
       { type: 'get_drop', item: 'Legion Token' },
       { type: 'quest_complete', quest_id: '4849' },
-      { type: 'join', map: 'judgement-1e99' },
+      { type: 'join', map: 'judgement-99999' },
       { type: 'kill', target: 'Ultra Aeacus' },
       { type: 'delay', ms: 800 },
     ]),
@@ -446,7 +446,7 @@ export const STARTER_SCRIPTS = [
     description: 'Loop farming reagent Nulgath dasar (Escherion Helm & Relic of Chaos).',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'escherion-1e99' },
+      { type: 'join', map: 'escherion-99999' },
       { type: 'quest_accept', quest_id: '2857' },
       { type: 'kill_for', target: 'Escherion', item: 'Escherion Helm', qty: 1 },
       { type: 'get_drop', item: 'Relic of Chaos' },
@@ -464,7 +464,7 @@ export const STARTER_SCRIPTS = [
     description: 'Loop farming monster di icestormarena untuk level & gold cepat.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'icestormarena-1e99' },
+      { type: 'join', map: 'icestormarena-99999' },
       { type: 'move', cell: 'r3c', pad: 'Top' },
       { type: 'label', name: 'FARM' },
       { type: 'skill', index: 4 },
@@ -481,7 +481,7 @@ export const STARTER_SCRIPTS = [
     description: 'Grind Bone Dust & XP stabil di battleunderb.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'battleunderb-1e99' },
+      { type: 'join', map: 'battleunderb-99999' },
       { type: 'label', name: 'LOOP' },
       { type: 'kill', target: 'Skeleton Warrior' },
       { type: 'get_drop', item: 'Bone Dust' },
@@ -497,7 +497,7 @@ export const STARTER_SCRIPTS = [
     description: 'Quest loop Undead Champion Recruitment di dreadrock.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'dreadrock-1e99' },
+      { type: 'join', map: 'dreadrock-99999' },
       { type: 'move', cell: 'r2', pad: 'Left' },
       { type: 'quest_accept', quest_id: '4849' },
       { type: 'kill_for', target: 'Fallen Knight', item: 'Soul Fragment', qty: 6 },
@@ -512,7 +512,7 @@ export const STARTER_SCRIPTS = [
     description: 'Farm Escherion Helm dan turn-in Supplies di yulgar.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'escherion-1e99' },
+      { type: 'join', map: 'escherion-99999' },
       { type: 'quest_accept', quest_id: '2857' },
       { type: 'kill_for', target: 'Escherion', item: 'Escherion Helm', qty: 1 },
       { type: 'get_drop', item: 'Relic of Chaos' },
@@ -533,7 +533,7 @@ export const STARTER_SCRIPTS = [
         Description: 'Loop BattleUnderB untuk Spirit Orb',
         Commands: {
           $values: [
-            { $type: 'Grimoire.Botting.Commands.Map.CmdJoin, Grimoire', Map: 'battleunderb-1e99', Cell: 'Enter', Pad: 'Spawn' },
+            { $type: 'Grimoire.Botting.Commands.Map.CmdJoin, Grimoire', Map: 'battleunderb-99999', Cell: 'Enter', Pad: 'Spawn' },
             { $type: 'Grimoire.Botting.Commands.Quest.CmdAcceptQuest, Grimoire', Quest: { QuestID: 2082 } },
             { $type: 'Grimoire.Botting.Commands.Combat.CmdKillFor, Grimoire', Monster: '*', ItemName: 'Bone Dust', Quantity: 25 },
             { $type: 'Grimoire.Botting.Commands.Item.CmdGetDrop, Grimoire', ItemName: 'Undead Essence' },
@@ -551,7 +551,7 @@ export const STARTER_SCRIPTS = [
     description: 'Prep essence Void Aura untuk NSOD.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'shadowrealmpast-1e99' },
+      { type: 'join', map: 'shadowrealmpast-99999' },
       { type: 'kill', target: 'Shadow Lord' },
       { type: 'get_drop', item: 'Void Aura' },
       { type: 'delay', ms: 700 },
@@ -565,9 +565,9 @@ export const STARTER_SCRIPTS = [
     description: 'Farming rep Blade of Awe dan Rune Found harian.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'museum-1e99' },
+      { type: 'join', map: 'museum-99999' },
       { type: 'quest_accept', quest_id: '2937' },
-      { type: 'join', map: 'tibicenas-1e99' },
+      { type: 'join', map: 'tibicenas-99999' },
       { type: 'kill', target: 'Tibicenas' },
       { type: 'get_drop', item: 'Runes Found!' },
       { type: 'quest_complete', quest_id: '2937' },
@@ -579,7 +579,7 @@ export const STARTER_SCRIPTS = [
     description: 'Quest harian token Pyromancer di xancave.',
     source_format: 'simple-json',
     raw_content: makeSimple([
-      { type: 'join', map: 'xancave-1e99' },
+      { type: 'join', map: 'xancave-99999' },
       { type: 'quest_accept', quest_id: '2209' },
       { type: 'kill', target: 'Shurpu Ring Guardian' },
       { type: 'quest_complete', quest_id: '2209' },

@@ -396,8 +396,8 @@ export async function startBot(botId, options = {}) {
     if (config.engineMode === 'live') {
       const prev = liveSessions.get(botId)
       if (prev) {
-        await prev.stop('Restarted')
         liveSessions.delete(botId)
+        await prev.stop('Restarted').catch(() => {})
       }
       const session = new BotSession(jobPayload, {
         panelUrl: `http://${config.host}:${config.port}`,
