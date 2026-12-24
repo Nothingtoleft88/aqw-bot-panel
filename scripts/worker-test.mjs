@@ -92,7 +92,22 @@ function handleMockFrame(socket, frame) {
           },
         },
       }))
+    } else if (frame.includes('%loadShop%')) {
+      sendFrame(socket, JSON.stringify({
+        b: {
+          o: {
+            cmd: 'loadShop',
+            shopinfo: {
+              ShopID: 147,
+              items: [
+                { ItemID: 1861, sName: 'Lucky Enhancement', iLvl: 1 },
+              ],
+            },
+          },
+        },
+      }))
     } else if (frame.includes('%gar%')) {
+      assert.ok(!frame.includes('a5>'), `Invalid skill slot a5 sent: ${frame}`)
       // Simulate monster dying + drop appearing on attack
       sendFrame(socket, JSON.stringify({ b: { o: { cmd: 'ct', m: { 7: { intHP: 0, intState: 0 } } } } }))
       sendFrame(socket, JSON.stringify({ b: { o: { cmd: 'dropItem', items: { 5551: { sName: 'Legion Token', iQty: 1 } } } } }))
@@ -268,8 +283,8 @@ async function run() {
     assert.equal(start.res.status, 200, JSON.stringify(start.json))
     assert.equal(start.json.bot.status, 'running')
 
-    // Give worker time to complete handshake, init, run commands, and flush ingest
-    await new Promise((r) => setTimeout(r, 6200))
+    // Give worker time to complete handshake, init, loadShop+enhance, run commands, and flush ingest
+    await new Promise((r) => setTimeout(r, 7800))
 
     const live = await api(`/api/bots/${botId}/live?after=0`, {}, cookie)
     assert.equal(live.res.status, 200)
@@ -290,6 +305,7 @@ async function run() {
     assert.ok(receivedXt.some((p) => p.includes('%tfer%MockHero%dreadrock-99999%')), `missing numeric tfer packet: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('%acceptQuest%42%4849%')), `missing acceptQuest with updated roomId=42: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('>m:7%')), `expected real monster targeting >m:7: ${receivedXt.join(' | ')}`)
+    assert.ok(receivedXt.some((p) => p.includes('%loadShop%')), `expected loadShop before enhanceItemShop: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('%enhanceItemShop%')), `expected enhanceItemShop before questing: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('%moveToCell%42%r2%')), `expected moveToCell to monster frame r2: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('%getDrop%42%5551%')), `expected auto-pickup getDrop 5551: ${receivedXt.join(' | ')}`)

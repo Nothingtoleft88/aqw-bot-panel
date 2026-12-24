@@ -1,8 +1,7 @@
 import { aqwHttpLogin } from './aqw-api.js'
 import { SmartFoxClient } from './sfs-client.js'
 import {
-  ENHANCE_BASE_IDS,
-  ENHANCE_SHOP_ID,
+  ENHANCE_SHOPS,
   getClassProfile,
   pickNextSkill,
   resolveCombatMode,
@@ -119,12 +118,14 @@ export class BotSession {
     this.playerDead = false
     this.playerHp = 0
     this.playerMaxHp = 0
+    this.playerLevel = 1
     this.roomMonsters = []
     this.dropMap = new Map()
     this.sessionItems = new Map()
     this.lastCcqrQuest = null
     this.moveWaiters = []
     this.invWaiters = []
+    this.shopWaiters = []
     this.sleepTimers = new Set()
     this.lastTferAt = 0
     this.gold = null
@@ -185,6 +186,7 @@ export class BotSession {
   _wakeAllWaiters() {
     for (const fn of this.moveWaiters.splice(0)) fn()
     for (const fn of this.invWaiters.splice(0)) fn()
+    for (const fn of this.shopWaiters.splice(0)) fn(null)
     for (const cancel of Array.from(this.sleepTimers)) cancel()
     this.sleepTimers.clear()
   }
@@ -464,8 +466,13 @@ export class BotSession {
       return
     }
 
-    if (pkt.cmd === 'warning') {
+    if (pkt.cmd === 'warning' || pkt.cmd === 'notify') {
       this.log(`[warn] ${pkt.args.join(' ')}`)
+      return
+    }
+
+    if (pkt.cmd === 'logoutWarning') {
+      this.log(`[warn] server kirim logoutWarning (${pkt.args.join(' ')})`)
       return
     }
 
@@ -514,6 +521,7 @@ export class BotSession {
       this.inventory = rawItems.map(normalizeServerItem)
       if (obj.iGold !== undefined) this.gold = Number(obj.iGold)
       if (obj.iCoins !== undefined) this.acs = Number(obj.iCoins)
+      if (obj.iLvl !== undefined) this.playerLevel = Number(obj.iLvl)
       if (Array.isArray(obj.factions)) {
         this.reputation = obj.factions.map(normalizeFaction)
       }
@@ -524,6 +532,11 @@ export class BotSession {
       this.dirtyInventory = true
       this.log(`[inv] loaded ${this.inventory.length} items${this.reputation ? `, ${this.reputation.length} factions` : ''}`)
       for (const fn of this.invWaiters.splice(0)) fn()
+      return
+    }
+
+    if (cmd === 'loadShop' && obj?.shopinfo) {
+      for (const fn of this.shopWaiters.splice(0)) fn(obj.shopinfo)
       return
     }
 
@@ -553,7 +566,7 @@ export class BotSession {
           return {
             monMapId: String(m.MonMapID),
             name: defs.get(String(m.MonID)) || `Monster #${m.MonMapID}`,
-            frame: String(m.strFrame || 'Enter'),
+            frame: String(b.strFrame || m.strFrame || 'Enter'),
             hp: Number(b.intHP ?? b.intHPMax ?? 1000),
             hpMax: Number(b.intHPMax ?? b.intHP ?? 1000),
             state: Number(b.intState ?? 1),
@@ -658,7 +671,8 @@ export class BotSession {
       this.enhanceType && this.enhanceType !== 'auto'
         ? this.enhanceType
         : (this.classProfile?.enhance || 'Lucky')
-    const enhanceId = ENHANCE_BASE_IDS[resolvedType] || ENHANCE_BASE_IDS.Lucky
+    const shopCfg = ENHANCE_SHOPS[resolvedType] || ENHANCE_SHOPS.Lucky
+    const shopId = this.playerLevel >= 50 ? shopCfg.high : shopCfg.low
     const gearSlots = new Set(['ar', 'weapon', 'he', 'ba'])
     const equippedGear = (this.inventory || []).filter(
       (i) => i.equipped && (gearSlots.has(String(i.slot).toLowerCase()) || i.type === 'Class' || i.type === 'Helm' || i.type === 'Cape'),
@@ -669,13 +683,41 @@ export class BotSession {
       return
     }
 
-    this.log(`[enhance] mulai enhance ${equippedGear.length} gear ke "${resolvedType}" (shop=${ENHANCE_SHOP_ID}, enhId=${enhanceId})`)
+    const shopInfo = await new Promise((resolve) => {
+      const t = setTimeout(() => resolve(null), 4000)
+      this.shopWaiters.push((info) => {
+        clearTimeout(t)
+        resolve(info)
+      })
+      client.sendXt('loadShop', this.roomId, shopId)
+    })
+
+    const shopItems = Array.isArray(shopInfo?.items) ? shopInfo.items : []
+    if (shopItems.length === 0) {
+      this.log(`[enhance] shop ${shopId} (${resolvedType}) tidak tersedia di sini — lewati enhance`)
+      await this._abortableSleep(800)
+      return
+    }
+
+    // Pick best enhancement item matching type & character level
+    const candidates = shopItems
+      .filter((it) => Number(it.iLvl || 1) <= Math.max(1, this.playerLevel))
+      .sort((a, b) => Number(b.iLvl || 0) - Number(a.iLvl || 0))
+    const picked = candidates[0] || shopItems[0]
+    const enhItemId = String(picked.ItemID || picked.id || '')
+    if (!enhItemId) {
+      this.log(`[enhance] gagal membaca ItemID enhancement — lewati`)
+      return
+    }
+
+    this.log(`[enhance] enhance ${equippedGear.length} gear ke "${picked.sName || resolvedType}" (shop=${shopId}, id=${enhItemId})`)
     for (const item of equippedGear) {
       if (this.stopping || !client.connected) break
-      client.sendXt('enhanceItemShop', this.roomId, item.char_item_id, ENHANCE_SHOP_ID, enhanceId)
-      this.log(`[enhance] → ${item.name} (${item.type})`)
-      await this._abortableSleep(450)
+      client.sendXt('enhanceItemShop', this.roomId, item.char_item_id, shopId, enhItemId)
+      this.log(`[enhance] → ${item.name}`)
+      await this._abortableSleep(850)
     }
+    await this._abortableSleep(900)
   }
 
   _waitForMove(timeoutMs = 7000) {
@@ -791,16 +833,16 @@ export class BotSession {
           this.lastTferAt = Date.now()
           client.sendXt('cmd', this.roomId, 'tfer', this.username, cleanMap)
           await this._waitForMove(7000)
-          await this._abortableSleep(450)
+          await this._abortableSleep(650)
         }
       } else if (cmd.type === 'move') {
         await this._moveToCell(client, cmd.cell || 'Enter', cmd.pad || 'Spawn')
       } else if (cmd.type === 'quest_accept') {
         client.sendXt('acceptQuest', this.roomId, cmd.quest_id || '0')
-        await this._abortableSleep(450)
+        await this._abortableSleep(550)
       } else if (cmd.type === 'quest_complete') {
         client.sendXt('tryQuestComplete', this.roomId, cmd.quest_id || '0', -1, 'false')
-        await this._abortableSleep(600)
+        await this._abortableSleep(700)
       } else if (cmd.type === 'kill') {
         await this._fightUntilKill(client, cmd.target || '*', 40000)
       } else if (cmd.type === 'kill_for') {
@@ -823,9 +865,11 @@ export class BotSession {
           if (mob.frame && mob.frame !== this.currentCell) {
             await this._moveToCell(client, mob.frame, 'Left')
           }
-          client.sendXt('gar', this.roomId, this.actionId, `a${Number(cmd.index || 1)}>m:${mob.monMapId}`, 'wvz')
+          const rawIdx = Number(cmd.index || 1)
+          const mappedKey = rawIdx <= 1 ? 'aa' : `a${Math.min(4, rawIdx)}`
+          client.sendXt('gar', this.roomId, this.actionId, `${mappedKey}>m:${mob.monMapId}`, 'wvz')
         }
-        await this._abortableSleep(900)
+        await this._abortableSleep(950)
       } else if (cmd.type === 'get_drop') {
         const key = String(cmd.item_id || cmd.item || '').toLowerCase()
         const resolvedId = /^\d+$/.test(key) ? key : (this.dropMap.get(key) || '')
@@ -833,7 +877,7 @@ export class BotSession {
           client.sendXt('getDrop', this.roomId, resolvedId)
           this.log(`[drop] ambil ${cmd.item} (id=${resolvedId})`)
         }
-        await this._abortableSleep(250)
+        await this._abortableSleep(350)
       } else if (cmd.type === 'delay') {
         await this._abortableSleep(Math.min(10000, Number(cmd.ms || 500)))
       } else if (cmd.type === 'goto' && cmd.target && this.labelIndex.has(String(cmd.target))) {
@@ -843,12 +887,18 @@ export class BotSession {
       }
 
       if (this.stopping) break
+      if (!client.connected) {
+        throw new Error('Koneksi socket terputus di tengah script.')
+      }
       idx += 1
       if (idx >= cmds.length) {
         if (!this.loopScript) break
         idx = 0
         this.summary.script_restarts += 1
       }
+    }
+    if (!this.stopping && !client.connected) {
+      throw new Error('Koneksi socket ditutup oleh server.')
     }
   }
 }

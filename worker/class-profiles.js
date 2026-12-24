@@ -1,20 +1,23 @@
 /**
  * Class-aware AQW skill rotation & enhancement profiles.
- * In AQW SmartFox `gar` packets:
- *   a1 = auto-attack, a2 = skill 1, a3 = skill 2, a4 = skill 3, a5 = skill 4.
- * Cooldowns are conservative defaults (ms) so skills don't fire prematurely.
+ * In AQW SmartFox `%xt%zm%gar%` packets:
+ *   aa = auto-attack (slot 1)
+ *   a1 = skill 1 (slot 2)
+ *   a2 = skill 2 (slot 3)
+ *   a3 = skill 3 (slot 4)
+ *   a4 = skill 4 (slot 5)
+ * Note: a5 is NOT a valid class skill slot and triggers server warnings/kicks.
  */
 
 export const ENHANCE_TYPES = ['auto', 'Lucky', 'Wizard', 'Fighter', 'Thief', 'Healer', 'Spellbreaker']
 
-export const ENHANCE_SHOP_ID = 148 // Classic level-scaled enhancement shop (Yulgar/Enhancements)
-export const ENHANCE_BASE_IDS = {
-  Lucky: 1861,
-  Wizard: 1862,
-  Fighter: 1860,
-  Thief: 1863,
-  Healer: 1864,
-  Spellbreaker: 1865,
+export const ENHANCE_SHOPS = {
+  Fighter: { low: 141, high: 762 },
+  Thief: { low: 142, high: 764 },
+  Healer: { low: 143, high: 766 },
+  Wizard: { low: 144, high: 765 },
+  Spellbreaker: { low: 145, high: 767 },
+  Lucky: { low: 147, high: 763 },
 }
 
 const DEFAULT_PROFILE = {
@@ -22,18 +25,18 @@ const DEFAULT_PROFILE = {
   label: 'Standard',
   enhance: 'Lucky',
   farm: [
-    { key: 'a2', cd: 4000 },
-    { key: 'a3', cd: 5000 },
-    { key: 'a4', cd: 6500 },
-    { key: 'a5', cd: 10000 },
-    { key: 'a1', cd: 900 },
+    { key: 'a1', cd: 3500 },
+    { key: 'a2', cd: 5000 },
+    { key: 'a3', cd: 6500 },
+    { key: 'a4', cd: 10000 },
+    { key: 'aa', cd: 950 },
   ],
   boss: [
-    { key: 'a3', cd: 5000 },
-    { key: 'a4', cd: 6500 },
-    { key: 'a2', cd: 4000 },
-    { key: 'a5', cd: 10000 },
-    { key: 'a1', cd: 900 },
+    { key: 'a2', cd: 5000 },
+    { key: 'a3', cd: 6500 },
+    { key: 'a1', cd: 3500 },
+    { key: 'a4', cd: 10000 },
+    { key: 'aa', cd: 950 },
   ],
 }
 
@@ -43,19 +46,19 @@ const PROFILES = [
     id: 'ninja',
     label: 'Ninja / Thief',
     enhance: 'Lucky',
-    // Ninja: Shadowburn(a2) + Shadowblade(a3) + Stun/Dodge(a4) + Thin Air(a5)
+    // Ninja: a1=Shadowburn, a2=Shadowblade, a3=Conceal/Stun, a4=Thin Air
     farm: [
+      { key: 'a1', cd: 4000 },
       { key: 'a2', cd: 4000 },
-      { key: 'a3', cd: 4000 },
-      { key: 'a4', cd: 6000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a3', cd: 6000 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a5', cd: 12000 },
-      { key: 'a3', cd: 4000 },
+      { key: 'a4', cd: 12000 },
       { key: 'a2', cd: 4000 },
-      { key: 'a4', cd: 6500 },
-      { key: 'a1', cd: 900 },
+      { key: 'a1', cd: 4000 },
+      { key: 'a3', cd: 6500 },
+      { key: 'aa', cd: 950 },
     ],
   },
   {
@@ -64,18 +67,18 @@ const PROFILES = [
     label: 'Legion Revenant',
     enhance: 'Wizard',
     farm: [
-      { key: 'a4', cd: 6000 },
-      { key: 'a2', cd: 3000 },
-      { key: 'a3', cd: 4000 },
-      { key: 'a5', cd: 8000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a3', cd: 6000 },
+      { key: 'a1', cd: 3000 },
+      { key: 'a2', cd: 4000 },
+      { key: 'a4', cd: 8000 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a4', cd: 6000 },
-      { key: 'a3', cd: 4000 },
-      { key: 'a2', cd: 3000 },
-      { key: 'a5', cd: 8000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a3', cd: 6000 },
+      { key: 'a2', cd: 4000 },
+      { key: 'a1', cd: 3000 },
+      { key: 'a4', cd: 8000 },
+      { key: 'aa', cd: 950 },
     ],
   },
   {
@@ -84,17 +87,17 @@ const PROFILES = [
     label: 'Void Highlord',
     enhance: 'Lucky',
     farm: [
-      { key: 'a3', cd: 4500 },
-      { key: 'a4', cd: 5500 },
-      { key: 'a2', cd: 3500 },
-      { key: 'a1', cd: 900 },
+      { key: 'a2', cd: 4500 },
+      { key: 'a3', cd: 5500 },
+      { key: 'a1', cd: 3500 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a4', cd: 5500 },
-      { key: 'a5', cd: 15000 },
-      { key: 'a3', cd: 4500 },
-      { key: 'a2', cd: 3500 },
-      { key: 'a1', cd: 900 },
+      { key: 'a3', cd: 5500 },
+      { key: 'a4', cd: 15000 },
+      { key: 'a2', cd: 4500 },
+      { key: 'a1', cd: 3500 },
+      { key: 'aa', cd: 950 },
     ],
   },
   {
@@ -103,17 +106,17 @@ const PROFILES = [
     label: 'ArchPaladin',
     enhance: 'Lucky',
     farm: [
-      { key: 'a2', cd: 4000 },
-      { key: 'a4', cd: 6000 },
+      { key: 'a1', cd: 4000 },
       { key: 'a3', cd: 6000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a2', cd: 6000 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a4', cd: 6000 },
-      { key: 'a2', cd: 4000 },
       { key: 'a3', cd: 6000 },
-      { key: 'a5', cd: 20000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a1', cd: 4000 },
+      { key: 'a2', cd: 6000 },
+      { key: 'a4', cd: 20000 },
+      { key: 'aa', cd: 950 },
     ],
   },
   {
@@ -122,18 +125,18 @@ const PROFILES = [
     label: 'StoneCrusher',
     enhance: 'Wizard',
     farm: [
-      { key: 'a2', cd: 4000 },
+      { key: 'a1', cd: 4000 },
+      { key: 'a2', cd: 6000 },
       { key: 'a3', cd: 6000 },
-      { key: 'a4', cd: 6000 },
-      { key: 'a5', cd: 12000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a4', cd: 12000 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
+      { key: 'a2', cd: 6000 },
       { key: 'a3', cd: 6000 },
-      { key: 'a4', cd: 6000 },
-      { key: 'a2', cd: 4000 },
-      { key: 'a5', cd: 12000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a1', cd: 4000 },
+      { key: 'a4', cd: 12000 },
+      { key: 'aa', cd: 950 },
     ],
   },
   {
@@ -142,18 +145,18 @@ const PROFILES = [
     label: 'Blaze Binder / Pyromancer',
     enhance: 'Wizard',
     farm: [
-      { key: 'a2', cd: 3500 },
-      { key: 'a5', cd: 8000 },
-      { key: 'a3', cd: 5000 },
-      { key: 'a4', cd: 6000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a1', cd: 3500 },
+      { key: 'a4', cd: 8000 },
+      { key: 'a2', cd: 5000 },
+      { key: 'a3', cd: 6000 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a3', cd: 5000 },
-      { key: 'a4', cd: 6000 },
-      { key: 'a2', cd: 3500 },
-      { key: 'a5', cd: 8000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a2', cd: 5000 },
+      { key: 'a3', cd: 6000 },
+      { key: 'a1', cd: 3500 },
+      { key: 'a4', cd: 8000 },
+      { key: 'aa', cd: 950 },
     ],
   },
   {
@@ -162,16 +165,16 @@ const PROFILES = [
     label: 'Shaman',
     enhance: 'Wizard',
     farm: [
-      { key: 'a2', cd: 2500 },
-      { key: 'a3', cd: 4000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a1', cd: 2500 },
+      { key: 'a2', cd: 4000 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a5', cd: 10000 },
-      { key: 'a2', cd: 2500 },
-      { key: 'a3', cd: 4000 },
-      { key: 'a4', cd: 6000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a4', cd: 10000 },
+      { key: 'a1', cd: 2500 },
+      { key: 'a2', cd: 4000 },
+      { key: 'a3', cd: 6000 },
+      { key: 'aa', cd: 950 },
     ],
   },
   {
@@ -180,17 +183,17 @@ const PROFILES = [
     label: 'Chaos Slayer',
     enhance: 'Lucky',
     farm: [
-      { key: 'a2', cd: 4000 },
-      { key: 'a3', cd: 5000 },
-      { key: 'a4', cd: 6000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a1', cd: 4000 },
+      { key: 'a2', cd: 5000 },
+      { key: 'a3', cd: 6000 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a4', cd: 6000 },
-      { key: 'a3', cd: 5000 },
-      { key: 'a2', cd: 4000 },
-      { key: 'a5', cd: 14000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a3', cd: 6000 },
+      { key: 'a2', cd: 5000 },
+      { key: 'a1', cd: 4000 },
+      { key: 'a4', cd: 14000 },
+      { key: 'aa', cd: 950 },
     ],
   },
   {
@@ -199,18 +202,18 @@ const PROFILES = [
     label: 'Lord of Order',
     enhance: 'Lucky',
     farm: [
-      { key: 'a2', cd: 3500 },
-      { key: 'a3', cd: 5000 },
-      { key: 'a4', cd: 6000 },
-      { key: 'a5', cd: 12000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a1', cd: 3500 },
+      { key: 'a2', cd: 5000 },
+      { key: 'a3', cd: 6000 },
+      { key: 'a4', cd: 12000 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a4', cd: 6000 },
-      { key: 'a3', cd: 5000 },
-      { key: 'a2', cd: 3500 },
-      { key: 'a5', cd: 12000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a3', cd: 6000 },
+      { key: 'a2', cd: 5000 },
+      { key: 'a1', cd: 3500 },
+      { key: 'a4', cd: 12000 },
+      { key: 'aa', cd: 950 },
     ],
   },
   {
@@ -219,18 +222,18 @@ const PROFILES = [
     label: 'Caster',
     enhance: 'Wizard',
     farm: [
-      { key: 'a2', cd: 3000 },
-      { key: 'a3', cd: 4500 },
-      { key: 'a4', cd: 6000 },
-      { key: 'a5', cd: 9000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a1', cd: 3000 },
+      { key: 'a2', cd: 4500 },
+      { key: 'a3', cd: 6000 },
+      { key: 'a4', cd: 9000 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a4', cd: 6000 },
-      { key: 'a3', cd: 4500 },
-      { key: 'a2', cd: 3000 },
-      { key: 'a5', cd: 9000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a3', cd: 6000 },
+      { key: 'a2', cd: 4500 },
+      { key: 'a1', cd: 3000 },
+      { key: 'a4', cd: 9000 },
+      { key: 'aa', cd: 950 },
     ],
   },
   {
@@ -239,18 +242,18 @@ const PROFILES = [
     label: 'AoE Farmer',
     enhance: 'Lucky',
     farm: [
-      { key: 'a2', cd: 2500 },
-      { key: 'a3', cd: 4000 },
-      { key: 'a4', cd: 5000 },
-      { key: 'a5', cd: 10000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a1', cd: 2500 },
+      { key: 'a2', cd: 4000 },
+      { key: 'a3', cd: 5000 },
+      { key: 'a4', cd: 10000 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a3', cd: 4000 },
-      { key: 'a4', cd: 5000 },
-      { key: 'a2', cd: 2500 },
-      { key: 'a5', cd: 10000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a2', cd: 4000 },
+      { key: 'a3', cd: 5000 },
+      { key: 'a1', cd: 2500 },
+      { key: 'a4', cd: 10000 },
+      { key: 'aa', cd: 950 },
     ],
   },
   {
@@ -259,17 +262,17 @@ const PROFILES = [
     label: 'Healer / Support',
     enhance: 'Healer',
     farm: [
-      { key: 'a2', cd: 3500 },
-      { key: 'a4', cd: 6000 },
-      { key: 'a3', cd: 7000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a1', cd: 3500 },
+      { key: 'a3', cd: 6000 },
+      { key: 'a2', cd: 7000 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
+      { key: 'a2', cd: 6000 },
+      { key: 'a1', cd: 3500 },
       { key: 'a3', cd: 6000 },
-      { key: 'a2', cd: 3500 },
-      { key: 'a4', cd: 6000 },
-      { key: 'a5', cd: 12000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a4', cd: 12000 },
+      { key: 'aa', cd: 950 },
     ],
   },
   {
@@ -278,26 +281,22 @@ const PROFILES = [
     label: 'Fighter / Warrior',
     enhance: 'Fighter',
     farm: [
-      { key: 'a2', cd: 3500 },
-      { key: 'a3', cd: 5000 },
-      { key: 'a4', cd: 6500 },
-      { key: 'a1', cd: 900 },
+      { key: 'a1', cd: 3500 },
+      { key: 'a2', cd: 5000 },
+      { key: 'a3', cd: 6500 },
+      { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a4', cd: 6500 },
-      { key: 'a2', cd: 3500 },
-      { key: 'a3', cd: 5000 },
-      { key: 'a5', cd: 12000 },
-      { key: 'a1', cd: 900 },
+      { key: 'a3', cd: 6500 },
+      { key: 'a1', cd: 3500 },
+      { key: 'a2', cd: 5000 },
+      { key: 'a4', cd: 12000 },
+      { key: 'aa', cd: 950 },
     ],
   },
 ]
 
-const BOSS_KEYWORDS = [
-  'boss', 'escherion', 'vath', 'kitsune', 'wolfwing', 'ledgermayne',
-  'tibicenas', 'kimberly', 'khasaanda', 'iadoa', 'drakath', 'ultra',
-  'aeacus', 'lord', 'king', 'queen', 'dragon', 'general', 'warden',
-]
+const BOSS_WORD_RE = /\b(boss|ultra|escherion|vath|kitsune|wolfwing|ledgermayne|tibicenas|kimberly|khasaanda|iadoa|drakath|aeacus|warden)\b/i
 
 export function getClassProfile(className = '') {
   const lower = String(className || '').trim().toLowerCase()
@@ -309,8 +308,8 @@ export function getClassProfile(className = '') {
 export function resolveCombatMode(preferredMode = 'auto', mob = null, scriptName = '') {
   if (preferredMode === 'farm' || preferredMode === 'boss') return preferredMode
   if (mob && Number(mob.hpMax || mob.hp || 0) >= 15000) return 'boss'
-  const text = `${mob?.name || ''} ${mob?.frame || ''} ${scriptName || ''}`.toLowerCase()
-  if (BOSS_KEYWORDS.some((kw) => text.includes(kw))) return 'boss'
+  if (mob && (BOSS_WORD_RE.test(mob.name || '') || BOSS_WORD_RE.test(mob.frame || ''))) return 'boss'
+  if (BOSS_WORD_RE.test(scriptName || '')) return 'boss'
   return 'farm'
 }
 
@@ -323,5 +322,5 @@ export function pickNextSkill(profile, mode, lastUsedMap, now = Date.now()) {
       return s.key
     }
   }
-  return 'a1'
+  return 'aa'
 }
