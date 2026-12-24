@@ -324,8 +324,13 @@ export async function startBot(botId, options = {}) {
   const serverName = options.server || bot.server || 'Artix'
   const scriptId = options.script_id !== undefined ? options.script_id : bot.script_id
   const characterId = options.character_id !== undefined ? options.character_id : bot.character_id
+  const script = scriptId ? db.prepare('SELECT * FROM scripts WHERE id = ?').get(scriptId) : null
+  const character = characterId ? db.prepare('SELECT * FROM characters WHERE id = ?').get(characterId) : null
   const autoReconnect = options.auto_reconnect !== undefined ? (options.auto_reconnect ? 1 : 0) : bot.auto_reconnect
-  const loopScript = options.loop_script !== undefined ? (options.loop_script ? 1 : 0) : bot.loop_script
+  const forceLoopCategory = script?.category === 'Reputation' || script?.category === 'Class'
+  const loopScript = forceLoopCategory
+    ? 1
+    : (options.loop_script !== undefined ? (options.loop_script ? 1 : 0) : bot.loop_script)
   const allowSell = options.allow_sell !== undefined ? (options.allow_sell ? 1 : 0) : bot.allow_sell
   const selectedClass = options.selected_class !== undefined ? String(options.selected_class || '') : (bot.selected_class || '')
   const combatMode = ['auto', 'farm', 'boss'].includes(options.combat_mode) ? options.combat_mode : (bot.combat_mode || 'auto')
@@ -333,9 +338,6 @@ export async function startBot(botId, options = {}) {
   const enhanceType = options.enhance_type !== undefined ? String(options.enhance_type || 'auto') : (bot.enhance_type || 'auto')
   const stopItem = options.stop_item !== undefined ? String(options.stop_item || '').trim() : (bot.stop_item || '')
   const stopQty = options.stop_qty !== undefined ? Math.max(1, Number(options.stop_qty) || 1) : Number(bot.stop_qty || 1)
-
-  const script = scriptId ? db.prepare('SELECT * FROM scripts WHERE id = ?').get(scriptId) : null
-  const character = characterId ? db.prepare('SELECT * FROM characters WHERE id = ?').get(characterId) : null
   const commands = Array.isArray(options.inline_commands) && options.inline_commands.length > 0
     ? options.inline_commands
     : (script ? parseJsonSafe(script.commands_json, []) : [])

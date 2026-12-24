@@ -87,11 +87,17 @@ export class BotSession {
       this.scriptCategory === 'Reputation' ||
       this.scriptName.toLowerCase().startsWith('rep ') ||
       this.scriptName.toLowerCase().includes('rep —')
+    this.isClassScript =
+      this.scriptCategory === 'Class' ||
+      this.scriptName.toLowerCase().startsWith('class ') ||
+      this.scriptName.toLowerCase().includes('class —')
     const repMatch = this.scriptName.match(/^Rep\s+—\s+(.+)$/i)
     this.targetFaction = repMatch ? repMatch[1].trim() : ''
-    // Reputation scripts keep running until Rank 10 unless stopped by Operator
-    this.loopScript = this.isRepScript ? true : job.loop_script !== false
-    this.autoReconnect = this.isRepScript ? true : job.auto_reconnect !== false
+    const classMatch = this.scriptName.match(/^Class\s+—\s+([^(]+)/i)
+    this.targetClassUnlock = classMatch ? classMatch[1].trim() : ''
+    // Reputation & Class scripts keep running until Rank 10 / class obtained unless stopped by Operator
+    this.loopScript = (this.isRepScript || this.isClassScript) ? true : job.loop_script !== false
+    this.autoReconnect = (this.isRepScript || this.isClassScript) ? true : job.auto_reconnect !== false
     this.allowSell = Boolean(job.allow_sell)
     this.selectedClass = String(job.selected_class || '')
     this.combatMode = ['auto', 'farm', 'boss'].includes(job.combat_mode) ? job.combat_mode : 'auto'
@@ -593,6 +599,19 @@ export class BotSession {
           }
         }
       }
+      if (this.targetClassUnlock && !this.targetClassUnlock.toLowerCase().startsWith('all')) {
+        const aliases = this.targetClassUnlock.split('/').map((s) => s.trim().toLowerCase()).filter(Boolean)
+        const owned = this.inventory.find(
+          (i) =>
+            (i.type === 'Class' || i.slot.toLowerCase() === 'ar') &&
+            aliases.some((a) => i.name.toLowerCase().includes(a)),
+        )
+        if (owned) {
+          this.log(`[class] kamu sudah memiliki ${owned.name} di inventory — tetap lanjut farming sampai kamu tekan Stop.`)
+        } else {
+          this.log(`[class] target unlock: ${this.targetClassUnlock} (loop terus sampai kamu tekan Stop)`)
+        }
+      }
       for (const fn of this.invWaiters.splice(0)) fn()
       return
     }
@@ -661,7 +680,16 @@ export class BotSession {
       for (const [itemId, itemObj] of Object.entries(obj.items)) {
         const name = String(itemObj?.sName || '')
         const qty = Number(itemObj?.iQtyNow ?? itemObj?.iQty ?? 1)
-        if (name) this.sessionItems.set(name.toLowerCase(), qty)
+        if (name) {
+          this.sessionItems.set(name.toLowerCase(), qty)
+          if (this.targetClassUnlock && !this.targetClassUnlock.toLowerCase().startsWith('all')) {
+            const aliases = this.targetClassUnlock.split('/').map((s) => s.trim().toLowerCase()).filter(Boolean)
+            if (aliases.some((a) => name.toLowerCase().includes(a))) {
+              this.log(`[class] selamat! ${name} berhasil didapatkan!`)
+              this.stop(`Class ${name} berhasil didapatkan!`)
+            }
+          }
+        }
       }
       return
     }

@@ -245,9 +245,12 @@ watch(formUsername, () => {
 
 watch(formScriptId, (val) => {
   const sc = scripts.value.find((s) => s.id === val)
-  if (sc && sc.category === 'Reputation') {
+  if (!sc) return
+  if (['Reputation', 'Class', 'Farming', 'Endgame'].includes(sc.category)) {
     formLoop.value = true
     formReconnect.value = true
+  } else if (sc.category === 'Story') {
+    formLoop.value = false
   }
 })
 
@@ -566,6 +569,9 @@ onBeforeUnmount(() => {
               <p class="mt-0.5 text-xs text-[#b8aa97]">
                 <template v-if="isRunning">
                   Aktif selama {{ formatDuration(bot.uptime_seconds) }} • Tanpa batas waktu
+                </template>
+                <template v-else-if="bot.latest_run?.stop_reason">
+                  Terakhir berhenti: {{ bot.latest_run.stop_reason }}
                 </template>
                 <template v-else>
                   Siap dijalankan • Tanpa batas waktu
