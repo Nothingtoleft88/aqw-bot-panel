@@ -139,6 +139,7 @@ function createInitialSummary(runId, commands, character) {
     classes,
     items: [],
     reputation: [],
+    target: null,
     items_count: inventory.length,
     reputation_count: reputation.length,
   }
@@ -190,6 +191,13 @@ function runSimulationTick(botId, runId) {
     summary.kills = (summary.kills || 0) + killsNow
     goldDelta = 420 * killsNow + Math.floor(Math.random() * 250)
     expDelta = 960 * killsNow + Math.floor(Math.random() * 520)
+    summary.target = {
+      id: '1',
+      name: cmd.target && cmd.target !== '*' ? cmd.target : 'Frost Spirit',
+      cell: 'r3c',
+      hp: Math.floor(Math.random() * 900) + 150,
+      hp_max: 1400,
+    }
     logLine = `[combat] Kalahin ${killsNow}x ${cmd.target || 'monster'} (+${goldDelta} gold, +${expDelta} exp)`
     if (cmd.item) {
       const hitQty = recordSessionDrop(summary, cmd.item, 1)
@@ -399,6 +407,7 @@ export async function startBot(botId, options = {}) {
       run_id: runId,
       server: serverObj,
       script_name: scriptName,
+      script_category: script?.category || '',
       commands,
       username,
       password,

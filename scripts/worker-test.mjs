@@ -311,6 +311,9 @@ async function run() {
     assert.ok(receivedXt.some((p) => p.includes('%getDrop%42%5551%')), `expected auto-pickup getDrop 5551: ${receivedXt.join(' | ')}`)
     assert.ok(receivedXt.some((p) => p.includes('%tryQuestComplete%42%4849%-1%false%')), `missing tryQuestComplete packet: ${receivedXt.join(' | ')}`)
     assert.equal(live.json.bot.latest_run.summary.kills, 1, 'expected 1 real kill from ct tick')
+    assert.ok(live.json.bot.latest_run.summary.target, 'expected live target monster HP object')
+    assert.equal(live.json.bot.latest_run.summary.target.name, 'Fallen Knight')
+    assert.equal(live.json.bot.latest_run.summary.target.hp, 0, 'expected monster HP updated to 0 after kill')
 
     const stop = await api(`/api/bots/${botId}/stop`, { method: 'POST', body: '{}' }, cookie)
     assert.equal(stop.res.status, 200)

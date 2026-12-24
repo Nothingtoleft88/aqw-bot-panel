@@ -243,6 +243,14 @@ watch(formUsername, () => {
   classMsg.value = ''
 })
 
+watch(formScriptId, (val) => {
+  const sc = scripts.value.find((s) => s.id === val)
+  if (sc && sc.category === 'Reputation') {
+    formLoop.value = true
+    formReconnect.value = true
+  }
+})
+
 function scheduleNextPoll() {
   if (liveTimer) clearTimeout(liveTimer)
   const delay = isRunning.value ? 2000 : 10000
@@ -582,6 +590,7 @@ onBeforeUnmount(() => {
             :stage="summary.stage || ''"
             :has-run="Boolean(bot.latest_run)"
             :warning="warning"
+            :target="summary.target || null"
           />
 
           <dl class="grid gap-3 sm:grid-cols-3 text-sm">

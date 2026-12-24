@@ -82,8 +82,16 @@ export class BotSession {
     this.preferredServer = job.server || { name: 'Artix', host: 'sock7.aq.com', port: 5588 }
     this.commands = Array.isArray(job.commands) ? job.commands : []
     this.scriptName = String(job.script_name || 'Untitled')
-    this.loopScript = job.loop_script !== false
-    this.autoReconnect = job.auto_reconnect !== false
+    this.scriptCategory = String(job.script_category || '')
+    this.isRepScript =
+      this.scriptCategory === 'Reputation' ||
+      this.scriptName.toLowerCase().startsWith('rep ') ||
+      this.scriptName.toLowerCase().includes('rep —')
+    const repMatch = this.scriptName.match(/^Rep\s+—\s+(.+)$/i)
+    this.targetFaction = repMatch ? repMatch[1].trim() : ''
+    // Reputation scripts keep running until Rank 10 unless stopped by Operator
+    this.loopScript = this.isRepScript ? true : job.loop_script !== false
+    this.autoReconnect = this.isRepScript ? true : job.auto_reconnect !== false
     this.allowSell = Boolean(job.allow_sell)
     this.selectedClass = String(job.selected_class || '')
     this.combatMode = ['auto', 'farm', 'boss'].includes(job.combat_mode) ? job.combat_mode : 'auto'
@@ -157,6 +165,7 @@ export class BotSession {
       classes: [],
       items: [],
       reputation: [],
+      target: null,
     }
   }
 
@@ -429,6 +438,44 @@ export class BotSession {
     await this._executeCommands(client)
   }
 
+  _recordRepGain(factionName, gained) {
+    if (!factionName || !gained) return
+    if (!Array.isArray(this.summary.reputation)) this.summary.reputation = []
+    let entry = this.summary.reputation.find((r) => r.name.toLowerCase() === factionName.toLowerCase())
+    let totalXp = gained
+    let rank = 1
+    if (Array.isArray(this.reputation)) {
+      const fac = this.reputation.find((f) => f.name.toLowerCase() === factionName.toLowerCase())
+      if (fac) {
+        fac.xp = Math.min(302500, (fac.xp || 0) + gained)
+        const rankTable = [0, 900, 3600, 10000, 22500, 44100, 78400, 129600, 202500, 302500]
+        for (let i = 1; i < rankTable.length; i++) {
+          if (fac.xp >= rankTable[i]) rank = i + 1
+        }
+        fac.rank = rank
+        fac.maxed = rank >= 10
+        const baseXp = rankTable[rank - 1] || 0
+        fac.next_xp = rank >= 10 ? 302500 : rankTable[rank]
+        fac.current_xp = rank >= 10 ? fac.next_xp : Math.max(0, fac.xp - baseXp)
+        fac.required_xp = rank >= 10 ? fac.next_xp : Math.max(1, fac.next_xp - baseXp)
+        totalXp = fac.xp
+        this.dirtyInventory = true
+      }
+    }
+    if (!entry) {
+      entry = { name: factionName, rank, total: totalXp, gained: 0 }
+      this.summary.reputation.push(entry)
+    }
+    entry.rank = rank
+    entry.total = totalXp
+    entry.gained += gained
+
+    if (this.targetFaction && factionName.toLowerCase() === this.targetFaction.toLowerCase() && rank >= 10) {
+      this.log(`[rep] ${factionName} mencapai Rank 10 (302.500 XP)!`)
+      this.stop(`${factionName} sudah mencapai Rank 10!`)
+    }
+  }
+
   _recordItemGain(name, qty = 1, itemId = '') {
     if (!name) return 0
     const key = name.toLowerCase()
@@ -500,10 +547,15 @@ export class BotSession {
     if (pkt.cmd === 'addGoldExp') {
       const goldGain = Number(pkt.args[0] || 0)
       const expGain = Number(pkt.args[1] || 0)
+      const repGain = Number(pkt.args[2] || 0)
+      const factionName = pkt.args[3] || this.targetFaction || ''
       if (goldGain > 0) this.summary.gold += goldGain
       if (expGain > 0) this.summary.exp += expGain
-      if (goldGain > 0 || expGain > 0) {
-        this.log(`[reward] +${goldGain} gold, +${expGain} exp`)
+      if (repGain > 0 && factionName) {
+        this._recordRepGain(factionName, repGain)
+      }
+      if (goldGain > 0 || expGain > 0 || repGain > 0) {
+        this.log(`[reward] +${goldGain} gold, +${expGain} exp${repGain > 0 ? `, +${repGain} rep (${factionName})` : ''}`)
       }
       return
     }
@@ -531,6 +583,16 @@ export class BotSession {
       this.inventoryLoaded = true
       this.dirtyInventory = true
       this.log(`[inv] loaded ${this.inventory.length} items${this.reputation ? `, ${this.reputation.length} factions` : ''}`)
+      if (this.targetFaction && Array.isArray(this.reputation)) {
+        const fac = this.reputation.find((f) => f.name.toLowerCase() === this.targetFaction.toLowerCase())
+        if (fac) {
+          this.log(`[rep] target ${fac.name}: Rank ${fac.rank} (${fac.xp}/${fac.next_xp} XP)`)
+          if (fac.maxed || fac.rank >= 10) {
+            this.log(`[rep] ${fac.name} sudah Rank 10 (Maksimal)!`)
+            this.stop(`${fac.name} sudah mencapai Rank 10!`)
+          }
+        }
+      }
       for (const fn of this.invWaiters.splice(0)) fn()
       return
     }
@@ -607,9 +669,14 @@ export class BotSession {
     if (cmd === 'ccqr') {
       this.summary.quests_completed += 1
       this.lastCcqrQuest = String(obj.QuestID || '')
-      this.log(`[quest] turn-in sukses! #${obj.QuestID || '?'} (+${obj.iRep || 0} rep, +${obj.iGold || 0} gold)`)
+      const repGain = Number(obj.iRep || 0)
+      const facName = String(obj.sFactionName || this.targetFaction || '')
+      this.log(`[quest] turn-in sukses! #${obj.QuestID || '?'} (+${repGain} rep, +${obj.iGold || 0} gold)`)
       if (Number(obj.iGold) > 0) this.summary.gold += Number(obj.iGold)
       if (Number(obj.iExp) > 0) this.summary.exp += Number(obj.iExp)
+      if (repGain > 0 && facName) {
+        this._recordRepGain(facName, repGain)
+      }
       return
     }
 
@@ -625,11 +692,19 @@ export class BotSession {
           const target = this.roomMonsters.find((m) => m.monMapId === String(mid))
           if (target) {
             const prevState = target.state
-            if (mState.intHP !== undefined) target.hp = Number(mState.intHP)
+            if (mState.intHP !== undefined) target.hp = Math.max(0, Number(mState.intHP))
+            if (mState.intHPMax !== undefined) target.hpMax = Math.max(1, Number(mState.intHPMax))
             if (mState.intState !== undefined) target.state = Number(mState.intState)
+            if (this.summary.target && this.summary.target.id === target.monMapId) {
+              this.summary.target.hp = target.hp
+              this.summary.target.hp_max = target.hpMax
+            }
             if (prevState !== 0 && (target.state === 0 || target.hp <= 0)) {
               target.state = 0
               target.hp = 0
+              if (this.summary.target && this.summary.target.id === target.monMapId) {
+                this.summary.target.hp = 0
+              }
               this.summary.kills += 1
               this.log(`[kill] ${target.name} mati! (total kill=${this.summary.kills})`)
             }
@@ -775,6 +850,14 @@ export class BotSession {
     // Automatically jump to the cell where this monster actually spawns!
     if (mob.frame && mob.frame !== this.currentCell) {
       await this._moveToCell(client, mob.frame, 'Left')
+    }
+
+    this.summary.target = {
+      id: mob.monMapId,
+      name: mob.name,
+      cell: mob.frame,
+      hp: mob.hp,
+      hp_max: mob.hpMax || mob.hp || 1000,
     }
 
     const effectiveMode = resolveCombatMode(this.combatMode, mob, this.scriptName)
