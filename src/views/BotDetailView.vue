@@ -93,7 +93,7 @@ const statusLabel = computed(() => {
 })
 
 const scriptCategories = computed(() => {
-  const order = ['Story', 'Class', 'Farming', 'Endgame', 'Daily', 'Custom']
+  const order = ['Story', 'Class', 'Reputation', 'Farming', 'Endgame', 'Daily', 'Custom']
   const present = Array.from(new Set(scripts.value.map((s) => s.category || 'Custom')))
   present.sort((a, b) => {
     const ia = order.indexOf(a)

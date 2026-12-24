@@ -5,7 +5,7 @@ import AppShell from '@/components/AppShell.vue'
 import { apiFetch } from '@/lib/api'
 import { pushToast } from '@/lib/toast'
 
-const CATEGORY_ORDER = ['Story', 'Class', 'Farming', 'Endgame', 'Daily', 'Custom']
+const CATEGORY_ORDER = ['Story', 'Class', 'Reputation', 'Farming', 'Endgame', 'Daily', 'Custom']
 
 const scripts = ref([])
 const categories = ref(CATEGORY_ORDER)
@@ -81,6 +81,8 @@ function badgeClass(cat) {
       return 'border-sky-600/60 bg-sky-950/60 text-sky-300'
     case 'Class':
       return 'border-purple-500/60 bg-purple-950/60 text-purple-300'
+    case 'Reputation':
+      return 'border-teal-500/60 bg-teal-950/60 text-teal-300'
     case 'Farming':
       return 'border-emerald-600/60 bg-emerald-950/60 text-emerald-300'
     case 'Endgame':
@@ -202,7 +204,7 @@ async function deleteScript(script) {
 </script>
 
 <template>
-  <AppShell title="Script .gbot" subtitle="Pengelompokan Story, Class, Farming, Endgame, Daily & Custom">
+  <AppShell title="Script .gbot" subtitle="Pengelompokan Story, Class, Reputation, Farming, Endgame, Daily & Custom">
     <div class="flex flex-col gap-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm text-[#b8aa97]">

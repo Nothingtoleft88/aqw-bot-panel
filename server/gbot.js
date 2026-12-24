@@ -1,3 +1,5 @@
+import { REPUTATION_SCRIPTS } from './data/reputation-scripts.js'
+
 /**
  * Grimoire (.gbot) script parser and normalizer.
  * Accepts either Grimoire JSON ({ Commands: { $values: [...] } }) or simplified JSON arrays.
@@ -149,6 +151,7 @@ function normalizeCommand(cmd, idx) {
 export const SCRIPT_CATEGORIES = [
   'Story',
   'Class',
+  'Reputation',
   'Farming',
   'Endgame',
   'Daily',
@@ -158,6 +161,7 @@ export const SCRIPT_CATEGORIES = [
 export function inferScriptCategory(name = '', description = '') {
   const s = `${name} ${description}`.toLowerCase()
   if (s.includes('story') || s.includes('chaos lord') || s.includes('oaklore') || s.includes('drakath')) return 'Story'
+  if (s.startsWith('rep ') || s.includes('reputation') || s.includes('rep —')) return 'Reputation'
   if (s.includes('class') || s.includes('shaman') || s.includes('stonecrusher') || s.includes('archpaladin') || s.includes('blaze binder') || s.includes('lord of order') || s.includes('void highlord') || s.includes('legion revenant')) return 'Class'
   if (s.includes('daily') || s.includes('museum') || s.includes('pyromancer')) return 'Daily'
   if (s.includes('legion token') || s.includes('spirit orb') || s.includes('supplies') || s.includes('void aura') || s.includes('nulgath') || s.includes('blod')) return 'Endgame'
@@ -585,4 +589,7 @@ export const STARTER_SCRIPTS = [
       { type: 'quest_complete', quest_id: '2209' },
     ]),
   },
+
+  // === REPUTATION (41 Factions + Master Route) ===
+  ...REPUTATION_SCRIPTS,
 ]
