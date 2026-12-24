@@ -1,0 +1,383 @@
+package com.aqwbot.panel;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.res.AssetManager;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public final class PanelDb extends SQLiteOpenHelper {
+    private static final String DB_NAME = "panel.db";
+    private static final int DB_VERSION = 1;
+    private final Context appCtx;
+    public final JSONArray defaultServers;
+    public final JSONArray defaultFactions;
+    public final JSONArray defaultCategories;
+
+    public PanelDb(Context ctx) {
+        super(ctx.getApplicationContext(), DB_NAME, null, DB_VERSION);
+        this.appCtx = ctx.getApplicationContext();
+        this.defaultServers = readAssetJsonArray("seed/servers.json");
+        this.defaultFactions = readAssetJsonArray("seed/factions.json");
+        this.defaultCategories = readAssetJsonArray("seed/categories.json");
+        ensureSeeded();
+    }
+
+    private JSONArray readAssetJsonArray(String path) {
+        try {
+            AssetManager am = appCtx.getAssets();
+            try (InputStream is = am.open(path)) {
+                byte[] buf = new byte[is.available()];
+                int n = 0;
+                while (n < buf.length) {
+                    int r = is.read(buf, n, buf.length - n);
+                    if (r < 0) break;
+                    n += r;
+                }
+                return new JSONArray(new String(buf, 0, n, StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    public static String nowIso() {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return sdf.format(new Date());
+    }
+
+    public static String nowTime() {
+        return new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+    }
+
+    @Override
+    public void onConfigure(SQLiteDatabase db) {
+        super.onConfigure(db);
+        db.setForeignKeyConstraintsEnabled(true);
+    }
+
+    @Override
+    public void onCreate(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS users ("
+            + "id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, email TEXT NOT NULL UNIQUE, "
+            + "name TEXT NOT NULL, password_hash TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0, "
+            + "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS sessions ("
+            + "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, token_hash TEXT NOT NULL UNIQUE, "
+            + "expires_at INTEGER NOT NULL, created_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS characters ("
+            + "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, username TEXT NOT NULL, "
+            + "password_enc TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', gold INTEGER NOT NULL DEFAULT 0, "
+            + "acs INTEGER NOT NULL DEFAULT 0, inventory_json TEXT NOT NULL DEFAULT '[]', reputation_json TEXT NOT NULL DEFAULT '[]', "
+            + "bank_json TEXT NOT NULL DEFAULT '[]', temp_inventory_json TEXT NOT NULL DEFAULT '[]', "
+            + "bag_slots INTEGER NOT NULL DEFAULT 60, bank_slots INTEGER NOT NULL DEFAULT 100, "
+            + "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS scripts ("
+            + "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL, "
+            + "category TEXT NOT NULL DEFAULT 'Custom', description TEXT NOT NULL DEFAULT '', "
+            + "source_format TEXT NOT NULL DEFAULT 'simple-json', raw_content TEXT NOT NULL, "
+            + "commands_json TEXT NOT NULL, command_count INTEGER NOT NULL DEFAULT 0, "
+            + "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS bots ("
+            + "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, label TEXT NOT NULL, "
+            + "status TEXT NOT NULL DEFAULT 'stopped', server TEXT NOT NULL DEFAULT 'Artix', "
+            + "script_id INTEGER, character_id INTEGER, auto_reconnect INTEGER NOT NULL DEFAULT 1, "
+            + "loop_script INTEGER NOT NULL DEFAULT 1, allow_sell INTEGER NOT NULL DEFAULT 0, "
+            + "selected_class TEXT NOT NULL DEFAULT '', combat_mode TEXT NOT NULL DEFAULT 'auto', "
+            + "auto_enhance INTEGER NOT NULL DEFAULT 0, enhance_type TEXT NOT NULL DEFAULT 'auto', "
+            + "stop_item TEXT NOT NULL DEFAULT '', stop_qty INTEGER NOT NULL DEFAULT 1, "
+            + "drop_mode TEXT NOT NULL DEFAULT 'all', drop_whitelist TEXT NOT NULL DEFAULT '', "
+            + "drop_blacklist TEXT NOT NULL DEFAULT '', auto_bank_ac INTEGER NOT NULL DEFAULT 0, "
+            + "watchdog_timeout_sec INTEGER NOT NULL DEFAULT 180, auto_server_hop INTEGER NOT NULL DEFAULT 1, "
+            + "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS bot_runs ("
+            + "id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER NOT NULL, script_name TEXT NOT NULL, "
+            + "aqw_user TEXT NOT NULL, server TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'running', "
+            + "stop_reason TEXT, error TEXT, summary_json TEXT NOT NULL, started_at TEXT NOT NULL, "
+            + "finished_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+            + "FOREIGN KEY(bot_id) REFERENCES bots(id) ON DELETE CASCADE)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS bot_logs ("
+            + "id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL, seq INTEGER NOT NULL, "
+            + "text TEXT NOT NULL, time TEXT NOT NULL, FOREIGN KEY(run_id) REFERENCES bot_runs(id) ON DELETE CASCADE)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_bot_logs_run_seq ON bot_logs(run_id, seq)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_bot_runs_bot ON bot_runs(bot_id, id DESC)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS schedules ("
+            + "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, bot_id INTEGER NOT NULL, "
+            + "script_id INTEGER, name TEXT NOT NULL, schedule_type TEXT NOT NULL DEFAULT 'daily', "
+            + "run_time TEXT NOT NULL DEFAULT '05:00', day_of_week INTEGER, interval_minutes INTEGER, "
+            + "enabled INTEGER NOT NULL DEFAULT 1, last_run_at TEXT, next_run_at TEXT, last_status TEXT, "
+            + "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE, "
+            + "FOREIGN KEY(bot_id) REFERENCES bots(id) ON DELETE CASCADE)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS notification_settings ("
+            + "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL UNIQUE, "
+            + "discord_webhook_enc TEXT NOT NULL DEFAULT '', telegram_token_enc TEXT NOT NULL DEFAULT '', "
+            + "telegram_chat_id TEXT NOT NULL DEFAULT '', "
+            + "events_json TEXT NOT NULL DEFAULT '{\"class_unlocked\":true,\"rank10\":true,\"rare_drop\":true,\"bot_stopped\":true,\"watchdog_hop\":true,\"gold_cap\":true,\"bag_full\":true}', "
+            + "updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
+    }
+
+    @Override
+    public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {}
+
+    private void ensureSeeded() {
+        SQLiteDatabase db = getWritableDatabase();
+        long userCount = 0;
+        try (Cursor c = db.rawQuery("SELECT COUNT(*) FROM users", null)) {
+            if (c.moveToFirst()) userCount = c.getLong(0);
+        }
+        if (userCount == 0) {
+            String now = nowIso();
+            ContentValues uv = new ContentValues();
+            uv.put("username", "operator");
+            uv.put("email", "operator@local.dev");
+            uv.put("name", "Operator");
+            uv.put("password_hash", CryptoUtil.hashPassword("changeme123"));
+            uv.put("is_admin", 1);
+            uv.put("created_at", now);
+            uv.put("updated_at", now);
+            long uid = db.insert("users", null, uv);
+
+            JSONArray seedScripts = readAssetJsonArray("seed/scripts.json");
+            long firstScriptId = -1;
+            for (int i = 0; i < seedScripts.length(); i++) {
+                JSONObject s = seedScripts.optJSONObject(i);
+                if (s == null) continue;
+                ContentValues sv = new ContentValues();
+                sv.put("user_id", uid);
+                sv.put("name", s.optString("name"));
+                sv.put("category", s.optString("category", "Custom"));
+                sv.put("description", s.optString("description", ""));
+                sv.put("source_format", s.optString("source_format", "simple-json"));
+                sv.put("raw_content", s.optString("raw_content", "[]"));
+                JSONArray cmds = s.optJSONArray("commands");
+                sv.put("commands_json", cmds == null ? "[]" : cmds.toString());
+                sv.put("command_count", s.optInt("command_count", 0));
+                sv.put("created_at", now);
+                sv.put("updated_at", now);
+                long sid = db.insert("scripts", null, sv);
+                if (firstScriptId < 0) firstScriptId = sid;
+            }
+
+            ContentValues bv = new ContentValues();
+            bv.put("user_id", uid);
+            bv.put("label", "Bot 1");
+            bv.put("status", "stopped");
+            bv.put("server", "Artix");
+            if (firstScriptId > 0) bv.put("script_id", firstScriptId);
+            bv.put("auto_reconnect", 1);
+            bv.put("loop_script", 1);
+            bv.put("created_at", now);
+            bv.put("updated_at", now);
+            db.insert("bots", null, bv);
+        } else {
+            // Reset any orphaned running bots on cold start
+            String now = nowIso();
+            ContentValues cv = new ContentValues();
+            cv.put("status", "stopped");
+            cv.put("updated_at", now);
+            db.update("bots", cv, "status = ?", new String[]{"running"});
+            ContentValues rv = new ContentValues();
+            rv.put("state", "stopped");
+            rv.put("stop_reason", "App restarted");
+            rv.put("finished_at", now);
+            rv.put("updated_at", now);
+            db.update("bot_runs", rv, "state = ?", new String[]{"running"});
+        }
+    }
+
+    public JSONObject appendLog(long runId, long botId, String text) {
+        SQLiteDatabase db = getWritableDatabase();
+        long seq = 0;
+        try (Cursor c = db.rawQuery("SELECT COALESCE(MAX(seq), 0) FROM bot_logs WHERE run_id = ?", new String[]{String.valueOf(runId)})) {
+            if (c.moveToFirst()) seq = c.getLong(0);
+        }
+        seq += 1;
+        String time = nowTime();
+        ContentValues v = new ContentValues();
+        v.put("run_id", runId);
+        v.put("seq", seq);
+        v.put("text", text);
+        v.put("time", time);
+        db.insert("bot_logs", null, v);
+        if (seq > 500 && seq % 25 == 0) {
+            db.delete("bot_logs", "run_id = ? AND seq <= ?", new String[]{String.valueOf(runId), String.valueOf(seq - 500)});
+        }
+        JSONObject line = new JSONObject();
+        try {
+            line.put("seq", seq).put("text", text).put("time", time);
+            SseHub.emit(botId, "log", new JSONObject().put("run_id", runId).put("line", line).toString());
+        } catch (Exception ignored) {}
+        return line;
+    }
+
+    public JSONObject buildBotPayload(long botId) {
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery("SELECT * FROM bots WHERE id = ?", new String[]{String.valueOf(botId)})) {
+            if (!c.moveToFirst()) return null;
+            return botRowToJson(c);
+        }
+    }
+
+    public JSONObject botRowToJson(Cursor c) {
+        try {
+            long id = c.getLong(c.getColumnIndexOrThrow("id"));
+            long userId = c.getLong(c.getColumnIndexOrThrow("user_id"));
+            String status = c.getString(c.getColumnIndexOrThrow("status"));
+            int scriptIdx = c.getColumnIndexOrThrow("script_id");
+            Long scriptId = c.isNull(scriptIdx) ? null : c.getLong(scriptIdx);
+            int charIdx = c.getColumnIndexOrThrow("character_id");
+            Long charId = c.isNull(charIdx) ? null : c.getLong(charIdx);
+
+            String scriptName = "-";
+            if (scriptId != null) {
+                try (Cursor sc = getReadableDatabase().rawQuery("SELECT name FROM scripts WHERE id = ?", new String[]{String.valueOf(scriptId)})) {
+                    if (sc.moveToFirst()) scriptName = sc.getString(0);
+                }
+            }
+            String aqwUser = "-";
+            long gold = 0, acs = 0;
+            int bagSlots = 60, bankSlots = 100, bagCount = 0, bankCount = 0;
+            if (charId != null) {
+                try (Cursor cc = getReadableDatabase().rawQuery("SELECT username, gold, acs, bag_slots, bank_slots, inventory_json, bank_json FROM characters WHERE id = ?", new String[]{String.valueOf(charId)})) {
+                    if (cc.moveToFirst()) {
+                        aqwUser = cc.getString(0);
+                        gold = cc.getLong(1);
+                        acs = cc.getLong(2);
+                        bagSlots = cc.getInt(3);
+                        bankSlots = cc.getInt(4);
+                        try { bagCount = new JSONArray(cc.getString(5)).length(); } catch (Exception ignored) {}
+                        try { bankCount = new JSONArray(cc.getString(6)).length(); } catch (Exception ignored) {}
+                    }
+                }
+            }
+            JSONObject latestRun = getLatestRun(id);
+            if ("-".equals(scriptName) && latestRun != null) scriptName = latestRun.optString("script_name", "-");
+            if ("-".equals(aqwUser) && latestRun != null) aqwUser = latestRun.optString("aqw_user", "-");
+
+            long uptime = 0;
+            if (latestRun != null) {
+                JSONObject sum = latestRun.optJSONObject("summary");
+                if (sum != null) uptime = sum.optLong("duration_seconds", 0);
+            }
+
+            JSONObject o = new JSONObject();
+            o.put("id", id);
+            o.put("user_id", userId);
+            o.put("label", c.getString(c.getColumnIndexOrThrow("label")));
+            o.put("status", status);
+            o.put("server", c.getString(c.getColumnIndexOrThrow("server")));
+            o.put("script_id", scriptId == null ? JSONObject.NULL : scriptId);
+            o.put("script_name", scriptName);
+            o.put("character_id", charId == null ? JSONObject.NULL : charId);
+            o.put("aqw_user", aqwUser);
+            o.put("auto_reconnect", c.getInt(c.getColumnIndexOrThrow("auto_reconnect")) != 0);
+            o.put("loop_script", c.getInt(c.getColumnIndexOrThrow("loop_script")) != 0);
+            o.put("allow_sell", c.getInt(c.getColumnIndexOrThrow("allow_sell")) != 0);
+            o.put("selected_class", c.getString(c.getColumnIndexOrThrow("selected_class")));
+            o.put("combat_mode", c.getString(c.getColumnIndexOrThrow("combat_mode")));
+            o.put("auto_enhance", c.getInt(c.getColumnIndexOrThrow("auto_enhance")) != 0);
+            o.put("enhance_type", c.getString(c.getColumnIndexOrThrow("enhance_type")));
+            o.put("stop_item", c.getString(c.getColumnIndexOrThrow("stop_item")));
+            o.put("stop_qty", c.getInt(c.getColumnIndexOrThrow("stop_qty")));
+            o.put("drop_mode", c.getString(c.getColumnIndexOrThrow("drop_mode")));
+            o.put("drop_whitelist", c.getString(c.getColumnIndexOrThrow("drop_whitelist")));
+            o.put("drop_blacklist", c.getString(c.getColumnIndexOrThrow("drop_blacklist")));
+            o.put("auto_bank_ac", c.getInt(c.getColumnIndexOrThrow("auto_bank_ac")) != 0);
+            o.put("watchdog_timeout_sec", c.getInt(c.getColumnIndexOrThrow("watchdog_timeout_sec")));
+            o.put("auto_server_hop", c.getInt(c.getColumnIndexOrThrow("auto_server_hop")) != 0);
+            o.put("gold", gold);
+            o.put("gold_cap", ConditionEngine.GOLD_CAP);
+            o.put("acs", acs);
+            o.put("bag_count", bagCount);
+            o.put("bag_slots", bagSlots);
+            o.put("bank_count", bankCount);
+            o.put("bank_slots", bankSlots);
+            o.put("uptime_seconds", uptime);
+            o.put("engine_mode", "live");
+            o.put("created_at", c.getString(c.getColumnIndexOrThrow("created_at")));
+            o.put("updated_at", c.getString(c.getColumnIndexOrThrow("updated_at")));
+            o.put("latest_run", latestRun == null ? JSONObject.NULL : latestRun);
+            return o;
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    public JSONObject getLatestRun(long botId) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT * FROM bot_runs WHERE bot_id = ? ORDER BY id DESC LIMIT 1", new String[]{String.valueOf(botId)})) {
+            if (!c.moveToFirst()) return null;
+            JSONObject o = new JSONObject();
+            o.put("id", c.getLong(c.getColumnIndexOrThrow("id")));
+            o.put("bot_id", c.getLong(c.getColumnIndexOrThrow("bot_id")));
+            o.put("script_name", c.getString(c.getColumnIndexOrThrow("script_name")));
+            o.put("aqw_user", c.getString(c.getColumnIndexOrThrow("aqw_user")));
+            o.put("server", c.getString(c.getColumnIndexOrThrow("server")));
+            o.put("state", c.getString(c.getColumnIndexOrThrow("state")));
+            int sr = c.getColumnIndexOrThrow("stop_reason");
+            o.put("stop_reason", c.isNull(sr) ? JSONObject.NULL : c.getString(sr));
+            int er = c.getColumnIndexOrThrow("error");
+            o.put("error", c.isNull(er) ? JSONObject.NULL : c.getString(er));
+            JSONObject sum;
+            try { sum = new JSONObject(c.getString(c.getColumnIndexOrThrow("summary_json"))); } catch (Exception e) { sum = new JSONObject(); }
+            o.put("summary", sum);
+            o.put("started_at", c.getString(c.getColumnIndexOrThrow("started_at")));
+            int fa = c.getColumnIndexOrThrow("finished_at");
+            o.put("finished_at", c.isNull(fa) ? JSONObject.NULL : c.getString(fa));
+            return o;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public JSONObject getRawNotificationSettings(long userId) {
+        JSONObject defEvents = new JSONObject();
+        try {
+            defEvents.put("class_unlocked", true).put("rank10", true).put("rare_drop", true)
+                .put("bot_stopped", true).put("watchdog_hop", true).put("gold_cap", true).put("bag_full", true);
+        } catch (Exception ignored) {}
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT * FROM notification_settings WHERE user_id = ?", new String[]{String.valueOf(userId)})) {
+            if (!c.moveToFirst()) {
+                return new JSONObject().put("discord_webhook_url", "").put("telegram_bot_token", "")
+                    .put("telegram_chat_id", "").put("events", defEvents);
+            }
+            JSONObject ev;
+            try { ev = new JSONObject(c.getString(c.getColumnIndexOrThrow("events_json"))); } catch (Exception e) { ev = defEvents; }
+            return new JSONObject()
+                .put("discord_webhook_url", CryptoUtil.decryptSecret(c.getString(c.getColumnIndexOrThrow("discord_webhook_enc"))))
+                .put("telegram_bot_token", CryptoUtil.decryptSecret(c.getString(c.getColumnIndexOrThrow("telegram_token_enc"))))
+                .put("telegram_chat_id", c.getString(c.getColumnIndexOrThrow("telegram_chat_id")))
+                .put("events", ev)
+                .put("updated_at", c.getString(c.getColumnIndexOrThrow("updated_at")));
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    public JSONObject getPublicNotificationSettings(long userId) {
+        try {
+            JSONObject r = getRawNotificationSettings(userId);
+            String d = r.optString("discord_webhook_url", "");
+            String t = r.optString("telegram_bot_token", "");
+            return new JSONObject()
+                .put("has_discord", !d.isEmpty())
+                .put("discord_preview", d.length() > 44 ? d.substring(0, 38) + "..." + d.substring(d.length() - 6) : "")
+                .put("has_telegram", !t.isEmpty())
+                .put("telegram_preview", t.length() > 10 ? t.substring(0, 6) + "..." + t.substring(t.length() - 4) : "")
+                .put("telegram_chat_id", r.optString("telegram_chat_id", ""))
+                .put("events", r.optJSONObject("events"))
+                .put("updated_at", r.opt("updated_at"));
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+}

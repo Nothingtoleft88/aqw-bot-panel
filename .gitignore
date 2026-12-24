@@ -9,3 +9,7 @@ data/.secret.key
 *.log
 .DS_Store
 Thumbs.db
+android/build/
+android/assets/
+android/dist/
+android/debug.keystore
