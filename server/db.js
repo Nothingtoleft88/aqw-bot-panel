@@ -40,6 +40,10 @@ export function initDatabase() {
       acs INTEGER NOT NULL DEFAULT 2450,
       inventory_json TEXT NOT NULL,
       reputation_json TEXT NOT NULL,
+      bank_json TEXT NOT NULL DEFAULT '[]',
+      temp_inventory_json TEXT NOT NULL DEFAULT '[]',
+      bag_slots INTEGER NOT NULL DEFAULT 60,
+      bank_slots INTEGER NOT NULL DEFAULT 100,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -75,6 +79,12 @@ export function initDatabase() {
       enhance_type TEXT NOT NULL DEFAULT 'auto',
       stop_item TEXT NOT NULL DEFAULT '',
       stop_qty INTEGER NOT NULL DEFAULT 1,
+      drop_mode TEXT NOT NULL DEFAULT 'all',
+      drop_whitelist TEXT NOT NULL DEFAULT '',
+      drop_blacklist TEXT NOT NULL DEFAULT '',
+      auto_bank_ac INTEGER NOT NULL DEFAULT 0,
+      watchdog_timeout_sec INTEGER NOT NULL DEFAULT 180,
+      auto_server_hop INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -105,7 +115,41 @@ export function initDatabase() {
 
     CREATE INDEX IF NOT EXISTS idx_bot_logs_run_seq ON bot_logs(run_id, seq);
     CREATE INDEX IF NOT EXISTS idx_bot_runs_bot ON bot_runs(bot_id, id DESC);
+
+    CREATE TABLE IF NOT EXISTS schedules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      bot_id INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+      script_id INTEGER REFERENCES scripts(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      schedule_type TEXT NOT NULL DEFAULT 'daily',
+      run_time TEXT NOT NULL DEFAULT '05:00',
+      day_of_week INTEGER,
+      interval_minutes INTEGER,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      last_run_at TEXT,
+      next_run_at TEXT,
+      last_status TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS notification_settings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      discord_webhook_enc TEXT NOT NULL DEFAULT '',
+      telegram_token_enc TEXT NOT NULL DEFAULT '',
+      telegram_chat_id TEXT NOT NULL DEFAULT '',
+      events_json TEXT NOT NULL DEFAULT '{"class_unlocked":true,"rank10":true,"rare_drop":true,"bot_stopped":true,"watchdog_hop":true,"gold_cap":true,"bag_full":true}',
+      updated_at TEXT NOT NULL
+    );
   `)
+
+  const charCols = new Set(db.prepare('PRAGMA table_info(characters)').all().map((c) => c.name))
+  if (!charCols.has('bank_json')) db.exec("ALTER TABLE characters ADD COLUMN bank_json TEXT NOT NULL DEFAULT '[]';")
+  if (!charCols.has('temp_inventory_json')) db.exec("ALTER TABLE characters ADD COLUMN temp_inventory_json TEXT NOT NULL DEFAULT '[]';")
+  if (!charCols.has('bag_slots')) db.exec('ALTER TABLE characters ADD COLUMN bag_slots INTEGER NOT NULL DEFAULT 60;')
+  if (!charCols.has('bank_slots')) db.exec('ALTER TABLE characters ADD COLUMN bank_slots INTEGER NOT NULL DEFAULT 100;')
 
   const scriptCols = new Set(db.prepare('PRAGMA table_info(scripts)').all().map((c) => c.name))
   if (!scriptCols.has('category')) {
@@ -120,6 +164,12 @@ export function initDatabase() {
   if (!botCols.has('enhance_type')) db.exec("ALTER TABLE bots ADD COLUMN enhance_type TEXT NOT NULL DEFAULT 'auto';")
   if (!botCols.has('stop_item')) db.exec("ALTER TABLE bots ADD COLUMN stop_item TEXT NOT NULL DEFAULT '';")
   if (!botCols.has('stop_qty')) db.exec('ALTER TABLE bots ADD COLUMN stop_qty INTEGER NOT NULL DEFAULT 1;')
+  if (!botCols.has('drop_mode')) db.exec("ALTER TABLE bots ADD COLUMN drop_mode TEXT NOT NULL DEFAULT 'all';")
+  if (!botCols.has('drop_whitelist')) db.exec("ALTER TABLE bots ADD COLUMN drop_whitelist TEXT NOT NULL DEFAULT '';")
+  if (!botCols.has('drop_blacklist')) db.exec("ALTER TABLE bots ADD COLUMN drop_blacklist TEXT NOT NULL DEFAULT '';")
+  if (!botCols.has('auto_bank_ac')) db.exec('ALTER TABLE bots ADD COLUMN auto_bank_ac INTEGER NOT NULL DEFAULT 0;')
+  if (!botCols.has('watchdog_timeout_sec')) db.exec('ALTER TABLE bots ADD COLUMN watchdog_timeout_sec INTEGER NOT NULL DEFAULT 180;')
+  if (!botCols.has('auto_server_hop')) db.exec('ALTER TABLE bots ADD COLUMN auto_server_hop INTEGER NOT NULL DEFAULT 1;')
 
   const userCount = db.prepare('SELECT COUNT(*) AS c FROM users').get().c
   if (userCount === 0) {

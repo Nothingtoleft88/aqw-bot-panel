@@ -8,10 +8,14 @@ import authRoutes, { requireAuth } from './routes/auth.js'
 import botRoutes from './routes/bots.js'
 import scriptRoutes from './routes/scripts.js'
 import characterRoutes from './routes/characters.js'
+import scheduleRoutes from './routes/schedules.js'
+import settingsRoutes from './routes/settings.js'
+import { startScheduler, stopScheduler } from './scheduler.js'
 import { fetchLiveServers } from './data/servers.js'
 
 initDatabase()
 resumeRunningBotsOnBoot()
+startScheduler()
 
 const app = express()
 app.disable('x-powered-by')
@@ -38,6 +42,8 @@ app.use('/api/auth', authRoutes)
 app.use('/api/bots', botRoutes)
 app.use('/api/scripts', scriptRoutes)
 app.use('/api/characters', characterRoutes)
+app.use('/api/schedules', scheduleRoutes)
+app.use('/api/settings', settingsRoutes)
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Endpoint API tidak ditemukan.' })
@@ -59,6 +65,7 @@ const server = app.listen(config.port, config.host, () => {
 })
 
 function gracefulShutdown() {
+  stopScheduler()
   shutdownAllTimers()
   server.close(() => process.exit(0))
 }

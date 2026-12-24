@@ -33,15 +33,26 @@ const logEl = ref(null)
 const warning = ref('')
 
 const gold = ref(0)
+const goldCap = ref(100000000)
 const acs = ref(0)
+const bagSlots = ref(60)
+const bankSlots = ref(100)
 const items = ref([])
+const bankItems = ref([])
+const tempItems = ref([])
 const reputation = ref([])
 const loadingInv = ref(true)
 const invError = ref('')
+const invTab = ref('inv') // 'inv' | 'bank' | 'temp'
+const bankBusy = ref(false)
+const nearGoldCap = ref(false)
+const nearBagFull = ref(false)
 
 const repSearch = ref('')
 const invSearch = ref('')
 const invCategory = ref('Semua')
+const sseConnected = ref(false)
+let sseSource = null
 
 // Start form state
 const scriptMode = ref('saved') // 'saved' | 'file'
@@ -62,6 +73,12 @@ const formStopQty = ref(1)
 const formLoop = ref(true)
 const formAllowSell = ref(false)
 const formReconnect = ref(true)
+const formDropMode = ref('all')
+const formDropWhitelist = ref('')
+const formDropBlacklist = ref('')
+const formAutoBankAc = ref(false)
+const formWatchdogSec = ref(180)
+const formAutoServerHop = ref(true)
 
 // File upload state
 const fileInput = ref(null)
@@ -148,6 +165,24 @@ const sessionReps = computed(() =>
   Array.isArray(summary.value.reputation) ? summary.value.reputation : [],
 )
 
+const sessionRequirements = computed(() =>
+  Array.isArray(summary.value.requirements) ? summary.value.requirements : [],
+)
+
+const goldCapPercent = computed(() =>
+  Math.min(100, Math.round((Number(gold.value || 0) / Math.max(1, Number(goldCap.value || 100000000))) * 100)),
+)
+
+const bagPercent = computed(() =>
+  Math.min(100, Math.round((items.value.length / Math.max(1, Number(bagSlots.value || 60))) * 100)),
+)
+
+const activeStorageItems = computed(() => {
+  if (invTab.value === 'bank') return bankItems.value
+  if (invTab.value === 'temp') return tempItems.value
+  return items.value
+})
+
 const filteredReputation = computed(() => {
   const q = repSearch.value.trim().toLowerCase()
   if (!q) return reputation.value
@@ -165,7 +200,7 @@ function classRankFromValue(qty) {
 }
 
 const itemCategories = computed(() => {
-  const types = Array.from(new Set(items.value.map((i) => i.type || 'Lainnya')))
+  const types = Array.from(new Set(activeStorageItems.value.map((i) => i.type || 'Lainnya')))
   types.sort((a, b) => {
     const ia = CATEGORY_ORDER.indexOf(a)
     const ib = CATEGORY_ORDER.indexOf(b)
@@ -179,7 +214,7 @@ const itemCategories = computed(() => {
 
 const groupedInventory = computed(() => {
   const q = invSearch.value.trim().toLowerCase()
-  const filtered = items.value.filter((item) => {
+  const filtered = activeStorageItems.value.filter((item) => {
     const t = item.type || 'Lainnya'
     const matchCat = invCategory.value === 'Semua' || t === invCategory.value
     const matchQ = !q || item.name.toLowerCase().includes(q)
@@ -225,6 +260,12 @@ function syncFormFromBot(b) {
   formLoop.value = b.loop_script !== false
   formAllowSell.value = Boolean(b.allow_sell)
   formReconnect.value = b.auto_reconnect !== false
+  formDropMode.value = b.drop_mode === 'whitelist' ? 'whitelist' : 'all'
+  formDropWhitelist.value = b.drop_whitelist || ''
+  formDropBlacklist.value = b.drop_blacklist || ''
+  formAutoBankAc.value = Boolean(b.auto_bank_ac)
+  formWatchdogSec.value = Number(b.watchdog_timeout_sec || 180)
+  formAutoServerHop.value = b.auto_server_hop !== false
   if (scripts.value.length === 0) scriptMode.value = 'file'
 }
 
@@ -256,11 +297,157 @@ watch(formScriptId, (val) => {
 
 function scheduleNextPoll() {
   if (liveTimer) clearTimeout(liveTimer)
-  const delay = isRunning.value ? 2000 : 10000
+  if (sseConnected.value) return
+  const delay = isRunning.value ? 2500 : 12000
   liveTimer = setTimeout(async () => {
     await pollLive(false)
     scheduleNextPoll()
   }, delay)
+}
+
+function closeSse() {
+  if (sseSource) {
+    sseSource.close()
+    sseSource = null
+  }
+  sseConnected.value = false
+}
+
+function openSse() {
+  closeSse()
+  if (typeof EventSource === 'undefined') return
+  const src = new EventSource(`/api/bots/${botId.value}/stream`)
+  sseSource = src
+
+  src.addEventListener('open', () => {
+    sseConnected.value = true
+    if (liveTimer) clearTimeout(liveTimer)
+  })
+
+  src.addEventListener('snapshot', async (e) => {
+    try {
+      const data = JSON.parse(e.data)
+      if (data.bot) bot.value = data.bot
+      lastRunId.value = data.bot?.latest_run?.id || null
+      logs.value = (data.lines || []).slice(-500)
+      lastSeq.value = data.next || 0
+      await nextTick()
+      if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
+    } catch { /* ignore */ }
+  })
+
+  src.addEventListener('log', async (e) => {
+    try {
+      const data = JSON.parse(e.data)
+      if (!data.line) return
+      const wasNearBottom = !logEl.value || logEl.value.scrollHeight - logEl.value.scrollTop - logEl.value.clientHeight <= 32
+      logs.value = [...logs.value, data.line].slice(-500)
+      lastSeq.value = Math.max(lastSeq.value, Number(data.line.seq || 0))
+      if (wasNearBottom) {
+        await nextTick()
+        if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
+      }
+    } catch { /* ignore */ }
+  })
+
+  src.addEventListener('logs', async (e) => {
+    try {
+      const data = JSON.parse(e.data)
+      if (!Array.isArray(data.lines) || data.lines.length === 0) return
+      const wasNearBottom = !logEl.value || logEl.value.scrollHeight - logEl.value.scrollTop - logEl.value.clientHeight <= 32
+      logs.value = [...logs.value, ...data.lines].slice(-500)
+      lastSeq.value = Math.max(lastSeq.value, Number(data.next || 0))
+      if (wasNearBottom) {
+        await nextTick()
+        if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
+      }
+    } catch { /* ignore */ }
+  })
+
+  src.addEventListener('summary', (e) => {
+    try {
+      const data = JSON.parse(e.data)
+      if (!bot.value) return
+      if (!bot.value.latest_run) {
+        bot.value = { ...bot.value, latest_run: { id: data.run_id, summary: data.summary } }
+      } else {
+        bot.value = {
+          ...bot.value,
+          status: data.status || bot.value.status,
+          latest_run: { ...bot.value.latest_run, summary: data.summary },
+        }
+      }
+    } catch { /* ignore */ }
+  })
+
+  src.addEventListener('status', (e) => {
+    try {
+      const data = JSON.parse(e.data)
+      if (data.bot) bot.value = data.bot
+    } catch { /* ignore */ }
+  })
+
+  src.addEventListener('inventory', () => {
+    loadBankAndInventory()
+  })
+
+  src.onerror = () => {
+    sseConnected.value = false
+    scheduleNextPoll()
+  }
+}
+
+async function loadBankAndInventory() {
+  try {
+    const [invRes, bankRes] = await Promise.all([
+      apiFetch(`/api/bots/${botId.value}/inventory`),
+      apiFetch(`/api/bots/${botId.value}/bank`),
+    ])
+    gold.value = Number(bankRes.gold ?? invRes.gold ?? 0)
+    goldCap.value = Number(bankRes.gold_cap || 100000000)
+    acs.value = Number(bankRes.acs ?? invRes.acs ?? 0)
+    bagSlots.value = Number(bankRes.bag_slots || 60)
+    bankSlots.value = Number(bankRes.bank_slots || 100)
+    items.value = invRes.items || bankRes.items || []
+    bankItems.value = bankRes.bank || []
+    tempItems.value = bankRes.temp_inventory || []
+    reputation.value = invRes.reputation || []
+    nearGoldCap.value = Boolean(bankRes.near_gold_cap)
+    nearBagFull.value = Boolean(bankRes.near_bag_full)
+    invError.value = ''
+  } catch (err) {
+    invError.value = err.message
+  } finally {
+    loadingInv.value = false
+  }
+}
+
+async function bankAction(action, item = null) {
+  bankBusy.value = true
+  try {
+    const res = await apiFetch(`/api/bots/${botId.value}/bank-action`, {
+      method: 'POST',
+      body: JSON.stringify({
+        action,
+        item_id: item?.item_id,
+        char_item_id: item?.char_item_id,
+      }),
+    })
+    if (action === 'auto_bank_ac') {
+      pushToast(`Auto-bank AC: ${res.moved || 0} item dipindah ke Bank.`)
+    } else if (action === 'to_bank') {
+      pushToast(`${item?.name || 'Item'} dipindah ke Bank.`)
+    } else if (action === 'to_inv') {
+      pushToast(`${item?.name || 'Item'} ditarik ke Inventory.`)
+    } else {
+      pushToast(res.message || 'Refresh Bank diminta.')
+    }
+    await loadBankAndInventory()
+  } catch (err) {
+    pushToast(err.message, 'error')
+  } finally {
+    bankBusy.value = false
+  }
 }
 
 async function loadInitial() {
@@ -273,7 +460,8 @@ async function loadInitial() {
     scripts.value = res.scripts || []
     characters.value = res.characters || []
     syncFormFromBot(res.bot)
-    await Promise.all([pollLive(true), loadInventory(false)])
+    await Promise.all([pollLive(true), loadBankAndInventory()])
+    openSse()
     scheduleNextPoll()
   } catch (err) {
     error.value = err.message
@@ -478,6 +666,12 @@ async function start() {
       loop_script: formLoop.value,
       allow_sell: formAllowSell.value,
       auto_reconnect: formReconnect.value,
+      drop_mode: formDropMode.value,
+      drop_whitelist: formDropWhitelist.value,
+      drop_blacklist: formDropBlacklist.value,
+      auto_bank_ac: formAutoBankAc.value,
+      watchdog_timeout_sec: Math.max(30, Number(formWatchdogSec.value) || 180),
+      auto_server_hop: formAutoServerHop.value,
     }
     if (scriptMode.value === 'file') {
       body.inline_raw_content = uploadedFileRaw.value
@@ -524,6 +718,7 @@ async function stop() {
 }
 
 watch(botId, () => {
+  closeSse()
   lastSeq.value = 0
   lastRunId.value = null
   logs.value = []
@@ -533,6 +728,7 @@ watch(botId, () => {
 
 onMounted(loadInitial)
 onBeforeUnmount(() => {
+  closeSse()
   if (liveTimer) clearTimeout(liveTimer)
 })
 </script>
@@ -545,7 +741,14 @@ onBeforeUnmount(() => {
           <ArrowLeft class="h-3.5 w-3.5" />
           <span>Kembali ke Bot Saya</span>
         </button>
-        <span class="text-xs text-[#b8aa97]">
+        <span class="flex items-center gap-2 text-xs text-[#b8aa97]">
+          <span
+            class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold"
+            :class="sseConnected ? 'border-emerald-600/70 bg-emerald-950/60 text-emerald-300' : 'border-[#5d4c32]/70 bg-black/40 text-[#b8aa97]'"
+          >
+            <span class="h-1.5 w-1.5 rounded-full" :class="sseConnected ? 'bg-emerald-400 animate-pulse' : 'bg-[#b8aa97]'" />
+            {{ sseConnected ? 'LIVE SSE' : 'Polling' }}
+          </span>
           Mode engine: <code class="text-[#f9db85]">{{ bot?.engine_mode || 'simulator' }}</code>
         </span>
       </div>
@@ -982,6 +1185,44 @@ onBeforeUnmount(() => {
             </label>
           </div>
 
+          <!-- Smart Drop, Auto-Bank & Watchdog Controls -->
+          <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-4 space-y-3 text-xs">
+            <h3 class="font-display text-xs font-bold uppercase tracking-wider text-[#f9db85]">
+              Drop Filter, Auto-Bank &amp; Watchdog
+            </h3>
+            <div class="grid gap-3 md:grid-cols-2">
+              <div>
+                <label class="mb-1 block text-[11px] text-[#b8aa97]">Mode Drop Filter</label>
+                <select v-model="formDropMode" class="field-input py-1.5 text-xs">
+                  <option value="all">Ambil semua drop (kecuali blacklist)</option>
+                  <option value="whitelist">Whitelist pintar (item script + daftar di bawah)</option>
+                </select>
+              </div>
+              <div>
+                <label class="mb-1 block text-[11px] text-[#b8aa97]">Watchdog Stuck Timeout (detik)</label>
+                <input v-model.number="formWatchdogSec" type="number" min="30" max="1800" class="field-input py-1.5 text-xs" />
+              </div>
+              <div v-if="formDropMode === 'whitelist'">
+                <label class="mb-1 block text-[11px] text-[#b8aa97]">Drop Whitelist (pisah koma / baris)</label>
+                <textarea v-model="formDropWhitelist" rows="2" class="field-input py-1.5 text-xs" placeholder="Legion Token, Spirit Orb, Bone Dust" />
+              </div>
+              <div>
+                <label class="mb-1 block text-[11px] text-[#b8aa97]">Drop Blacklist (selalu ditolak)</label>
+                <textarea v-model="formDropBlacklist" rows="2" class="field-input py-1.5 text-xs" placeholder="Junk Item, Old Sword" />
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-x-6 gap-y-2 pt-1">
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input v-model="formAutoBankAc" type="checkbox" class="accent-[#e6b333]" />
+                <span class="text-[#f1eadb]">Auto-Bank item AC (kecuali equipped &amp; syarat script)</span>
+              </label>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input v-model="formAutoServerHop" type="checkbox" class="accent-[#e6b333]" />
+                <span class="text-[#f1eadb]">Auto Server-Hop jika stuck / logoutWarning berulang</span>
+              </label>
+            </div>
+          </div>
+
           <button type="submit" class="btn-battle w-full sm:w-auto px-6 py-2.5 text-sm" :disabled="!canStart">
             <Play class="h-4 w-4" />
             <span>{{ busy ? 'Memulai...' : 'Start' }}</span>
@@ -1035,6 +1276,51 @@ onBeforeUnmount(() => {
             <div class="col-span-2 md:col-span-1 rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
               <div class="text-xs text-[#b8aa97]">Quest</div>
               <div class="mt-0.5 text-lg font-semibold text-[#f1eadb]">{{ formatNumber(summary.quests_completed) }}</div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-2 text-[11px] text-[#b8aa97]">
+            <span class="rounded border border-[#5d4c32]/60 bg-black/35 px-2.5 py-1">
+              Step di-skip (kondisi): <strong class="text-[#f9db85]">{{ summary.skipped_steps || 0 }}</strong>
+            </span>
+            <span class="rounded border border-[#5d4c32]/60 bg-black/35 px-2.5 py-1">
+              Drop diterima/ditolak: <strong class="text-emerald-400">{{ summary.drops_accepted || 0 }}</strong> / <strong class="text-red-300">{{ summary.drops_rejected || 0 }}</strong>
+            </span>
+            <span class="rounded border border-[#5d4c32]/60 bg-black/35 px-2.5 py-1">
+              Server hop: <strong class="text-amber-300">{{ summary.server_hops || 0 }}</strong>
+            </span>
+            <span v-if="summary.active_server" class="rounded border border-[#5d4c32]/60 bg-black/35 px-2.5 py-1">
+              Server aktif: <strong class="text-[#f1eadb]">{{ summary.active_server }}</strong>
+            </span>
+          </div>
+
+          <!-- Requirement Tracker -->
+          <div v-if="sessionRequirements.length > 0" class="space-y-2 pt-1">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-[#f9db85]">Requirement Tracker</h3>
+            <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <div
+                v-for="req in sessionRequirements"
+                :key="req.id"
+                class="rounded-md border px-3 py-2 text-xs"
+                :class="req.done ? 'border-emerald-700/70 bg-emerald-950/35' : 'border-[#5d4c32]/60 bg-black/35'"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="truncate font-medium text-[#f1eadb]">{{ req.label }}</span>
+                  <span
+                    class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase"
+                    :class="req.done ? 'bg-emerald-900/80 text-emerald-300' : 'bg-[#3c3120] text-[#f9db85]'"
+                  >
+                    {{ req.done ? 'DONE' : `${req.current}/${req.required}` }}
+                  </span>
+                </div>
+                <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/50">
+                  <div
+                    class="h-full rounded-full transition-all"
+                    :class="req.done ? 'bg-emerald-400' : 'bg-[#e6b333]'"
+                    :style="{ width: `${Math.min(100, Math.round((Number(req.current || 0) / Math.max(1, Number(req.required || 1))) * 100))}%` }"
+                  />
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1105,14 +1391,32 @@ onBeforeUnmount(() => {
 
           <p v-if="loadingInv" class="text-sm text-[#b8aa97]">Memuat gold dan ACs...</p>
           <p v-else-if="invError" class="text-sm text-red-300">Gold dan ACs gagal dimuat. Coba lagi.</p>
-          <div v-else class="grid grid-cols-2 gap-3">
+          <div v-else class="grid sm:grid-cols-3 gap-3">
             <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
-              <div class="text-xs text-[#b8aa97]">Gold</div>
+              <div class="flex items-center justify-between text-xs text-[#b8aa97]">
+                <span>Gold</span>
+                <span :class="nearGoldCap ? 'text-red-400 font-bold' : ''">{{ goldCapPercent }}% cap</span>
+              </div>
               <div class="mt-0.5 text-lg font-semibold text-[#f9db85]">{{ formatNumber(gold) }}</div>
+              <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#2b221a]">
+                <div class="h-full rounded-full" :class="nearGoldCap ? 'bg-red-500' : 'bg-[#e6b333]'" :style="{ width: `${goldCapPercent}%` }" />
+              </div>
             </div>
             <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
               <div class="text-xs text-[#b8aa97]">ACs</div>
               <div class="mt-0.5 text-lg font-semibold text-cyan-300">{{ formatNumber(acs) }}</div>
+            </div>
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
+              <div class="flex items-center justify-between text-xs text-[#b8aa97]">
+                <span>Bag &amp; Bank Slots</span>
+                <span :class="nearBagFull ? 'text-amber-300 font-bold' : ''">{{ bagPercent }}%</span>
+              </div>
+              <div class="mt-0.5 text-sm font-semibold text-[#f1eadb]">
+                Bag {{ items.length }}/{{ bagSlots }} · Bank {{ bankItems.length }}/{{ bankSlots }}
+              </div>
+              <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#2b221a]">
+                <div class="h-full rounded-full" :class="nearBagFull ? 'bg-amber-400' : 'bg-emerald-500'" :style="{ width: `${bagPercent}%` }" />
+              </div>
             </div>
           </div>
         </section>
@@ -1173,28 +1477,61 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <!-- Inventory (Grouped Cards matching original) -->
+        <!-- Inventory, Bank & Temp Storage -->
         <section class="panel p-5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="plaque">
               <Package class="h-4 w-4 text-[#e6b333]" />
-              <span>Inventory ({{ items.length }})</span>
+              <span>Inventory ({{ items.length }}/{{ bagSlots }}) · Bank ({{ bankItems.length }})</span>
             </h2>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <div class="relative">
                 <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#b8aa97] pointer-events-none" />
                 <input
                   v-model="invSearch"
                   type="text"
-                  class="field-input pl-8 py-1.5 text-xs w-44 sm:w-56"
+                  class="field-input pl-8 py-1.5 text-xs w-40 sm:w-52"
                   placeholder="Cari nama item"
                 />
               </div>
-              <button type="button" class="btn-outline px-3 py-1.5 text-xs" @click="loadInventory(true)">
+              <button type="button" class="btn-outline px-3 py-1.5 text-xs" :disabled="bankBusy" @click="bankAction('auto_bank_ac')">
+                Auto-Bank AC
+              </button>
+              <button type="button" class="btn-outline px-3 py-1.5 text-xs" :disabled="bankBusy" @click="bankAction('load_bank')">
+                Sync Bank
+              </button>
+              <button type="button" class="btn-outline px-3 py-1.5 text-xs" @click="loadBankAndInventory()">
                 <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loadingInv }" />
                 <span>Muat ulang</span>
               </button>
             </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5 border-b border-[#5d4c32]/50 pb-2 text-xs">
+            <button
+              type="button"
+              class="rounded px-3 py-1 font-semibold cursor-pointer"
+              :class="invTab === 'inv' ? 'bg-[#e6b333] text-[#1c120c]' : 'bg-[#130f0c] text-[#b8aa97] hover:text-[#f1eadb]'"
+              @click="invTab = 'inv'; invCategory = 'Semua'"
+            >
+              Inventory ({{ items.length }})
+            </button>
+            <button
+              type="button"
+              class="rounded px-3 py-1 font-semibold cursor-pointer"
+              :class="invTab === 'bank' ? 'bg-[#e6b333] text-[#1c120c]' : 'bg-[#130f0c] text-[#b8aa97] hover:text-[#f1eadb]'"
+              @click="invTab = 'bank'; invCategory = 'Semua'"
+            >
+              Bank ({{ bankItems.length }})
+            </button>
+            <button
+              type="button"
+              class="rounded px-3 py-1 font-semibold cursor-pointer"
+              :class="invTab === 'temp' ? 'bg-[#e6b333] text-[#1c120c]' : 'bg-[#130f0c] text-[#b8aa97] hover:text-[#f1eadb]'"
+              @click="invTab = 'temp'; invCategory = 'Semua'"
+            >
+              Temp ({{ tempItems.length }})
+            </button>
           </div>
 
           <div v-if="itemCategories.length > 2" class="flex flex-wrap gap-1.5">
@@ -1248,9 +1585,29 @@ onBeforeUnmount(() => {
                       <span v-if="item.equipped" class="text-green-400">dipakai</span>
                     </div>
                   </div>
-                  <div class="shrink-0 text-right font-semibold text-[#f1eadb]">
+                  <div class="shrink-0 flex items-center gap-1.5 text-right font-semibold text-[#f1eadb]">
                     <template v-if="item.type === 'Class'">Rank {{ classRankFromValue(item.quantity) }}</template>
                     <template v-else-if="item.quantity > 1">×{{ formatNumber(item.quantity) }}</template>
+                    <button
+                      v-if="invTab === 'inv' && !item.equipped && item.char_item_id"
+                      type="button"
+                      class="rounded border border-[#5d4c32]/70 bg-black/50 px-1.5 py-0.5 text-[10px] text-[#f9db85] hover:bg-[#3c3120] cursor-pointer"
+                      :disabled="bankBusy"
+                      title="Simpan ke Bank"
+                      @click="bankAction('to_bank', item)"
+                    >
+                      → Bank
+                    </button>
+                    <button
+                      v-else-if="invTab === 'bank' && item.char_item_id"
+                      type="button"
+                      class="rounded border border-[#5d4c32]/70 bg-black/50 px-1.5 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-950/60 cursor-pointer"
+                      :disabled="bankBusy"
+                      title="Tarik ke Inventory"
+                      @click="bankAction('to_inv', item)"
+                    >
+                      ← Bag
+                    </button>
                   </div>
                 </li>
               </ul>

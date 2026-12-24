@@ -6,6 +6,7 @@ import LoginView from '@/views/LoginView.vue'
 import DashboardView from '@/views/DashboardView.vue'
 import BotDetailView from '@/views/BotDetailView.vue'
 import ScriptsView from '@/views/ScriptsView.vue'
+import AutomationView from '@/views/AutomationView.vue'
 import ProfileView from '@/views/ProfileView.vue'
 
 NProgress.configure({ showSpinner: false, trickleSpeed: 120 })
@@ -33,6 +34,7 @@ const router = createRouter({
     { path: '/dashboard', name: 'dashboard', component: DashboardView },
     { path: '/bots/:id', name: 'bot-detail', component: BotDetailView },
     { path: '/scripts', name: 'scripts', component: ScriptsView },
+    { path: '/automation', name: 'automation', component: AutomationView },
     { path: '/settings/profile', name: 'profile', component: ProfileView },
     { path: '/:pathMatch(.*)*', redirect: '/dashboard' },
   ],

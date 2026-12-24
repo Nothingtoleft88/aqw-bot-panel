@@ -4,7 +4,10 @@ import { db } from '../db.js'
 import { config } from '../config.js'
 import { SERVERS, fetchLiveServers } from '../data/servers.js'
 import { INVENTORY_CATEGORIES } from '../data/items.js'
-import { buildBotPayload, getLatestRun, requestExternalInventoryRefresh, startBot, stopBot } from '../runner.js'
+import { buildBotPayload, getLatestRun, performBotBankAction, requestExternalInventoryRefresh, startBot, stopBot } from '../runner.js'
+import { GOLD_CAP, isBagNearFull, isNearGoldCap } from '../../worker/condition-engine.js'
+import { emitBotEvent, subscribeBot, writeSse } from '../events.js'
+import { notifyEvent } from '../notifier.js'
 import { encryptSecret, decryptSecret } from '../crypto.js'
 import { fetchAqwCharacterSnapshot } from '../../worker/fetch-classes.js'
 import { parseGbot } from '../gbot.js'
@@ -61,17 +64,22 @@ router.post('/:id/ingest', (req, res) => {
       now,
       run.id,
     )
+    emitBotEvent(botId, 'summary', { bot_id: botId, run_id: run.id, summary: req.body.summary, status: bot.status })
   }
 
   if (Array.isArray(req.body?.logs) && req.body.logs.length > 0) {
     const last = db.prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM bot_logs WHERE run_id = ?').get(run.id)
     let seq = last?.max_seq || 0
     const insertLog = db.prepare('INSERT INTO bot_logs (run_id, seq, text, time) VALUES (?, ?, ?, ?)')
+    const inserted = []
     for (const entry of req.body.logs) {
       seq += 1
       const time = entry.time || new Date().toTimeString().slice(0, 8)
-      insertLog.run(run.id, seq, String(entry.text || entry), time)
+      const text = String(entry.text || entry)
+      insertLog.run(run.id, seq, text, time)
+      inserted.push({ seq, text, time })
     }
+    emitBotEvent(botId, 'logs', { run_id: run.id, lines: inserted, next: seq })
   }
 
   if (bot.character_id) {
@@ -93,10 +101,40 @@ router.post('/:id/ingest', (req, res) => {
       updates.push('reputation_json = ?')
       params.push(JSON.stringify(req.body.reputation))
     }
+    if (Array.isArray(req.body?.bank)) {
+      updates.push('bank_json = ?')
+      params.push(JSON.stringify(req.body.bank))
+    }
+    if (Array.isArray(req.body?.temp_inventory)) {
+      updates.push('temp_inventory_json = ?')
+      params.push(JSON.stringify(req.body.temp_inventory))
+    }
+    if (req.body?.bag_slots !== undefined && Number.isFinite(Number(req.body.bag_slots))) {
+      updates.push('bag_slots = ?')
+      params.push(Math.max(10, Number(req.body.bag_slots)))
+    }
+    if (req.body?.bank_slots !== undefined && Number.isFinite(Number(req.body.bank_slots))) {
+      updates.push('bank_slots = ?')
+      params.push(Math.max(10, Number(req.body.bank_slots)))
+    }
     if (updates.length > 0) {
       updates.push('updated_at = ?')
       params.push(now, bot.character_id)
       db.prepare(`UPDATE characters SET ${updates.join(', ')} WHERE id = ?`).run(...params)
+      emitBotEvent(botId, 'inventory', { character_id: bot.character_id })
+    }
+  }
+
+  if (Array.isArray(req.body?.events)) {
+    for (const ev of req.body.events) {
+      if (!ev?.type) continue
+      notifyEvent(bot.user_id, String(ev.type), {
+        botId,
+        botLabel: bot.label,
+        title: ev.title || `Bot ${bot.label}: ${ev.type}`,
+        message: ev.message || '',
+        details: ev.details || {},
+      }).catch(() => {})
     }
   }
 
@@ -108,6 +146,7 @@ router.post('/:id/ingest', (req, res) => {
     ).run(reason, errText, now, now, run.id)
     if (isLatestRun) {
       db.prepare("UPDATE bots SET status = 'stopped', updated_at = ? WHERE id = ?").run(now, bot.id)
+      emitBotEvent(botId, 'status', { bot: buildBotPayload(db.prepare('SELECT * FROM bots WHERE id = ?').get(bot.id)) })
     }
   }
 
@@ -218,13 +257,20 @@ router.patch('/:id', (req, res) => {
   const characterId = req.body?.character_id !== undefined ? (req.body.character_id ? Number(req.body.character_id) : null) : bot.character_id
   const autoReconnect = req.body?.auto_reconnect !== undefined ? (req.body.auto_reconnect ? 1 : 0) : bot.auto_reconnect
   const loopScript = req.body?.loop_script !== undefined ? (req.body.loop_script ? 1 : 0) : bot.loop_script
+  const dropMode = req.body?.drop_mode !== undefined ? (req.body.drop_mode === 'whitelist' ? 'whitelist' : 'all') : (bot.drop_mode || 'all')
+  const dropWhitelist = req.body?.drop_whitelist !== undefined ? String(req.body.drop_whitelist || '') : (bot.drop_whitelist || '')
+  const dropBlacklist = req.body?.drop_blacklist !== undefined ? String(req.body.drop_blacklist || '') : (bot.drop_blacklist || '')
+  const autoBankAc = req.body?.auto_bank_ac !== undefined ? (req.body.auto_bank_ac ? 1 : 0) : (bot.auto_bank_ac || 0)
+  const watchdogTimeoutSec = req.body?.watchdog_timeout_sec !== undefined ? Math.max(30, Number(req.body.watchdog_timeout_sec) || 180) : Number(bot.watchdog_timeout_sec || 180)
+  const autoServerHop = req.body?.auto_server_hop !== undefined ? (req.body.auto_server_hop ? 1 : 0) : (bot.auto_server_hop !== undefined ? bot.auto_server_hop : 1)
 
   if (!label) return res.status(400).json({ error: 'Nama bot wajib diisi.' })
   db.prepare(`
     UPDATE bots
-    SET label = ?, server = ?, script_id = ?, character_id = ?, auto_reconnect = ?, loop_script = ?, updated_at = ?
+    SET label = ?, server = ?, script_id = ?, character_id = ?, auto_reconnect = ?, loop_script = ?,
+        drop_mode = ?, drop_whitelist = ?, drop_blacklist = ?, auto_bank_ac = ?, watchdog_timeout_sec = ?, auto_server_hop = ?, updated_at = ?
     WHERE id = ?
-  `).run(label, server, scriptId, characterId, autoReconnect, loopScript, new Date().toISOString(), bot.id)
+  `).run(label, server, scriptId, characterId, autoReconnect, loopScript, dropMode, dropWhitelist, dropBlacklist, autoBankAc, watchdogTimeoutSec, autoServerHop, new Date().toISOString(), bot.id)
 
   res.json({ bot: buildBotPayload(db.prepare('SELECT * FROM bots WHERE id = ?').get(bot.id)) })
 })
@@ -466,6 +512,12 @@ router.post('/:id/start', async (req, res) => {
       enhance_type: req.body?.enhance_type,
       stop_item: req.body?.stop_item,
       stop_qty: req.body?.stop_qty,
+      drop_mode: req.body?.drop_mode,
+      drop_whitelist: req.body?.drop_whitelist,
+      drop_blacklist: req.body?.drop_blacklist,
+      auto_bank_ac: req.body?.auto_bank_ac,
+      watchdog_timeout_sec: req.body?.watchdog_timeout_sec,
+      auto_server_hop: req.body?.auto_server_hop,
     })
     res.json({ bot: updated })
   } catch (err) {
@@ -548,6 +600,105 @@ router.get('/:id/inventory', (req, res) => {
     acs: character.acs,
     items: parseJsonSafe(character.inventory_json, []),
     reputation: parseJsonSafe(character.reputation_json, []),
+  })
+})
+
+router.get('/:id/bank', (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  const character = bot.character_id
+    ? db
+        .prepare('SELECT id, username, gold, acs, bag_slots, bank_slots, inventory_json, bank_json, temp_inventory_json FROM characters WHERE id = ? AND user_id = ?')
+        .get(bot.character_id, req.user.id)
+    : null
+
+  if (!character) {
+    return res.json({
+      username: null,
+      gold: 0,
+      gold_cap: GOLD_CAP,
+      acs: 0,
+      bag_slots: 60,
+      bank_slots: 100,
+      items: [],
+      bank: [],
+      temp_inventory: [],
+      near_gold_cap: false,
+      near_bag_full: false,
+    })
+  }
+
+  const items = parseJsonSafe(character.inventory_json, [])
+  const bank = parseJsonSafe(character.bank_json, [])
+  const tempInventory = parseJsonSafe(character.temp_inventory_json, [])
+  const bagSlots = Number(character.bag_slots || 60)
+  const bankSlots = Number(character.bank_slots || 100)
+
+  res.json({
+    username: character.username,
+    gold: Number(character.gold || 0),
+    gold_cap: GOLD_CAP,
+    acs: Number(character.acs || 0),
+    bag_slots: bagSlots,
+    bank_slots: bankSlots,
+    items,
+    bank,
+    temp_inventory: tempInventory,
+    near_gold_cap: isNearGoldCap(character.gold),
+    near_bag_full: isBagNearFull(items.length, bagSlots),
+  })
+})
+
+router.post('/:id/bank-action', async (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  const action = String(req.body?.action || '')
+  try {
+    const result = await performBotBankAction(bot.id, action, {
+      item_id: req.body?.item_id,
+      char_item_id: req.body?.char_item_id,
+    })
+    res.json(result)
+  } catch (err) {
+    res.status(400).json({ error: err.message })
+  }
+})
+
+// Real-time Server-Sent Events (SSE) stream for logs, summary, status, and inventory updates
+router.get('/:id/stream', (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-cache, no-transform')
+  res.setHeader('Connection', 'keep-alive')
+  res.setHeader('X-Accel-Buffering', 'no')
+  res.flushHeaders?.()
+
+  const payload = buildBotPayload(bot)
+  const latestRun = payload.latest_run
+  let lines = []
+  let next = 0
+  if (latestRun) {
+    lines = db
+      .prepare('SELECT seq, text, time FROM bot_logs WHERE run_id = ? ORDER BY seq DESC LIMIT 200')
+      .all(latestRun.id)
+      .reverse()
+    next = lines.length > 0 ? lines[lines.length - 1].seq : 0
+  }
+
+  writeSse(res, 'snapshot', { bot: payload, lines, next })
+
+  const unsub = subscribeBot(bot.id, ({ event, data }) => {
+    writeSse(res, event, data)
+  })
+  const ping = setInterval(() => {
+    res.write(': ping\n\n')
+  }, 25_000)
+
+  req.on('close', () => {
+    clearInterval(ping)
+    unsub()
   })
 })
 

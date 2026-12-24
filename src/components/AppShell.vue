@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronDown, LogOut, User, Bot, ScrollText, X } from 'lucide-vue-next'
+import { ChevronDown, LogOut, User, Bot, ScrollText, Clock, X } from 'lucide-vue-next'
 import { currentUser } from '@/router'
 import { apiFetch } from '@/lib/api'
 import { toasts, dismissToast } from '@/lib/toast'
@@ -85,6 +85,15 @@ function isActive(prefix) {
         >
           <ScrollText class="h-4 w-4" />
           <span>Script</span>
+        </router-link>
+
+        <router-link
+          to="/automation"
+          class="hidden sm:inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-display text-sm font-bold uppercase tracking-wider transition-colors"
+          :class="isActive('/automation') ? 'bg-[#3c3120] text-[#f9db85]' : 'text-[#b8aa97] hover:text-[#f1eadb] hover:bg-[#1f1914]'"
+        >
+          <Clock class="h-4 w-4" />
+          <span>Otomasi</span>
         </router-link>
 
         <div ref="menuRef" class="relative ml-auto">
@@ -204,6 +213,14 @@ function isActive(prefix) {
       >
         <ScrollText class="h-5 w-5" />
         <span>Script</span>
+      </router-link>
+      <router-link
+        to="/automation"
+        class="flex flex-col items-center gap-1 px-5 py-1 text-[11px] font-display uppercase tracking-wider"
+        :class="isActive('/automation') ? 'text-[#f9db85]' : 'text-[#b8aa97]'"
+      >
+        <Clock class="h-5 w-5" />
+        <span>Otomasi</span>
       </router-link>
     </nav>
 

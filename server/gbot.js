@@ -74,6 +74,21 @@ function parsePlainScript(text) {
     if (verb === 'skill') return { id: idx + 1, type: 'skill', index: Number(arg) || 1, label: `Use skill ${Number(arg) || 1}` }
     if (verb === 'label') return { id: idx + 1, type: 'label', name: arg || `L${idx}`, label: `Label ${arg}` }
     if (verb === 'goto') return { id: idx + 1, type: 'goto', target: arg, label: `Goto ${arg}` }
+    if (verb === 'bank_load') return { id: idx + 1, type: 'bank_load', label: 'Load Bank' }
+    if (verb === 'bank_in') return { id: idx + 1, type: 'bank_in', item: arg, label: `Bank In ${arg}` }
+    if (verb === 'bank_out') return { id: idx + 1, type: 'bank_out', item: arg, label: `Bank Out ${arg}` }
+    if (verb === 'if_item') {
+      const m = arg.match(/^(.+?)\s*(>=|<=|>|<|==|!=)\s*(\d+)(?:\s+goto\s+(\S+))?$/i)
+      if (m) return { id: idx + 1, type: 'if_item', item: m[1].trim(), op: m[2], qty: Number(m[3]), goto: m[4] || '', skip: 1, label: `If ${m[1].trim()} ${m[2]} ${m[3]}` }
+    }
+    if (verb === 'if_rep') {
+      const m = arg.match(/^(.+?)\s*(>=|<=|>|<|==|!=)\s*(\d+)(?:\s+goto\s+(\S+))?$/i)
+      if (m) return { id: idx + 1, type: 'if_rep', faction: m[1].trim(), op: m[2], rank: Number(m[3]), goto: m[4] || '', skip: 1, label: `If Rep ${m[1].trim()} ${m[2]} ${m[3]}` }
+    }
+    if (verb === 'require') {
+      const m = arg.match(/^(\w+)\s+(.+?)(?:\s+(\d+))?$/i)
+      if (m) return { id: idx + 1, type: 'require', kind: m[1].toLowerCase(), target: m[2].trim(), qty: Number(m[3] || 1), label: `Require ${m[2].trim()}${m[3] ? ` x${m[3]}` : ''}` }
+    }
     return { id: idx + 1, type: 'custom', raw: line, label: line }
   })
 
@@ -138,6 +153,57 @@ function normalizeCommand(cmd, idx) {
     const cell = String(cmd.Cell || cmd.cell || 'Enter')
     const pad = String(cmd.Pad || cmd.pad || 'Spawn')
     return { id: idx + 1, type: 'move', cell, pad, label: `Move ${cell} (${pad})` }
+  }
+  if (lower === 'if_item' || lower === 'if_qty' || lower.includes('cmdinbag')) {
+    const item = String(cmd.ItemName || cmd.item || '')
+    const qty = Number(cmd.Quantity ?? cmd.qty ?? 1)
+    const op = String(cmd.op || '>=')
+    const scope = String(cmd.scope || 'total')
+    const goto = String(cmd.goto || cmd.Goto || '')
+    const skip = Number(cmd.skip ?? 1)
+    return { id: idx + 1, type: 'if_item', item, qty, op, scope, goto, skip, label: cmd.label || `If ${item} ${op} ${qty}` }
+  }
+  if (lower === 'if_bank') {
+    const item = String(cmd.ItemName || cmd.item || '')
+    const qty = Number(cmd.Quantity ?? cmd.qty ?? 1)
+    const op = String(cmd.op || '>=')
+    return { id: idx + 1, type: 'if_bank', item, qty, op, goto: String(cmd.goto || ''), skip: Number(cmd.skip ?? 1), label: cmd.label || `If Bank ${item} ${op} ${qty}` }
+  }
+  if (lower === 'if_rep' || lower === 'if_faction') {
+    const faction = String(cmd.Faction || cmd.faction || '')
+    const rank = Number(cmd.Rank ?? cmd.rank ?? 10)
+    const op = String(cmd.op || '>=')
+    return { id: idx + 1, type: 'if_rep', faction, rank, op, goto: String(cmd.goto || ''), skip: Number(cmd.skip ?? 1), label: cmd.label || `If Rep ${faction} ${op} ${rank}` }
+  }
+  if (lower === 'if_gold') {
+    const amount = Number(cmd.Amount ?? cmd.amount ?? 0)
+    const op = String(cmd.op || '>=')
+    return { id: idx + 1, type: 'if_gold', amount, op, goto: String(cmd.goto || ''), skip: Number(cmd.skip ?? 1), label: cmd.label || `If Gold ${op} ${amount}` }
+  }
+  if (lower === 'if_class') {
+    const name = String(cmd.Name || cmd.name || '')
+    return { id: idx + 1, type: 'if_class', name, goto: String(cmd.goto || ''), skip: Number(cmd.skip ?? 1), label: cmd.label || `If Class ${name}` }
+  }
+  if (lower === 'if_map') {
+    const map = String(cmd.Map || cmd.map || '')
+    return { id: idx + 1, type: 'if_map', map, goto: String(cmd.goto || ''), skip: Number(cmd.skip ?? 1), label: cmd.label || `If Map ${map}` }
+  }
+  if (lower === 'bank_load' || lower.includes('loadbank')) {
+    return { id: idx + 1, type: 'bank_load', label: cmd.label || 'Load Bank' }
+  }
+  if (lower === 'bank_in' || lower.includes('bankfrominv')) {
+    const item = String(cmd.ItemName || cmd.item || '')
+    return { id: idx + 1, type: 'bank_in', item, label: cmd.label || `Bank In ${item}` }
+  }
+  if (lower === 'bank_out' || lower.includes('banktoinv')) {
+    const item = String(cmd.ItemName || cmd.item || '')
+    return { id: idx + 1, type: 'bank_out', item, label: cmd.label || `Bank Out ${item}` }
+  }
+  if (lower === 'require') {
+    const kind = String(cmd.kind || 'item')
+    const target = String(cmd.target || cmd.item || '')
+    const qty = Number(cmd.qty ?? cmd.amount ?? cmd.rank ?? 1)
+    return { id: idx + 1, type: 'require', kind, target, qty, label: cmd.label || `Require ${target} (${qty})` }
   }
 
   return {
