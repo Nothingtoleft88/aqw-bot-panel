@@ -129,9 +129,10 @@ async function deleteCharacter(ch) {
             <label class="mb-1 block text-sm font-medium">Email</label>
             <input v-model="email" type="email" class="field-input" required />
           </div>
-          <a v-if="androidUpdater" href="aqw-panel://updates" class="inline-block text-xs text-[#f9db85]">
-            Periksa update APK
-          </a>
+          <div v-if="androidUpdater" class="flex flex-wrap gap-4 text-xs text-[#f9db85]">
+            <a href="aqw-panel://updates">Periksa update APK</a>
+            <a href="aqw-panel://battery">Bot saat layar mati</a>
+          </div>
           <p v-if="profileErr" class="text-xs text-red-300">{{ profileErr }}</p>
           <p v-if="profileMsg" class="text-xs text-emerald-300">{{ profileMsg }}</p>
           <button type="submit" class="btn-battle px-5 py-2 text-xs sm:text-sm" :disabled="savingProfile">

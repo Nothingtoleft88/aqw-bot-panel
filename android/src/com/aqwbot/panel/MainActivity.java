@@ -3,6 +3,9 @@ package com.aqwbot.panel;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.webkit.CookieManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -86,6 +89,11 @@ public final class MainActivity extends Activity {
                     updater.checkNow();
                     return true;
                 }
+                if (request.isForMainFrame() && "aqw-panel://battery".equals(uri.toString())
+                        && view.getUrl() != null && (PANEL_URL + "settings/profile").equals(view.getUrl())) {
+                    showBatterySettings();
+                    return true;
+                }
                 if ("http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost())
                         && uri.getPort() == LocalHttpServer.PORT) return false;
                 if (request.isForMainFrame() && ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))) {
@@ -136,6 +144,24 @@ public final class MainActivity extends Activity {
     protected void onRestart() {
         super.onRestart();
         if (!BotForegroundService.isReady()) startEngine();
+    }
+
+    private void showBatterySettings() {
+        PowerManager power = getSystemService(PowerManager.class);
+        boolean unrestricted = power != null && power.isIgnoringBatteryOptimizations(getPackageName());
+        String message = unrestricted
+            ? "AQW Bot Panel sudah diizinkan berjalan saat Android menghemat daya."
+            : "Cari AQW Bot Panel di pengaturan baterai. Pilih Tanpa batas atau Jangan optimalkan agar jaringan tetap tersedia saat layar mati.";
+        new AlertDialog.Builder(this).setTitle("Bot saat layar mati")
+            .setMessage(message).setNegativeButton("Tutup", null)
+            .setPositiveButton("Buka pengaturan baterai", (dialog, action) -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                } catch (android.content.ActivityNotFoundException e) {
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", getPackageName(), null)));
+                }
+            }).show();
     }
 
     private void startEngine() {

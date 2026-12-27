@@ -61,8 +61,10 @@ public final class BotForegroundService extends Service {
             stopSelf(startId);
             return START_NOT_STICKY;
         }
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE);
         } else {
             startForeground(NOTIF_ID, buildNotification());
         }
@@ -162,7 +164,9 @@ public final class BotForegroundService extends Service {
         if (closing) return;
         int active = httpServer == null ? 0 : httpServer.activeBotCount();
         if (wakeLock != null) {
-            if (active > 0 && !wakeLock.isHeld()) wakeLock.acquire(6 * 60 * 60 * 1000L);
+            // The operator can end the session in the panel or through the notification.
+            // Holding the lock across the active session keeps the CPU available with the display off.
+            if (active > 0 && !wakeLock.isHeld()) wakeLock.acquire();
             if (active == 0 && wakeLock.isHeld()) wakeLock.release();
         }
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -172,7 +176,7 @@ public final class BotForegroundService extends Service {
     private Notification buildNotification() {
         int active = httpServer != null ? httpServer.activeBotCount() : 0;
         String text = active > 0
-            ? (active + " bot aktif berjalan • tutup app untuk stop")
+            ? (active + " bot aktif • tetap berjalan saat layar mati")
             : (ready ? "Panel siap • tutup aplikasi untuk berhenti" : "Menyalakan engine lokal…");
 
         Intent openIntent = new Intent(this, MainActivity.class);

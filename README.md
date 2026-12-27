@@ -51,7 +51,8 @@ Build memakai JDK 17+, Android SDK platform 35, dan Build Tools 35.0.0. Jalankan
 - Login awal Android memakai `operator` / `1234` di WebView bawaan. Akun dengan sandi yang sudah diganti tetap berlaku.
 - Aplikasi memeriksa rilis publik GitHub dan mengunduh update saat dibuka. **Periksa update APK** di Login atau Profil dapat dipakai untuk memeriksa lagi. Ketuk **Pasang** lalu konfirmasi lewat Android.
 - Untuk rilis berikutnya, naikkan `versionCode`, gunakan signer yang sama, lalu unggah `AQWBotPanel.apk` bersama `android-update.json` ke GitHub Release. File JSON dibuat otomatis dari APK yang lolos verifikasi.
-- Aplikasi menghentikan bot saat task dihapus. Android 15 menerapkan batas platform untuk foreground service `dataSync` saat aplikasi berjalan di background.
+- Sesi bot di Android 14+ memakai foreground service `specialUse`. Selama bot aktif, partial WakeLock menjaga CPU tanpa menyalakan layar. Di Profil, buka **Bot saat layar mati** untuk mengatur pengecualian optimasi baterai Android.
+- Setelah menekan Start, layar boleh dimatikan atau buka aplikasi lain. Menyapu panel dari Recent Apps atau memilih **Stop Semua** akan menghentikan sesi.
 - Verifikasi Quest membaca respons AQW pada PC dan APK. Cache bank mode live hanya diperbarui setelah konfirmasi dari AQW.
 
 ## Verifikasi lokal
