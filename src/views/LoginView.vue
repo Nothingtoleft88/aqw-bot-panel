@@ -181,7 +181,7 @@ async function submitRegister() {
           </button>
 
           <a v-if="androidUpdater" href="aqw-panel://updates" class="block text-center text-xs text-[#f9db85]">
-            Pengaturan update APK
+            Periksa update APK
           </a>
           <p v-if="demoHint" class="text-center text-xs text-[#b8aa97]">
             Default lokal: <code class="text-[#f9db85]">{{ demoHint.username }}</code> /

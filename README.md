@@ -49,7 +49,7 @@ Build memakai JDK 17+, Android SDK platform 35, dan Build Tools 35.0.0. Jalankan
 
 - Pakai keystore yang sama untuk memasang pembaruan di atas APK lama. Build membaca `AQW_APK_KEYSTORE`, `AQW_APK_KEY_ALIAS`, `AQW_APK_STORE_PASSWORD`, dan `AQW_APK_KEY_PASSWORD` untuk signer yang disediakan operator.
 - Login awal Android memakai `operator` / `1234` di WebView bawaan. Akun dengan sandi yang sudah diganti tetap berlaku.
-- Buka **Pengaturan update APK** di Login atau Profil. Simpan fine-grained token GitHub untuk repo privat `Nothingtoleft88/aqw-bot-panel` dengan izin **Contents: Read-only**. Aplikasi memeriksa rilis dan mengunduh update sendiri saat dibuka lagi. Ketuk **Pasang** lalu konfirmasi lewat Android.
+- Aplikasi memeriksa rilis publik GitHub dan mengunduh update saat dibuka. **Periksa update APK** di Login atau Profil dapat dipakai untuk memeriksa lagi. Ketuk **Pasang** lalu konfirmasi lewat Android.
 - Untuk rilis berikutnya, naikkan `versionCode`, gunakan signer yang sama, lalu unggah `AQWBotPanel.apk` bersama `android-update.json` ke GitHub Release. File JSON dibuat otomatis dari APK yang lolos verifikasi.
 - Aplikasi menghentikan bot saat task dihapus. Android 15 menerapkan batas platform untuk foreground service `dataSync` saat aplikasi berjalan di background.
 - Verifikasi Quest membaca respons AQW pada PC dan APK. Cache bank mode live hanya diperbarui setelah konfirmasi dari AQW.

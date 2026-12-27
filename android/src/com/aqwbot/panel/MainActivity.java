@@ -83,7 +83,7 @@ public final class MainActivity extends Activity {
                 if (request.isForMainFrame() && "aqw-panel://updates".equals(uri.toString())
                         && view.getUrl() != null && (view.getUrl().startsWith(PANEL_URL + "settings/profile")
                         || view.getUrl().startsWith(PANEL_URL + "login"))) {
-                    updater.showSettings();
+                    updater.checkNow();
                     return true;
                 }
                 if ("http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost())

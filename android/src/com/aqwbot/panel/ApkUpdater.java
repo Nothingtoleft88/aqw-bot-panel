@@ -7,7 +7,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
@@ -15,10 +14,6 @@ import android.content.pm.Signature;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
-import android.util.Base64;
-import android.widget.EditText;
 import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -30,27 +25,19 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
-import javax.crypto.spec.GCMParameterSpec;
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class ApkUpdater {
-    private static final String RELEASES = "https://api.github.com/repos/Nothingtoleft88/aqw-bot-panel/releases/";
+    private static final String RELEASES = "https://github.com/Nothingtoleft88/aqw-bot-panel/releases/";
     private static final String MANIFEST = "android-update.json";
     private static final String APK = "AQWBotPanel.apk";
     private static final String INSTALL_STATUS = "com.aqwbot.panel.UPDATE_STATUS";
-    private static final String KEY_ALIAS = "aqwbot_release_token";
     private static final int APK_LIMIT = 64 * 1024 * 1024;
     private final Activity activity;
-    private final SharedPreferences prefs;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private boolean visible;
     private boolean checking;
@@ -64,7 +51,7 @@ final class ApkUpdater {
 
     ApkUpdater(Activity activity) {
         this.activity = activity;
-        prefs = activity.getSharedPreferences("android_updates", Context.MODE_PRIVATE);
+        activity.getSharedPreferences("android_updates", Context.MODE_PRIVATE).edit().remove("token").apply();
         IntentFilter filter = new IntentFilter(INSTALL_STATUS);
         if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
         else activity.registerReceiver(receiver, filter, "com.aqwbot.panel.UPDATE_CALLBACK", null);
@@ -97,39 +84,14 @@ final class ApkUpdater {
         clearStaged();
     }
 
-    void showSettings() {
-        if (!prefs.contains("token")) { askForToken(); return; }
-        new AlertDialog.Builder(activity).setTitle("Update APK")
-            .setMessage("Aplikasi memeriksa rilis privat GitHub setiap dibuka.")
-            .setPositiveButton("Periksa sekarang", (dialog, which) -> { if (staged != null) offerInstall(); else check(true); })
-            .setNeutralButton("Ganti token", (dialog, which) -> askForToken())
-            .setNegativeButton("Tutup", null).show();
-    }
-
-    private void askForToken() {
-        EditText input = new EditText(activity);
-        input.setSingleLine(true);
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        input.setHint("Token GitHub baca-saja");
-        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Hubungkan update otomatis")
-            .setMessage("Gunakan fine-grained token untuk repo aqw-bot-panel dengan Contents: Read-only.")
-            .setView(input)
-            .setPositiveButton("Simpan dan periksa", (d, which) -> {
-                String token = input.getText().toString().trim();
-                input.setText("");
-                if (!token.matches("[A-Za-z0-9_]{20,512}")) { toast("Format token GitHub tidak valid."); return; }
-                try {
-                    writeToken(token);
-                    check(true);
-                } catch (Exception e) { toast("Token tidak dapat disimpan."); }
-            })
-            .setNegativeButton("Nanti", null).create();
-        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-        dialog.show();
+    void checkNow() {
+        if (staged != null) offerInstall();
+        else if (checking) toast("Sedang memeriksa update…");
+        else check(true);
     }
 
     private void check(boolean manual) {
-        if (closed || installing || checking || dialogOpen || !prefs.contains("token")) return;
+        if (closed || installing || checking || dialogOpen) return;
         checking = true;
         if (manual) toast("Memeriksa update…");
         executor.execute(() -> {
@@ -137,10 +99,7 @@ final class ApkUpdater {
             String versionName = "";
             String message = "";
             try {
-                String token = readToken();
-                JSONObject release = json(URI.create(RELEASES + "latest"), "application/vnd.github+json", token, 256 * 1024);
-                JSONArray assets = release.getJSONArray("assets");
-                JSONObject manifest = json(asset(assets, MANIFEST), "application/octet-stream", token, 32 * 1024);
+                JSONObject manifest = json(URI.create(RELEASES + "latest/download/" + MANIFEST), 32 * 1024);
                 long newVersion = manifest.getLong("versionCode");
                 PackageInfo current = activity.getPackageManager().getPackageInfo(activity.getPackageName(), signatureFlag());
                 if (newVersion > version(current)) {
@@ -148,7 +107,7 @@ final class ApkUpdater {
                     if (!APK.equals(manifest.getString("asset")) || !versionName.matches("[0-9A-Za-z.\\-]{1,40}")) {
                         throw new IOException("Metadata update tidak valid.");
                     }
-                    download = download(asset(assets, APK), token, manifest.getString("sha256"));
+                    download = download(URI.create(RELEASES + "download/android-v" + versionName + "/" + APK), manifest.getString("sha256"));
                     PackageInfo candidate = activity.getPackageManager().getPackageArchiveInfo(download.getAbsolutePath(), signatureFlag());
                     if (candidate == null || !current.packageName.equals(candidate.packageName) || version(candidate) != newVersion
                             || !versionName.equals(candidate.versionName) || !sameSigners(current, candidate)) {
@@ -160,8 +119,8 @@ final class ApkUpdater {
             } catch (Exception e) {
                 if (download != null) download.delete();
                 download = null;
-                message = e instanceof ReleaseHttpError && (((ReleaseHttpError) e).status == 401 || ((ReleaseHttpError) e).status == 404)
-                    ? "Rilis belum tersedia atau token GitHub tidak punya akses."
+                message = e instanceof ReleaseHttpError && ((ReleaseHttpError) e).status == 404
+                    ? "Rilis APK belum tersedia."
                     : "Update belum dapat diperiksa. Coba kembali dari Profil.";
             }
             File result = download;
@@ -180,29 +139,20 @@ final class ApkUpdater {
         });
     }
 
-    private static URI asset(JSONArray assets, String name) throws Exception {
-        for (int i = 0; i < assets.length(); i++) {
-            JSONObject asset = assets.getJSONObject(i);
-            long id = asset.optLong("id");
-            if (id > 0 && name.equals(asset.optString("name"))) return URI.create(RELEASES + "assets/" + id);
-        }
-        throw new IOException("Aset rilis belum tersedia.");
-    }
-
-    private static JSONObject json(URI uri, String accept, String token, int max) throws Exception {
+    private static JSONObject json(URI uri, int max) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        transfer(uri, accept, token, max, out, null);
+        transfer(uri, max, out, null);
         return new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
     }
 
-    private File download(URI uri, String token, String expected) throws Exception {
+    private File download(URI uri, String expected) throws Exception {
         if (!expected.matches("[a-fA-F0-9]{64}")) throw new IOException("Checksum update tidak valid.");
         File file = File.createTempFile("aqw-upd-", ".apk", activity.getCacheDir());
         boolean valid = false;
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (OutputStream out = new FileOutputStream(file)) {
-                transfer(uri, "application/octet-stream", token, APK_LIMIT, out, digest);
+                transfer(uri, APK_LIMIT, out, digest);
             }
             valid = CryptoUtil.bytesToHex(digest.digest()).equalsIgnoreCase(expected);
             if (!valid) throw new IOException("Checksum APK berbeda.");
@@ -212,13 +162,13 @@ final class ApkUpdater {
         }
     }
 
-    private static void transfer(URI uri, String accept, String token, int limit, OutputStream out,
+    private static void transfer(URI uri, int limit, OutputStream out,
             MessageDigest digest) throws Exception {
         for (int hop = 0; hop < 5; hop++) {
             String host = uri.getHost();
             if (!"https".equals(uri.getScheme()) || uri.getRawUserInfo() != null || uri.getPort() != -1
-                    || (!"api.github.com".equals(host) && !"release-assets.githubusercontent.com".equals(host)
-                    && !"objects.githubusercontent.com".equals(host))) {
+                    || (!("github.com".equals(host) && uri.getRawPath().startsWith("/Nothingtoleft88/aqw-bot-panel/releases/"))
+                    && !"release-assets.githubusercontent.com".equals(host) && !"objects.githubusercontent.com".equals(host))) {
                 throw new IOException("Host update tidak diizinkan.");
             }
             HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
@@ -226,12 +176,8 @@ final class ApkUpdater {
                 connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(8000);
                 connection.setReadTimeout(12000);
-                connection.setRequestProperty("Accept", accept);
+                connection.setRequestProperty("Accept", "application/octet-stream");
                 connection.setRequestProperty("User-Agent", "AQW-Bot-Panel-Android");
-                if (hop == 0 && "api.github.com".equals(host)) {
-                    connection.setRequestProperty("Authorization", "Bearer " + token);
-                    connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-                }
                 int status = connection.getResponseCode();
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     String location = connection.getHeaderField("Location");
@@ -354,32 +300,6 @@ final class ApkUpdater {
         Signature[] b = Build.VERSION.SDK_INT >= 28 && right.signingInfo != null ? right.signingInfo.getApkContentsSigners() : right.signatures;
         return a != null && b != null && a.length > 0 && a.length == b.length
             && new java.util.HashSet<>(Arrays.asList(a)).equals(new java.util.HashSet<>(Arrays.asList(b)));
-    }
-
-    private SecretKey key() throws Exception {
-        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
-        store.load(null);
-        if (store.containsAlias(KEY_ALIAS)) return (SecretKey) store.getKey(KEY_ALIAS, null);
-        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
-        return generator.generateKey();
-    }
-
-    private void writeToken(String token) throws Exception {
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, key());
-        String value = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":"
-            + Base64.encodeToString(cipher.doFinal(token.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
-        if (!prefs.edit().putString("token", value).commit()) throw new IOException("Token tidak tersimpan.");
-    }
-
-    private String readToken() throws Exception {
-        String[] parts = prefs.getString("token", "").split(":", 2);
-        if (parts.length != 2) throw new IOException("Token update belum tersedia.");
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
-        return new String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), StandardCharsets.UTF_8);
     }
 
     private static final class ReleaseHttpError extends IOException {

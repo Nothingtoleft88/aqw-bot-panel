@@ -130,7 +130,7 @@ async function deleteCharacter(ch) {
             <input v-model="email" type="email" class="field-input" required />
           </div>
           <a v-if="androidUpdater" href="aqw-panel://updates" class="inline-block text-xs text-[#f9db85]">
-            Pengaturan update APK
+            Periksa update APK
           </a>
           <p v-if="profileErr" class="text-xs text-red-300">{{ profileErr }}</p>
           <p v-if="profileMsg" class="text-xs text-emerald-300">{{ profileMsg }}</p>
