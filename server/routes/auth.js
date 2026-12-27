@@ -11,7 +11,11 @@ function parseCookies(header) {
     if (idx === -1) continue
     const k = part.slice(0, idx).trim()
     const v = part.slice(idx + 1).trim()
-    out[k] = decodeURIComponent(v)
+    try {
+      out[k] = decodeURIComponent(v)
+    } catch {
+      // Ignore autofill or proxy cookies with malformed encoding.
+    }
   }
   return out
 }
@@ -71,7 +75,10 @@ router.get('/config', (_req, res) => {
   res.json({
     allow_register: config.allowRegister,
     engine_mode: config.engineMode,
-    demo_hint: config.demoHint
+    quest_verifier: true,
+    demo_hint: config.demoHint && config.engineMode === 'simulator' &&
+      ['127.0.0.1', 'localhost', '::1'].includes(config.host) &&
+      config.adminUsername === 'operator' && config.adminPassword === 'changeme123'
       ? { username: config.adminUsername, password: config.adminPassword }
       : null,
   })

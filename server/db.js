@@ -105,6 +105,14 @@ export function initDatabase() {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS bot_ingest_batches (
+      run_id INTEGER NOT NULL REFERENCES bot_runs(id) ON DELETE CASCADE,
+      sequence INTEGER NOT NULL,
+      batch_id TEXT NOT NULL,
+      PRIMARY KEY (run_id, sequence),
+      UNIQUE (run_id, batch_id)
+    );
+
     CREATE TABLE IF NOT EXISTS bot_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       run_id INTEGER NOT NULL REFERENCES bot_runs(id) ON DELETE CASCADE,
@@ -144,6 +152,10 @@ export function initDatabase() {
       updated_at TEXT NOT NULL
     );
   `)
+
+  const runCols = new Set(db.prepare('PRAGMA table_info(bot_runs)').all().map((c) => c.name))
+  if (!runCols.has('character_id')) db.exec('ALTER TABLE bot_runs ADD COLUMN character_id INTEGER REFERENCES characters(id) ON DELETE SET NULL;')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_bot_runs_character ON bot_runs(character_id, id DESC);')
 
   const charCols = new Set(db.prepare('PRAGMA table_info(characters)').all().map((c) => c.name))
   if (!charCols.has('bank_json')) db.exec("ALTER TABLE characters ADD COLUMN bank_json TEXT NOT NULL DEFAULT '[]';")
@@ -298,4 +310,16 @@ function seedUserWorkspace(userId, now) {
   insertBot.run(userId, 'Bot 1', 'running', 'Sepulchure', scriptIds[1], char1, now, now)
   // Bot 2 seeded as stopped so the start/config form is immediately accessible
   insertBot.run(userId, 'Bot 2', 'stopped', 'Artix', scriptIds[0], char2, now, now)
+}
+
+export function withTransaction(action) {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const result = action()
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
 }

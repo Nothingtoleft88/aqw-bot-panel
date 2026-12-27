@@ -29,50 +29,50 @@ export class SmartFoxClient extends EventEmitter {
   }
 
   connect() {
+    if (this.socket && !this.socket.destroyed) {
+      return Promise.reject(new Error('Koneksi SmartFox sudah dibuat.'))
+    }
     this.closedByCaller = false
+    this.connected = false
     this.buffer = ''
     this.randomKey = null
     this.loggedIn = false
 
     return new Promise((resolve, reject) => {
-      let settled = false
       const socket = net.createConnection({ host: this.host, port: this.port })
       socket.setEncoding('utf8')
       socket.setKeepAlive(true, 15000)
       this.socket = socket
 
       const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true
-          socket.destroy()
-          reject(new Error(`Timeout koneksi TCP ke ${this.host}:${this.port}`))
-        }
+        reject(new Error(`Timeout koneksi TCP ke ${this.host}:${this.port}`))
+        socket.destroy()
       }, this.connectTimeoutMs)
 
       socket.on('connect', () => {
         clearTimeout(timer)
+        if (this.socket !== socket || socket.destroyed) return
         this.connected = true
         this.emit('connected')
         this.sendRaw(`<msg t='sys'><body action='verChk' r='0'><ver v='${this.version}' /></body></msg>`)
-        if (!settled) {
-          settled = true
-          resolve()
-        }
+        resolve()
       })
 
-      socket.on('data', (chunk) => this._handleChunk(chunk))
+      socket.on('data', (chunk) => {
+        if (this.socket === socket) this._handleChunk(chunk)
+      })
 
       socket.on('error', (err) => {
         clearTimeout(timer)
-        this.emit('error', err)
-        if (!settled) {
-          settled = true
-          reject(err)
-        }
+        reject(err)
+        if (this.socket === socket && this.listenerCount('error')) this.emit('error', err)
       })
 
       socket.on('close', (hadError) => {
         clearTimeout(timer)
+        reject(new Error('Socket ditutup sebelum tersambung.'))
+        if (this.socket !== socket) return
+        this.socket = null
         this.connected = false
         this.loggedIn = false
         this.emit('close', { hadError, closedByCaller: this.closedByCaller })
@@ -81,16 +81,18 @@ export class SmartFoxClient extends EventEmitter {
   }
 
   sendRaw(message) {
-    if (!this.socket || this.socket.destroyed) return false
+    if (!this.connected || !this.socket || this.socket.destroyed || !this.socket.writable) return false
     const frame = message.endsWith('\0') ? message : `${message}\0`
     this.socket.write(frame)
     return true
   }
 
   sendXt(cmd, roomId = -1, ...args) {
+    const values = [cmd, roomId, ...args].map(String)
+    if (!this.connected || values.some((value) => /[%\x00]/.test(value))) return false
     const parts = ['%xt%zm%', cmd, '%', String(roomId), '%']
     if (args.length > 0) {
-      parts.push(args.map((a) => String(a)).join('%'), '%')
+      parts.push(values.slice(2).join('%'), '%')
     }
     const packet = parts.join('')
     this.emit('tx', packet)
@@ -118,6 +120,10 @@ export class SmartFoxClient extends EventEmitter {
 
   _handleChunk(chunk) {
     this.buffer += chunk
+    if (this.buffer.length > 8 * 1024 * 1024) {
+      this.socket?.destroy(new Error('Frame SmartFox melebihi batas ukuran.'))
+      return
+    }
     let nulIdx = this.buffer.indexOf('\0')
     while (nulIdx !== -1) {
       const frame = this.buffer.slice(0, nulIdx).trim()
@@ -137,9 +143,9 @@ export class SmartFoxClient extends EventEmitter {
         const buf = Buffer.from(payload, 'base64')
         let inflated
         try {
-          inflated = zlib.inflateSync(buf).toString('utf8')
+          inflated = zlib.inflateSync(buf, { maxOutputLength: 16 * 1024 * 1024 }).toString('utf8')
         } catch {
-          inflated = zlib.inflateRawSync(buf).toString('utf8')
+          inflated = zlib.inflateRawSync(buf, { maxOutputLength: 16 * 1024 * 1024 }).toString('utf8')
         }
         const trimmed = inflated.replace(/\0+$/, '').trim()
         if (trimmed) {

@@ -1,5 +1,8 @@
 package com.aqwbot.panel;
 
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
@@ -16,14 +19,14 @@ public final class GbotParser {
         if (rawContent == null || rawContent.trim().isEmpty()) {
             throw new Exception("Isi script kosong.");
         }
-        String trimmed = rawContent.trim();
+        String trimmed = rawContent.replaceFirst("^\\uFEFF", "").trim();
         Object parsed;
         try {
             if (trimmed.startsWith("[")) parsed = new JSONArray(trimmed);
             else if (trimmed.startsWith("{")) parsed = new JSONObject(trimmed);
             else return parsePlain(trimmed);
         } catch (Exception e) {
-            return parsePlain(trimmed);
+            throw new Exception("JSON .gbot tidak valid.", e);
         }
 
         JSONArray rawCommands = null;
@@ -49,6 +52,7 @@ public final class GbotParser {
             if (norm != null) out.put(norm);
         }
         if (out.length() == 0) throw new Exception("Script tidak memiliki command yang valid.");
+        validate(out);
         return new ParsedScript(out, format);
     }
 
@@ -60,7 +64,7 @@ public final class GbotParser {
             if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue;
             idx++;
             String[] parts = line.split("\\s+", 2);
-            String verb = parts[0].toLowerCase();
+            String verb = parts[0].toLowerCase(Locale.ROOT);
             String arg = parts.length > 1 ? parts[1].trim() : "";
             JSONObject o = new JSONObject();
             o.put("id", idx);
@@ -68,6 +72,10 @@ public final class GbotParser {
                 o.put("type", "join").put("map", arg.isEmpty() ? "battleon-99999" : arg).put("label", "Join " + (arg.isEmpty() ? "battleon-99999" : arg));
             } else if ("kill".equals(verb)) {
                 o.put("type", "kill").put("target", arg.isEmpty() ? "*" : arg).put("label", "Kill " + (arg.isEmpty() ? "*" : arg));
+            } else if ("move".equals(verb)) {
+                String[] name = arg.split("\\s+", 2);
+                String cell = name[0].isEmpty() ? "Enter" : name[0];
+                o.put("type", "move").put("cell", cell).put("pad", name.length > 1 ? name[1] : "Spawn").put("label", "Move " + cell);
             } else if ("accept".equals(verb) || "quest".equals(verb)) {
                 o.put("type", "quest_accept").put("quest_id", arg.isEmpty() ? "0" : arg).put("label", "Accept Quest #" + arg);
             } else if ("complete".equals(verb) || "turnin".equals(verb)) {
@@ -90,24 +98,12 @@ public final class GbotParser {
                 o.put("type", "bank_in").put("item", arg).put("label", "Bank In " + arg);
             } else if ("bank_out".equals(verb)) {
                 o.put("type", "bank_out").put("item", arg).put("label", "Bank Out " + arg);
-            } else if ("if_item".equals(verb)) {
-                Matcher m = Pattern.compile("^(.+?)\\s*(>=|<=|>|<|==|!=)\\s*(\\d+)(?:\\s+goto\\s+(\\S+))?$", Pattern.CASE_INSENSITIVE).matcher(arg);
-                if (m.find()) {
-                    o.put("type", "if_item").put("item", m.group(1).trim()).put("op", m.group(2)).put("qty", safeInt(m.group(3), 1)).put("goto", m.group(4) == null ? "" : m.group(4)).put("skip", 1).put("label", "If " + arg);
-                } else {
-                    o.put("type", "custom").put("raw", line).put("label", line);
-                }
-            } else if ("if_rep".equals(verb)) {
-                Matcher m = Pattern.compile("^(.+?)\\s*(>=|<=|>|<|==|!=)\\s*(\\d+)(?:\\s+goto\\s+(\\S+))?$", Pattern.CASE_INSENSITIVE).matcher(arg);
-                if (m.find()) {
-                    o.put("type", "if_rep").put("faction", m.group(1).trim()).put("op", m.group(2)).put("rank", safeInt(m.group(3), 10)).put("goto", m.group(4) == null ? "" : m.group(4)).put("skip", 1).put("label", "If Rep " + arg);
-                } else {
-                    o.put("type", "custom").put("raw", line).put("label", line);
-                }
+            } else if (isCondition(verb)) {
+                o = parsePlainCondition(arg, verb, o);
             } else if ("require".equals(verb)) {
                 Matcher m = Pattern.compile("^(\\w+)\\s+(.+?)(?:\\s+(\\d+))?$").matcher(arg);
                 if (m.find()) {
-                    o.put("type", "require").put("kind", m.group(1).toLowerCase()).put("target", m.group(2).trim()).put("qty", m.group(3) == null ? 1 : safeInt(m.group(3), 1)).put("label", "Require " + arg);
+                    o.put("type", "require").put("kind", m.group(1).toLowerCase(Locale.ROOT)).put("target", m.group(2).trim()).put("qty", m.group(3) == null ? 1 : safeInt(m.group(3), 1)).put("label", "Require " + arg);
                 } else {
                     o.put("type", "custom").put("raw", line).put("label", line);
                 }
@@ -117,7 +113,119 @@ public final class GbotParser {
             out.put(o);
         }
         if (out.length() == 0) throw new Exception("Script tidak memiliki baris perintah.");
+        validate(out);
         return new ParsedScript(out, "plain-dsl");
+    }
+
+    private static JSONObject parsePlainCondition(String arg, String verb, JSONObject out) throws Exception {
+        String type = "if_qty".equals(verb) ? "if_item" : "if_faction".equals(verb) ? "if_rep" : verb;
+        Matcher branch = Pattern.compile("^(.*?)(?:\\s+goto\\s+([^\\s]+))?$", Pattern.CASE_INSENSITIVE).matcher(arg);
+        if (!branch.matches()) throw new Exception("Kondisi .gbot tidak valid: " + arg);
+        String expr = branch.group(1).trim();
+        String target = branch.group(2) == null ? "" : branch.group(2);
+        if (expr.isEmpty() || Pattern.compile("(?:^|\\s)goto(?:\\s|$)", Pattern.CASE_INSENSITIVE).matcher(expr).find()) {
+            throw new Exception("Kondisi .gbot tidak valid: " + arg);
+        }
+        out.put("type", type).put("label", "If " + arg).put("goto", target).put("skip", 1);
+        if ("if_class".equals(type)) return out.put("name", expr);
+        if ("if_map".equals(type)) return out.put("map", expr);
+        Matcher quantity = Pattern.compile("^(.*?)\\s*(>=|<=|==|!=|>|<|=)\\s*([0-9]+)$").matcher(expr);
+        if (!quantity.matches()) throw new Exception("Operator atau jumlah kondisi tidak valid: " + arg);
+        String subject = quantity.group(1).trim();
+        String op = quantity.group(2);
+        if (subject.matches(".*[<>=!].*")) throw new Exception("Operator kondisi tidak valid: " + arg);
+        long qty = exactNumber(quantity.group(3), 0, Long.MAX_VALUE);
+        out.put("op", op);
+        if ("if_gold".equals(type)) {
+            if (!subject.isEmpty()) throw new Exception("Format if_gold tidak valid: " + arg);
+            return out.put("amount", qty);
+        }
+        if (subject.isEmpty()) throw new Exception("Target kondisi kosong: " + arg);
+        if ("if_rep".equals(type)) return out.put("faction", subject).put("rank", qty);
+        return out.put("item", subject).put("qty", qty);
+    }
+
+    static boolean isCondition(String type) {
+        switch (type) {
+            case "if_item": case "if_qty": case "if_bank": case "if_rep": case "if_faction":
+            case "if_gold": case "if_class": case "if_map": return true;
+            default: return false;
+        }
+    }
+
+    static void validate(JSONArray commands) throws Exception {
+        Set<String> labels = new HashSet<>();
+        for (int i = 0; i < commands.length(); i++) {
+            JSONObject command = commands.optJSONObject(i);
+            if (command == null) throw new Exception("Command " + (i + 1) + " tidak valid.");
+            if ("label".equals(command.optString("type"))) {
+                String label = command.optString("name");
+                if (label.trim().isEmpty() || !labels.add(label)) throw new Exception("Label kosong atau duplikat pada command " + (i + 1) + ".");
+            }
+        }
+        for (int i = 0; i < commands.length(); i++) {
+            JSONObject command = commands.optJSONObject(i);
+            String type = command.optString("type");
+            boolean conditional = isCondition(type);
+            if ("goto".equals(type) || conditional) {
+                String target = command.optString(conditional ? "goto" : "target", "");
+                if ((!conditional || !target.isEmpty()) && !labels.contains(target)) {
+                    throw new Exception("Tujuan goto tidak ditemukan pada command " + (i + 1) + ": " + target);
+                }
+            }
+            if (conditional) {
+                exactNumber(command.opt("skip"), 0, Integer.MAX_VALUE);
+                String op = command.optString("op", ">=");
+                if (!op.matches(">=|<=|>|<|==|!=|=")) throw new Exception("Operator kondisi tidak valid: " + op);
+                switch (type) {
+                    case "if_item": case "if_qty": case "if_bank":
+                        requireTarget(command, "item", i);
+                        exactNumber(command.opt("qty"), 0, Integer.MAX_VALUE);
+                        break;
+                    case "if_rep": case "if_faction":
+                        requireTarget(command, "faction", i);
+                        exactNumber(command.opt("rank"), 0, Integer.MAX_VALUE);
+                        break;
+                    case "if_class": requireTarget(command, "name", i); break;
+                    case "if_map": requireTarget(command, "map", i); break;
+                    case "if_gold": exactNumber(command.opt("amount"), 0, Long.MAX_VALUE); break;
+                    default: break;
+                }
+            }
+            if ("kill_for".equals(type)) {
+                requireTarget(command, "item", i);
+                exactNumber(command.opt("qty"), 1, Integer.MAX_VALUE);
+            }
+            if ("kill_for".equals(type) || "if_item".equals(type) || "if_qty".equals(type)) {
+                if (!command.optString("scope", "total").toLowerCase(Locale.ROOT).matches("total|inv|inventory|temp|bank|available")) {
+                    throw new Exception("Scope item tidak valid pada command " + (i + 1) + ".");
+                }
+            }
+        }
+    }
+
+    private static void requireTarget(JSONObject command, String field, int index) throws Exception {
+        if (command.optString(field).trim().isEmpty()) throw new Exception("Target kosong pada command " + (index + 1) + ".");
+    }
+
+    private static long exactNumber(Object number, long min, long max) throws Exception {
+        if (number == null || number == JSONObject.NULL) return min;
+        try {
+            long value = new java.math.BigDecimal(number.toString()).longValueExact();
+            if (value < min || value > max) throw new NumberFormatException();
+            return value;
+        } catch (ArithmeticException | NumberFormatException e) {
+            throw new Exception("Angka di luar batas .gbot: " + number, e);
+        }
+    }
+
+    private static JSONObject withBranch(JSONObject normalized, JSONObject input) throws Exception {
+        Object skip = input.opt("skip");
+        Object target = input.opt("goto");
+        if (target == null || target == JSONObject.NULL) target = input.opt("Goto");
+        if (target != null && target != JSONObject.NULL && !(target instanceof String)) throw new Exception("Tujuan goto harus berupa teks.");
+        return normalized.put("goto", target == null || target == JSONObject.NULL ? "" : ((String) target).trim())
+            .put("skip", skip == null || skip == JSONObject.NULL ? 1 : exactNumber(skip, 0, Integer.MAX_VALUE));
     }
 
     private static JSONObject normalize(Object raw, int idx) throws Exception {
@@ -129,7 +237,7 @@ public final class GbotParser {
         }
         JSONObject cmd = (JSONObject) raw;
         String typeTag = cmd.optString("$type", cmd.optString("type", cmd.optString("cmd", "custom")));
-        String lower = typeTag.toLowerCase();
+        String lower = typeTag.toLowerCase(Locale.ROOT);
         JSONObject o = new JSONObject().put("id", idx + 1);
 
         if (lower.contains("cmdjoin") || "join".equals(lower)) {
@@ -138,9 +246,9 @@ public final class GbotParser {
         }
         if (lower.contains("cmdkillfor") || "kill_for".equals(lower)) {
             String target = cmd.optString("Monster", cmd.optString("target", "*"));
-            String item = cmd.optString("ItemName", cmd.optString("item", "Drop"));
-            int qty = cmd.optInt("Quantity", cmd.optInt("qty", 1));
-            return o.put("type", "kill_for").put("target", target).put("item", item).put("qty", qty).put("label", "Farm " + item + " (" + qty + "x) dari " + target);
+            String item = cmd.optString("ItemName", cmd.optString("item", ""));
+            long qty = exactNumber(cmd.opt("Quantity") != null ? cmd.opt("Quantity") : cmd.opt("qty"), 1, Integer.MAX_VALUE);
+            return o.put("type", "kill_for").put("target", target).put("item", item).put("qty", qty).put("scope", cmd.optString("scope", "available").toLowerCase(Locale.ROOT)).put("label", "Farm " + item + " (" + qty + "x) dari " + target);
         }
         if (lower.contains("cmdkill") || "kill".equals(lower)) {
             String target = cmd.optString("Monster", cmd.optString("target", "*"));
@@ -158,7 +266,7 @@ public final class GbotParser {
         }
         if (lower.contains("getdrop") || "get_drop".equals(lower)) {
             String item = cmd.optString("ItemName", cmd.optString("item", "*"));
-            return o.put("type", "get_drop").put("item", item).put("label", "Pickup " + item);
+            return o.put("type", "get_drop").put("item", item).put("item_id", cmd.optString("ItemID", cmd.optString("item_id", item))).put("label", "Pickup " + item);
         }
         if (lower.contains("skill")) {
             int i = cmd.optInt("Index", cmd.optInt("index", 1));
@@ -169,11 +277,11 @@ public final class GbotParser {
             return o.put("type", "delay").put("ms", ms).put("label", "Wait " + ms + "ms");
         }
         if (lower.contains("gotolabel") || "goto".equals(lower)) {
-            String target = cmd.optString("Label", cmd.optString("target", ""));
+            String target = cmd.optString("Label", cmd.optString("target", "")).trim();
             return o.put("type", "goto").put("target", target).put("label", "Goto [" + target + "]");
         }
         if (lower.contains("label")) {
-            String nm = cmd.optString("Name", cmd.optString("name", "step-" + (idx + 1)));
+            String nm = cmd.optString("Name", cmd.optString("name", "")).trim();
             return o.put("type", "label").put("name", nm).put("label", "Label [" + nm + "]");
         }
         if (lower.contains("movetocell") || "move".equals(lower)) {
@@ -183,31 +291,31 @@ public final class GbotParser {
         }
         if ("if_item".equals(lower) || "if_qty".equals(lower) || lower.contains("cmdinbag")) {
             String item = cmd.optString("ItemName", cmd.optString("item", ""));
-            int qty = cmd.optInt("Quantity", cmd.optInt("qty", 1));
+            long qty = exactNumber(cmd.opt("Quantity") != null ? cmd.opt("Quantity") : cmd.opt("qty") == null ? 1 : cmd.opt("qty"), 0, Integer.MAX_VALUE);
             String op = cmd.optString("op", ">=");
-            return o.put("type", "if_item").put("item", item).put("qty", qty).put("op", op).put("scope", cmd.optString("scope", "total")).put("goto", cmd.optString("goto", "")).put("skip", cmd.optInt("skip", 1)).put("label", cmd.optString("label", "If " + item + " " + op + " " + qty));
+            return withBranch(o.put("type", "if_item").put("item", item).put("qty", qty).put("op", op).put("scope", cmd.optString("scope", "total").toLowerCase(Locale.ROOT)).put("label", cmd.optString("label", "If " + item + " " + op + " " + qty)), cmd);
         }
         if ("if_bank".equals(lower)) {
             String item = cmd.optString("ItemName", cmd.optString("item", ""));
-            int qty = cmd.optInt("Quantity", cmd.optInt("qty", 1));
-            return o.put("type", "if_bank").put("item", item).put("qty", qty).put("op", cmd.optString("op", ">=")).put("goto", cmd.optString("goto", "")).put("skip", cmd.optInt("skip", 1)).put("label", cmd.optString("label", "If Bank " + item));
+            long qty = exactNumber(cmd.opt("Quantity") != null ? cmd.opt("Quantity") : cmd.opt("qty") == null ? 1 : cmd.opt("qty"), 0, Integer.MAX_VALUE);
+            return withBranch(o.put("type", "if_bank").put("item", item).put("qty", qty).put("op", cmd.optString("op", ">=")).put("label", cmd.optString("label", "If Bank " + item)), cmd);
         }
         if ("if_rep".equals(lower) || "if_faction".equals(lower)) {
             String fac = cmd.optString("Faction", cmd.optString("faction", ""));
-            int rank = cmd.optInt("Rank", cmd.optInt("rank", 10));
-            return o.put("type", "if_rep").put("faction", fac).put("rank", rank).put("op", cmd.optString("op", ">=")).put("goto", cmd.optString("goto", "")).put("skip", cmd.optInt("skip", 1)).put("label", cmd.optString("label", "If Rep " + fac));
+            long rank = exactNumber(cmd.opt("Rank") != null ? cmd.opt("Rank") : cmd.opt("rank") == null ? 10 : cmd.opt("rank"), 0, Integer.MAX_VALUE);
+            return withBranch(o.put("type", "if_rep").put("faction", fac).put("rank", rank).put("op", cmd.optString("op", ">=")).put("label", cmd.optString("label", "If Rep " + fac)), cmd);
         }
         if ("if_gold".equals(lower)) {
-            long amt = cmd.optLong("Amount", cmd.optLong("amount", 0));
-            return o.put("type", "if_gold").put("amount", amt).put("op", cmd.optString("op", ">=")).put("goto", cmd.optString("goto", "")).put("skip", cmd.optInt("skip", 1)).put("label", cmd.optString("label", "If Gold >= " + amt));
+            long amt = exactNumber(cmd.opt("Amount") != null ? cmd.opt("Amount") : cmd.opt("amount"), 0, Long.MAX_VALUE);
+            return withBranch(o.put("type", "if_gold").put("amount", amt).put("op", cmd.optString("op", ">=")).put("label", cmd.optString("label", "If Gold >= " + amt)), cmd);
         }
         if ("if_class".equals(lower)) {
             String nm = cmd.optString("Name", cmd.optString("name", ""));
-            return o.put("type", "if_class").put("name", nm).put("goto", cmd.optString("goto", "")).put("skip", cmd.optInt("skip", 1)).put("label", cmd.optString("label", "If Class " + nm));
+            return withBranch(o.put("type", "if_class").put("name", nm).put("label", cmd.optString("label", "If Class " + nm)), cmd);
         }
         if ("if_map".equals(lower)) {
             String mp = cmd.optString("Map", cmd.optString("map", ""));
-            return o.put("type", "if_map").put("map", mp).put("goto", cmd.optString("goto", "")).put("skip", cmd.optInt("skip", 1)).put("label", cmd.optString("label", "If Map " + mp));
+            return withBranch(o.put("type", "if_map").put("map", mp).put("label", cmd.optString("label", "If Map " + mp)), cmd);
         }
         if ("bank_load".equals(lower) || lower.contains("loadbank")) {
             return o.put("type", "bank_load").put("label", "Load Bank");
@@ -223,14 +331,44 @@ public final class GbotParser {
         if ("require".equals(lower)) {
             String kind = cmd.optString("kind", "item");
             String target = cmd.optString("target", cmd.optString("item", ""));
-            int qty = cmd.optInt("qty", 1);
+            int qty = cmd.optInt("qty", cmd.optInt("amount", cmd.optInt("rank", 1)));
             return o.put("type", "require").put("kind", kind).put("target", target).put("qty", qty).put("label", cmd.optString("label", "Require " + target));
         }
         return o.put("type", "custom").put("label", cmd.optString("label", cmd.optString("Text", typeTag)));
     }
 
+    static JSONArray restoreFarmScopes(JSONArray stored, String rawContent) {
+        if (stored == null || rawContent.isEmpty()) return stored;
+        boolean needsReview = false;
+        for (int i = 0; i < stored.length(); i++) {
+            JSONObject command = stored.optJSONObject(i);
+            if (command != null && "kill_for".equals(command.optString("type")) && "total".equals(command.optString("scope"))) {
+                needsReview = true;
+                break;
+            }
+        }
+        if (!needsReview) return stored;
+        try {
+            JSONArray original = parse(rawContent).commands;
+            if (original.length() != stored.length()) return stored;
+            for (int i = 0; i < stored.length(); i++) {
+                JSONObject old = stored.optJSONObject(i);
+                JSONObject fresh = original.optJSONObject(i);
+                if (old != null && fresh != null && "kill_for".equals(old.optString("type"))
+                        && old.optString("type").equals(fresh.optString("type"))
+                        && old.optString("item").equals(fresh.optString("item"))
+                        && "total".equals(old.optString("scope")) && "available".equals(fresh.optString("scope"))) {
+                    old.put("scope", "available");
+                }
+            }
+        } catch (Exception e) {
+            android.util.Log.d("AqwPanel", "Legacy script could not be rechecked for implicit farm scope.");
+        }
+        return stored;
+    }
+
     public static String inferCategory(String name, String desc) {
-        String s = ((name == null ? "" : name) + " " + (desc == null ? "" : desc)).toLowerCase();
+        String s = ((name == null ? "" : name) + " " + (desc == null ? "" : desc)).toLowerCase(Locale.ROOT);
         if (s.contains("story") || s.contains("chaos lord") || s.contains("oaklore") || s.contains("drakath")) return "Story";
         if (s.startsWith("rep ") || s.contains("reputation") || s.contains("rep —")) return "Reputation";
         if (s.contains("class") || s.contains("shaman") || s.contains("stonecrusher") || s.contains("archpaladin") || s.contains("void highlord") || s.contains("legion revenant")) return "Class";

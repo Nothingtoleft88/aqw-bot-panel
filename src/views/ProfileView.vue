@@ -7,6 +7,7 @@ import { currentUser } from '@/router'
 
 const name = ref('')
 const email = ref('')
+const androidUpdater = ref(false)
 const profileMsg = ref('')
 const profileErr = ref('')
 const savingProfile = ref(false)
@@ -24,6 +25,7 @@ const newCharNote = ref('')
 const charErr = ref('')
 
 onMounted(async () => {
+  apiFetch('/api/auth/config').then((config) => { androidUpdater.value = config.android_updater === true }).catch(() => {})
   name.value = currentUser.value?.name || ''
   email.value = currentUser.value?.email || ''
   await loadCharacters()
@@ -127,6 +129,9 @@ async function deleteCharacter(ch) {
             <label class="mb-1 block text-sm font-medium">Email</label>
             <input v-model="email" type="email" class="field-input" required />
           </div>
+          <a v-if="androidUpdater" href="aqw-panel://updates" class="inline-block text-xs text-[#f9db85]">
+            Pengaturan update APK
+          </a>
           <p v-if="profileErr" class="text-xs text-red-300">{{ profileErr }}</p>
           <p v-if="profileMsg" class="text-xs text-emerald-300">{{ profileMsg }}</p>
           <button type="submit" class="btn-battle px-5 py-2 text-xs sm:text-sm" :disabled="savingProfile">

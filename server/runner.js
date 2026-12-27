@@ -1,4 +1,4 @@
-import { db } from './db.js'
+import { db, withTransaction } from './db.js'
 import { config } from './config.js'
 import { decryptSecret } from './crypto.js'
 import { SERVERS, fetchLiveServers } from './data/servers.js'
@@ -10,6 +10,45 @@ import { notifyEvent } from './notifier.js'
 const MAX_LOG_RETENTION = 500
 const activeTimers = new Map()
 const liveSessions = new Map()
+const operations = new Map()
+let shuttingDown = false
+let externalStatusTimer = null
+let externalStatusCheck = null
+
+export class BotOperationError extends Error {
+  constructor(message, status = 409, code = undefined) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+export function withBotOperation(botId, action) {
+  const previous = operations.get(botId) || Promise.resolve()
+  const result = previous.catch(() => {}).then(action)
+  operations.set(botId, result)
+  return result.finally(() => {
+    if (operations.get(botId) === result) operations.delete(botId)
+  })
+}
+
+export function ownedBotReference(table, id, userId) {
+  if (id === null || id === undefined || id === '') return null
+  if (typeof id !== 'number' && typeof id !== 'string') throw new BotOperationError('Referensi tidak valid.', 400)
+  const numeric = Number(id)
+  const message = table === 'scripts' ? 'Script tidak ditemukan.' : 'Akun karakter tidak ditemukan.'
+  if (!Number.isSafeInteger(numeric) || numeric < 1) throw new BotOperationError(message, 400)
+  const sql = table === 'scripts'
+    ? 'SELECT * FROM scripts WHERE id = ? AND user_id = ?'
+    : 'SELECT * FROM characters WHERE id = ? AND user_id = ?'
+  const row = db.prepare(sql).get(numeric, userId)
+  if (!row) throw new BotOperationError(message, 400)
+  return row
+}
+
+export function acknowledgeWorkerTermination(botId, runId) {
+  if (liveSessions.get(botId)?.runId === runId) liveSessions.delete(botId)
+}
 
 function formatTimeStamp(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0')
@@ -65,10 +104,10 @@ export function getLatestRun(botId) {
 export function buildBotPayload(botRow) {
   if (!botRow) return null
   const script = botRow.script_id
-    ? db.prepare('SELECT id, name, command_count FROM scripts WHERE id = ?').get(botRow.script_id)
+    ? db.prepare('SELECT id, name, command_count FROM scripts WHERE id = ? AND user_id = ?').get(botRow.script_id, botRow.user_id)
     : null
   const character = botRow.character_id
-    ? db.prepare('SELECT id, username, gold, acs, bag_slots, bank_slots, bank_json, inventory_json FROM characters WHERE id = ?').get(botRow.character_id)
+    ? db.prepare('SELECT id, username, gold, acs, bag_slots, bank_slots, bank_json, inventory_json FROM characters WHERE id = ? AND user_id = ?').get(botRow.character_id, botRow.user_id)
     : null
   const bankItems = character ? parseJsonSafe(character.bank_json, []) : []
   const invItems = character ? parseJsonSafe(character.inventory_json, []) : []
@@ -84,9 +123,9 @@ export function buildBotPayload(botRow) {
     label: botRow.label,
     status: botRow.status,
     server: botRow.server,
-    script_id: botRow.script_id,
+    script_id: script?.id || null,
     script_name: script?.name || latestRun?.script_name || '-',
-    character_id: botRow.character_id,
+    character_id: character?.id || null,
     aqw_user: character?.username || latestRun?.aqw_user || '-',
     auto_reconnect: Boolean(botRow.auto_reconnect),
     loop_script: Boolean(botRow.loop_script),
@@ -118,21 +157,34 @@ export function buildBotPayload(botRow) {
   }
 }
 
-async function notifyExternalWorker(action, payload) {
-  if (config.engineMode !== 'external' || !config.externalWorkerUrl) return null
-  const res = await fetch(`${config.externalWorkerUrl.replace(/\/$/, '')}/${action}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(config.externalWorkerToken ? { Authorization: `Bearer ${config.externalWorkerToken}` } : {}),
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(5000),
-  })
-  if (!res.ok) {
-    throw new Error(`External worker error (${res.status})`)
+async function notifyExternalWorker(action, payload, { method = 'POST', timeout = 15_000 } = {}) {
+  if (!config.externalWorkerUrl) throw new BotOperationError('EXTERNAL_WORKER_URL belum diatur.', 503)
+  const url = new URL(`${config.externalWorkerUrl.replace(/\/$/, '')}/${action}`)
+  if (method === 'GET') url.search = new URLSearchParams(payload).toString()
+  let res
+  try {
+    res = await fetch(url, {
+      method,
+      redirect: 'error',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(config.externalWorkerToken ? { Authorization: `Bearer ${config.externalWorkerToken}` } : {}),
+      },
+      ...(method === 'POST' ? { body: JSON.stringify(payload) } : {}),
+      signal: AbortSignal.timeout(timeout),
+    })
+  } catch {
+    throw new BotOperationError('Worker eksternal tidak dapat dihubungi.', 502)
   }
-  return res.json().catch(() => null)
+  const body = await res.json().catch(() => null)
+  const acknowledged = action === 'status'
+    ? !body?.error && (typeof body?.active === 'boolean' || Array.isArray(body?.sessions))
+    : body?.ok === true
+  if (!res.ok || !acknowledged) {
+    const status = [400, 404, 409, 422, 503, 504].includes(res.status) ? res.status : 502
+    throw new BotOperationError(body?.error || `Worker eksternal gagal mengonfirmasi ${action} (HTTP ${res.status}).`, status)
+  }
+  return body
 }
 
 function createInitialSummary(runId, commands, character, scriptName = '', botRow = null) {
@@ -198,10 +250,10 @@ function runSimulationTick(botId, runId) {
   }
 
   const script = bot.script_id
-    ? db.prepare('SELECT commands_json, name FROM scripts WHERE id = ?').get(bot.script_id)
+    ? db.prepare('SELECT commands_json, name FROM scripts WHERE id = ? AND user_id = ?').get(bot.script_id, bot.user_id)
     : null
   const character = bot.character_id
-    ? db.prepare('SELECT * FROM characters WHERE id = ?').get(bot.character_id)
+    ? db.prepare('SELECT * FROM characters WHERE id = ? AND user_id = ?').get(bot.character_id, bot.user_id)
     : null
   const commands = script ? parseJsonSafe(script.commands_json, []) : []
   const totalSteps = Math.max(1, commands.length)
@@ -409,16 +461,43 @@ function stopTimer(botId) {
   }
 }
 
-export async function startBot(botId, options = {}) {
+export function startBot(botId, options = {}) {
+  return withBotOperation(botId, () => startBotUnlocked(botId, options))
+}
+
+async function startBotUnlocked(botId, options) {
+  if (shuttingDown) throw new BotOperationError('Panel sedang dimatikan.', 503)
+  const { servers: liveServers } = config.engineMode === 'simulator'
+    ? { servers: SERVERS }
+    : await fetchLiveServers(false)
   const bot = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
   if (!bot) throw new Error('Bot tidak ditemukan.')
 
+  if (options.skipIfRunning && bot.status === 'running') {
+    throw new BotOperationError('Bot sudah berjalan.', 409, 'BOT_RUNNING')
+  }
   const now = new Date().toISOString()
   const serverName = options.server || bot.server || 'Artix'
   const scriptId = options.script_id !== undefined ? options.script_id : bot.script_id
   const characterId = options.character_id !== undefined ? options.character_id : bot.character_id
-  const script = scriptId ? db.prepare('SELECT * FROM scripts WHERE id = ?').get(scriptId) : null
-  const character = characterId ? db.prepare('SELECT * FROM characters WHERE id = ?').get(characterId) : null
+  const script = ownedBotReference('scripts', scriptId, bot.user_id)
+  const character = ownedBotReference('characters', characterId, bot.user_id)
+  const isRemote = config.engineMode !== 'simulator'
+  const username = options.direct_username || character?.username || ''
+  let password = options.direct_password || ''
+  if (isRemote && !password && character?.password_enc) {
+    try {
+      password = decryptSecret(character.password_enc)
+    } catch {
+      throw new BotOperationError('Password Vault tidak dapat dibaca. Isi ulang password AQW.', 400)
+    }
+  }
+  if (isRemote && (!username || !password || password === 'placeholder-not-real')) {
+    throw new BotOperationError('Isi Username & Password AQW dulu di form Login Akun AQW.', 400)
+  }
+  if (config.engineMode === 'external' && !config.externalWorkerUrl) {
+    throw new BotOperationError('EXTERNAL_WORKER_URL belum diatur.', 503)
+  }
   const autoReconnect = options.auto_reconnect !== undefined ? (options.auto_reconnect ? 1 : 0) : bot.auto_reconnect
   const forceLoopCategory = script?.category === 'Reputation' || script?.category === 'Class'
   const loopScript = forceLoopCategory
@@ -441,53 +520,49 @@ export async function startBot(botId, options = {}) {
     ? options.inline_commands
     : (script ? parseJsonSafe(script.commands_json, []) : [])
   const scriptName = options.inline_script_name || script?.name || 'No Script'
-  const { servers: liveServers } = await fetchLiveServers(false)
   const serverPool = liveServers.length > 0 ? liveServers : SERVERS
   const serverObj = serverPool.find((s) => s.name === serverName) || serverPool[0]
 
-  // Stop any previous in-process session BEFORE inserting the new bot_runs row
-  const prevLive = liveSessions.get(botId)
-  if (prevLive) {
-    liveSessions.delete(botId)
-    await prevLive.stop('Restarted').catch(() => {})
+  if (bot.status === 'running' || liveSessions.has(botId)) {
+    await stopBotUnlocked(botId, 'Restarted')
   }
+  if (shuttingDown) throw new BotOperationError('Panel sedang dimatikan.', 503)
 
-  db.prepare(`
-    UPDATE bots
-    SET status = 'running', server = ?, script_id = ?, character_id = ?, auto_reconnect = ?, loop_script = ?,
-        allow_sell = ?, selected_class = ?, combat_mode = ?, auto_enhance = ?, enhance_type = ?, stop_item = ?, stop_qty = ?,
-        drop_mode = ?, drop_whitelist = ?, drop_blacklist = ?, auto_bank_ac = ?, watchdog_timeout_sec = ?, auto_server_hop = ?, updated_at = ?
-    WHERE id = ?
-  `).run(
-    serverObj.name, scriptId || null, characterId || null, autoReconnect, loopScript, allowSell, selectedClass,
-    combatMode, autoEnhance, enhanceType, stopItem, stopQty, dropMode, dropWhitelist, dropBlacklist,
-    autoBankAc, watchdogTimeoutSec, autoServerHop, now, botId,
-  )
+  const runId = withTransaction(() => {
+    // A reference may have changed while the previous session was stopping.
+    if (script) ownedBotReference('scripts', script.id, bot.user_id)
+    if (character) {
+      const current = ownedBotReference('characters', character.id, bot.user_id)
+      if (current.username !== character.username) throw new BotOperationError('Nama karakter berubah. Mulai ulang permintaan.')
+    }
+    db.prepare(`
+      UPDATE bots
+      SET status = 'running', server = ?, script_id = ?, character_id = ?, auto_reconnect = ?, loop_script = ?,
+          allow_sell = ?, selected_class = ?, combat_mode = ?, auto_enhance = ?, enhance_type = ?, stop_item = ?, stop_qty = ?,
+          drop_mode = ?, drop_whitelist = ?, drop_blacklist = ?, auto_bank_ac = ?, watchdog_timeout_sec = ?, auto_server_hop = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      serverObj.name, script?.id || null, character?.id || null, autoReconnect, loopScript, allowSell, selectedClass,
+      combatMode, autoEnhance, enhanceType, stopItem, stopQty, dropMode, dropWhitelist, dropBlacklist,
+      autoBankAc, watchdogTimeoutSec, autoServerHop, now, botId,
+    )
 
-  // Close any stale running run
-  db.prepare(`
-    UPDATE bot_runs SET state = 'stopped', stop_reason = 'Restarted', finished_at = ?, updated_at = ?
-    WHERE bot_id = ? AND state = 'running'
-  `).run(now, now, botId)
+    db.prepare(`
+      UPDATE bot_runs SET state = 'stopped', stop_reason = 'Restarted', finished_at = ?, updated_at = ?
+      WHERE bot_id = ? AND state = 'running'
+    `).run(now, now, botId)
 
-  const runInfo = db.prepare(`
-    INSERT INTO bot_runs (bot_id, script_name, aqw_user, server, state, summary_json, started_at, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 'running', '{}', ?, ?, ?)
-  `).run(
-    botId,
-    scriptName,
-    character?.username || 'LocalAccount',
-    serverObj.name,
-    now,
-    now,
-    now,
-  )
-  const runId = Number(runInfo.lastInsertRowid)
-  const updatedBotRow = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
-  const summary = createInitialSummary(runId, commands, character, scriptName, updatedBotRow)
-  summary.loop = Boolean(loopScript)
-
-  db.prepare('UPDATE bot_runs SET summary_json = ? WHERE id = ?').run(JSON.stringify(summary), runId)
+    const runInfo = db.prepare(`
+      INSERT INTO bot_runs (bot_id, character_id, script_name, aqw_user, server, state, summary_json, started_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'running', '{}', ?, ?, ?)
+    `).run(botId, character?.id || null, scriptName, username || 'LocalAccount', serverObj.name, now, now, now)
+    const id = Number(runInfo.lastInsertRowid)
+    const updatedBotRow = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
+    const summary = createInitialSummary(id, commands, character, scriptName, updatedBotRow)
+    summary.loop = Boolean(loopScript)
+    db.prepare('UPDATE bot_runs SET summary_json = ? WHERE id = ?').run(JSON.stringify(summary), id)
+    return id
+  })
 
   appendLog(runId, `[engine] mode=${config.engineMode} | script="${scriptName}" (${commands.length} steps)`, botId)
   if (selectedClass) appendLog(runId, `[class] target class: ${selectedClass}`, botId)
@@ -501,14 +576,7 @@ export async function startBot(botId, options = {}) {
     appendLog(runId, `%xt%zm%getQuests%1%2857%4849%`, botId)
   }
 
-  if (config.engineMode === 'external' || config.engineMode === 'live') {
-    const password = options.direct_password || (character?.password_enc ? decryptSecret(character.password_enc) : '')
-    const username = options.direct_username || character?.username || ''
-    if (!username || !password || password === 'placeholder-not-real') {
-      await stopBot(botId, 'Username dan password AQW wajib diisi')
-      throw new Error('Isi Username & Password AQW dulu di form Login Akun AQW.')
-    }
-
+  if (isRemote) {
     const jobPayload = {
       bot_id: botId,
       run_id: runId,
@@ -538,18 +606,31 @@ export async function startBot(botId, options = {}) {
 
     if (config.engineMode === 'live') {
       const session = new BotSession(jobPayload, {
-        panelUrl: `http://${config.host}:${config.port}`,
+        panelUrl: `http://${['0.0.0.0', '127.0.0.1'].includes(config.host) ? '127.0.0.1' : config.host === '::' ? '[::1]' : config.host.includes(':') ? `[${config.host}]` : config.host}:${config.port}`,
         workerToken: config.externalWorkerToken,
         aqwLoginUrl: config.aqwLoginUrl,
       })
       liveSessions.set(botId, session)
-      session.start()
+      try {
+        session.start()
+      } catch (error) {
+        liveSessions.delete(botId)
+        finishBotRun(botId, error.message, { error: error.message })
+        throw error
+      }
     } else {
       try {
         await notifyExternalWorker('start', jobPayload)
-      } catch (err) {
-        await stopBot(botId, err.message)
-        throw err
+      } catch (error) {
+        try {
+          await stopBotUnlocked(botId, 'Worker gagal mengonfirmasi Start')
+        } catch {
+          // A transport failure does not establish whether the worker accepted Start.
+          // Keep the run eligible for a future Stop, status check or terminal ingest.
+          const row = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
+          emitBotEvent(botId, 'status', { bot: buildBotPayload(row) })
+        }
+        throw error
       }
     }
   } else {
@@ -561,47 +642,26 @@ export async function startBot(botId, options = {}) {
   return payload
 }
 
-export async function stopBot(botId, reason = 'Dihentikan oleh operator') {
+export function stopBot(botId, reason = 'Dihentikan oleh operator') {
+  return withBotOperation(botId, () => stopBotUnlocked(botId, reason))
+}
+
+export async function stopBotUnlocked(botId, reason) {
   const bot = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
-  if (!bot) throw new Error('Bot tidak ditemukan.')
-
-  stopTimer(botId)
-  const now = new Date().toISOString()
-
-  const activeRun = db
-    .prepare("SELECT * FROM bot_runs WHERE bot_id = ? AND state = 'running' ORDER BY id DESC LIMIT 1")
-    .get(botId)
-
-  if (activeRun) {
-    const summary = parseJsonSafe(activeRun.summary_json, {})
-    summary.state = 'stopped'
-    summary.duration_seconds = Math.max(
-      0,
-      Math.floor((Date.now() - Date.parse(activeRun.started_at)) / 1000),
-    )
-    db.prepare(`
-      UPDATE bot_runs
-      SET state = 'stopped', stop_reason = ?, summary_json = ?, finished_at = ?, updated_at = ?
-      WHERE id = ?
-    `).run(reason, JSON.stringify(summary), now, now, activeRun.id)
-    appendLog(activeRun.id, `[engine] bot stopped: ${reason}`, botId)
-  }
-
-  db.prepare("UPDATE bots SET status = 'stopped', updated_at = ? WHERE id = ?").run(now, botId)
+  if (!bot) throw new BotOperationError('Bot tidak ditemukan.', 404)
+  const run = getLatestRun(botId)
 
   const liveSession = liveSessions.get(botId)
   if (liveSession) {
-    liveSessions.delete(botId)
-    await liveSession.stop(reason).catch(() => {})
+    await liveSession.stop(reason)
+    acknowledgeWorkerTermination(botId, liveSession.runId)
+  } else if (config.engineMode === 'external' && bot.status === 'running' && run) {
+    await notifyExternalWorker('stop', { bot_id: botId, run_id: run.id, reason })
   }
 
-  if (config.engineMode === 'external') {
-    await notifyExternalWorker('stop', { bot_id: botId, reason }).catch(() => {})
-  }
-
-  const payload = buildBotPayload(db.prepare('SELECT * FROM bots WHERE id = ?').get(botId))
-  emitBotEvent(botId, 'status', { bot: payload })
-  if (reason && !['Restarted', 'App shutdown'].includes(reason)) {
+  stopTimer(botId)
+  const payload = finishBotRun(botId, reason)
+  if (bot.status === 'running' && reason && !['Restarted', 'App shutdown', 'Bot dihapus'].includes(reason)) {
     notifyEvent(bot.user_id, 'bot_stopped', {
       botId,
       botLabel: bot.label,
@@ -613,61 +673,143 @@ export async function stopBot(botId, reason = 'Dihentikan oleh operator') {
   return payload
 }
 
-export function resumeRunningBotsOnBoot() {
-  if (config.engineMode === 'external') return
-  const runningBots = db.prepare("SELECT * FROM bots WHERE status = 'running'").all()
-  if (config.engineMode === 'live') {
-    const now = new Date().toISOString()
-    for (const bot of runningBots) {
-      db.prepare("UPDATE bots SET status = 'stopped', updated_at = ? WHERE id = ?").run(now, bot.id)
-      db.prepare(
-        "UPDATE bot_runs SET state = 'stopped', stop_reason = 'App restarted — isi password untuk mulai lagi', finished_at = ?, updated_at = ? WHERE bot_id = ? AND state = 'running'",
-      ).run(now, now, bot.id)
+function finishBotRun(botId, reason, { error = null } = {}) {
+  const now = new Date().toISOString()
+  const lines = withTransaction(() => {
+    const active = db.prepare("SELECT * FROM bot_runs WHERE bot_id = ? AND state = 'running'").all(botId)
+    const entries = []
+    for (const run of active) {
+      const summary = parseJsonSafe(run.summary_json, {})
+      summary.state = 'stopped'
+      summary.duration_seconds = Math.max(0, Math.floor((Date.now() - Date.parse(run.started_at)) / 1000))
+      db.prepare(`
+        UPDATE bot_runs SET state = 'stopped', stop_reason = ?, error = ?, summary_json = ?, finished_at = ?, updated_at = ?
+        WHERE id = ?
+      `).run(reason, error, JSON.stringify(summary), now, now, run.id)
+      entries.push({ run_id: run.id, line: appendLog(run.id, `[engine] bot stopped: ${reason}`) })
     }
-    return
-  }
-  for (const bot of runningBots) {
-    const activeRun = db
-      .prepare("SELECT * FROM bot_runs WHERE bot_id = ? AND state = 'running' ORDER BY id DESC LIMIT 1")
-      .get(bot.id)
-    if (activeRun) {
-      startTimer(bot.id, activeRun.id)
-    } else {
-      startBot(bot.id).catch((err) => console.error('[runner] failed to boot bot:', bot.id, err))
-    }
-  }
+    db.prepare("UPDATE bots SET status = 'stopped', updated_at = ? WHERE id = ? AND status <> 'stopped'").run(now, botId)
+    return entries
+  })
+  for (const entry of lines) emitBotEvent(botId, 'log', entry)
+  const payload = buildBotPayload(db.prepare('SELECT * FROM bots WHERE id = ?').get(botId))
+  emitBotEvent(botId, 'status', { bot: payload })
+  return payload
 }
 
-export async function requestExternalInventoryRefresh(botId) {
-  const liveSession = liveSessions.get(botId)
-  if (liveSession) {
-    return liveSession.refreshInventory()
-  }
-  if (config.engineMode !== 'external' || !config.externalWorkerUrl) return false
-  await notifyExternalWorker('refresh-inventory', { bot_id: botId })
-  return true
+async function reconcileExternalRuns() {
+  if (shuttingDown || !config.externalWorkerUrl) return
+  const bots = db.prepare("SELECT id FROM bots WHERE status = 'running'").all()
+  const candidates = bots
+    .filter(({ id }) => !operations.has(id))
+    .map(({ id }) => ({ botId: id, runId: getLatestRun(id)?.id }))
+    .filter(({ runId }) => runId)
+  if (!candidates.length) return
+  const status = await notifyExternalWorker('status', {}, { method: 'GET', timeout: 5000 })
+  if (!Array.isArray(status.sessions) || shuttingDown) return
+
+  const activeRuns = new Map(status.sessions.map(({ bot_id, run_id }) => [bot_id, run_id]))
+  await Promise.all(candidates.map(({ botId, runId }) => withBotOperation(botId, () => {
+    const current = getLatestRun(botId)
+    if (current?.id === runId && current.state === 'running' && activeRuns.get(botId) !== runId) {
+      finishBotRun(botId, 'Worker eksternal tidak memiliki run aktif')
+    }
+  })))
 }
+
+export async function resumeRunningBotsOnBoot() {
+  const rows = db.prepare(`
+    SELECT * FROM bots WHERE status = 'running'
+    OR EXISTS (SELECT 1 FROM bot_runs WHERE bot_id = bots.id AND state = 'running')
+  `).all()
+  await Promise.all(rows.map((bot) => withBotOperation(bot.id, async () => {
+    if (shuttingDown) return
+    const activeRun = getLatestRun(bot.id)
+    if (config.engineMode === 'live' || bot.status !== 'running') {
+      finishBotRun(bot.id, 'Panel dimulai ulang')
+      return
+    }
+    if (config.engineMode === 'simulator') {
+      if (activeRun?.state === 'running') startTimer(bot.id, activeRun.id)
+      else await startBotUnlocked(bot.id, {})
+      return
+    }
+    if (!config.externalWorkerUrl || activeRun?.state !== 'running') {
+      finishBotRun(bot.id, 'Worker eksternal tidak memiliki run aktif')
+    }
+  })))
+  if (config.engineMode !== 'external' || !config.externalWorkerUrl || shuttingDown) return
+  await reconcileExternalRuns().catch((error) => {
+    console.error(`[runner] status worker belum terkonfirmasi: ${error.message}`)
+  })
+  if (shuttingDown) return
+  externalStatusTimer = setInterval(() => {
+    if (externalStatusCheck) return
+    externalStatusCheck = reconcileExternalRuns()
+      .catch(() => {})
+      .finally(() => { externalStatusCheck = null })
+  }, 30_000)
+  externalStatusTimer.unref()
+}
+
+export function requestExternalInventoryRefresh(botId) {
+  return withBotOperation(botId, async () => {
+    const liveSession = liveSessions.get(botId)
+    if (liveSession) return liveSession.refreshInventory()
+    const run = getLatestRun(botId)
+    if (config.engineMode !== 'external' || run?.state !== 'running') return false
+    await notifyExternalWorker('refresh-inventory', { bot_id: botId, run_id: run.id })
+    return true
+  })
+}
+
+const BANK_ACTIONS = new Map([
+  ['load_bank', 'load'],
+  ['to_bank', 'to_bank'],
+  ['to_inv', 'to_inventory'],
+  ['auto_bank_ac', 'auto_bank_ac'],
+])
 
 export async function performBotBankAction(botId, action, payload = {}) {
-  const bot = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
-  if (!bot) throw new Error('Bot tidak ditemukan.')
-  const liveSession = liveSessions.get(botId)
-
-  if (liveSession) {
-    if (action === 'load_bank') return { ok: liveSession.requestBankLoad(), live: true }
-    if (action === 'to_bank') return { ok: liveSession.moveItemToBank(payload.item_id, payload.char_item_id), live: true }
-    if (action === 'to_inv') return { ok: liveSession.moveItemToInventory(payload.item_id, payload.char_item_id), live: true }
-    if (action === 'auto_bank_ac') {
-      const moved = await liveSession.autoBankAcItems()
-      return { ok: true, moved, live: true }
+  if (!BANK_ACTIONS.has(action)) throw new BotOperationError('Aksi bank tidak dikenal.', 400)
+  if (action === 'to_bank' || action === 'to_inv') {
+    for (const key of ['item_id', 'char_item_id']) {
+      const value = payload[key]
+      if (value === undefined || value === null || value === '') continue
+      const simulatorId = config.engineMode === 'simulator' && key === 'char_item_id' && /^ci-\d+$/.test(value)
+      if (!['string', 'number'].includes(typeof value) || (!simulatorId && !/^[1-9]\d*$/.test(value))) {
+        throw new BotOperationError('ID item tidak valid.', 400)
+      }
+      payload[key] = String(value)
     }
-    throw new Error(`Aksi bank tidak dikenal: ${action}`)
+    if (config.engineMode === 'simulator' ? !payload.item_id && !payload.char_item_id : !payload.item_id || !payload.char_item_id) {
+      throw new BotOperationError('ID item wajib diisi.', 400)
+    }
+  }
+  const bot = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
+  if (!bot) throw new BotOperationError('Bot tidak ditemukan.', 404)
+  const liveSession = liveSessions.get(botId)
+  const run = getLatestRun(botId)
+
+  if (config.engineMode !== 'simulator') {
+    if (bot.status === 'running' && run?.state === 'running') {
+      const req = { ...payload, bot_id: botId, run_id: run.id, action: BANK_ACTIONS.get(action) }
+      const result = liveSession
+        ? await liveSession.bankAction(req.action, req)
+        : config.engineMode === 'external'
+          ? await notifyExternalWorker('bank-action', req, { timeout: 120_000 })
+          : null
+      if (result?.ok === true) return result
+      if (result) throw new BotOperationError(result.error || 'Worker gagal mengonfirmasi aksi Bank.')
+    }
+    if (action === 'load_bank') {
+      return { ok: true, live: false, message: 'Menampilkan cache Bank lokal. Nyalakan bot untuk memperbarui data dari AQW.' }
+    }
+    throw new BotOperationError('Nyalakan bot dan hubungkan ke AQW untuk memindahkan item.')
   }
 
-  // When stopped / simulator mode, persist direct DB bank move for convenience & testing
-  if (!bot.character_id) throw new Error('Bot belum terhubung ke karakter AQW.')
-  const ch = db.prepare('SELECT * FROM characters WHERE id = ?').get(bot.character_id)
-  if (!ch) throw new Error('Karakter tidak ditemukan.')
+  if (!bot.character_id) throw new BotOperationError('Bot belum terhubung ke karakter AQW.')
+  const ch = ownedBotReference('characters', bot.character_id, bot.user_id)
   const inv = parseJsonSafe(ch.inventory_json, [])
   const bank = parseJsonSafe(ch.bank_json, [])
   const now = new Date().toISOString()
@@ -676,7 +818,8 @@ export async function performBotBankAction(botId, action, payload = {}) {
     return { ok: true, live: false, message: 'Menampilkan cache Bank lokal (nyalakan bot untuk sync live dari server AQW).' }
   }
   if (action === 'to_bank') {
-    const idx = inv.findIndex((i) => String(i.char_item_id) === String(payload.char_item_id) || String(i.item_id) === String(payload.item_id))
+    if (bank.length >= ch.bank_slots) throw new BotOperationError('Slot Bank penuh.')
+    const idx = inv.findIndex((i) => matchesBankItem(i, payload))
     if (idx === -1) throw new Error('Item tidak ditemukan di inventory.')
     const [moved] = inv.splice(idx, 1)
     if (moved.equipped) throw new Error('Item sedang dipakai (equipped), lepas dulu sebelum masuk Bank.')
@@ -686,7 +829,8 @@ export async function performBotBankAction(botId, action, payload = {}) {
     return { ok: true, live: false, moved: moved.name }
   }
   if (action === 'to_inv') {
-    const idx = bank.findIndex((i) => String(i.char_item_id) === String(payload.char_item_id) || String(i.item_id) === String(payload.item_id))
+    if (inv.length >= ch.bag_slots) throw new BotOperationError('Slot inventory penuh.')
+    const idx = bank.findIndex((i) => matchesBankItem(i, payload))
     if (idx === -1) throw new Error('Item tidak ditemukan di Bank.')
     const [moved] = bank.splice(idx, 1)
     inv.push({ ...moved, equipped: false })
@@ -695,14 +839,14 @@ export async function performBotBankAction(botId, action, payload = {}) {
     return { ok: true, live: false, moved: moved.name }
   }
   if (action === 'auto_bank_ac') {
-    const script = bot.script_id ? db.prepare('SELECT commands_json FROM scripts WHERE id = ?').get(bot.script_id) : null
+    const script = bot.script_id ? db.prepare('SELECT commands_json FROM scripts WHERE id = ? AND user_id = ?').get(bot.script_id, bot.user_id) : null
     const scriptItems = script ? extractScriptItemNames(parseJsonSafe(script.commands_json, [])) : new Set()
     const keepInv = []
     let moved = 0
     for (const item of inv) {
       const nl = String(item.name || '').toLowerCase()
       const needed = scriptItems.has(nl) || (bot.stop_item && nl.includes(bot.stop_item.toLowerCase()))
-      if (item.ac && !item.equipped && item.type !== 'Class' && !needed) {
+      if (item.ac && !item.equipped && item.type !== 'Class' && !needed && bank.length < ch.bank_slots) {
         bank.push({ ...item, equipped: false })
         moved += 1
       } else {
@@ -717,13 +861,20 @@ export async function performBotBankAction(botId, action, payload = {}) {
   throw new Error(`Aksi bank tidak dikenal: ${action}`)
 }
 
-export function shutdownAllTimers() {
-  for (const timer of activeTimers.values()) {
-    clearInterval(timer)
+function matchesBankItem(item, { item_id, char_item_id }) {
+  return (!char_item_id || String(item.char_item_id) === char_item_id)
+    && (!item_id || String(item.item_id) === item_id)
+}
+
+export async function shutdownAllTimers() {
+  shuttingDown = true
+  clearInterval(externalStatusTimer)
+  for (const botId of activeTimers.keys()) stopTimer(botId)
+  await Promise.allSettled(operations.values())
+  if (config.engineMode === 'simulator') return
+  const running = db.prepare("SELECT id FROM bots WHERE status = 'running'").all()
+  const results = await Promise.allSettled(running.map(({ id }) => stopBot(id, 'App shutdown')))
+  for (const result of results) {
+    if (result.status === 'rejected') console.error('[runner] Stop saat shutdown gagal:', result.reason.message)
   }
-  activeTimers.clear()
-  for (const s of liveSessions.values()) {
-    s.stop('App shutdown').catch(() => {})
-  }
-  liveSessions.clear()
 }

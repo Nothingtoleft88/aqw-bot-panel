@@ -21,6 +21,15 @@ function publicCharacter(row) {
   }
 }
 
+function hasActiveBot(characterId) {
+  return Boolean(db.prepare(`
+    SELECT 1 FROM bot_runs WHERE character_id = ? AND state = 'running'
+    UNION ALL
+    SELECT 1 FROM bots WHERE character_id = ? AND status = 'running'
+    LIMIT 1
+  `).get(characterId, characterId))
+}
+
 router.get('/', (req, res) => {
   const rows = db
     .prepare('SELECT * FROM characters WHERE user_id = ? ORDER BY username ASC')
@@ -86,6 +95,7 @@ router.delete('/:id', (req, res) => {
     .prepare('SELECT id FROM characters WHERE id = ? AND user_id = ?')
     .get(Number(req.params.id), req.user.id)
   if (!row) return res.status(404).json({ error: 'Akun karakter tidak ditemukan.' })
+  if (hasActiveBot(row.id)) return res.status(409).json({ error: 'Hentikan bot sebelum menghapus karakter.' })
   db.prepare('DELETE FROM characters WHERE id = ?').run(row.id)
   res.json({ ok: true })
 })

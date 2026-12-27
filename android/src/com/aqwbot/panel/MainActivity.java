@@ -3,6 +3,7 @@ package com.aqwbot.panel;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.webkit.CookieManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -18,32 +19,48 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.TextView;
-import java.net.HttpURLConnection;
-import java.net.URL;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 public final class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQ = 42;
     private static final String PANEL_URL = "http://127.0.0.1:" + LocalHttpServer.PORT + "/";
+    private final Handler main = new Handler(Looper.getMainLooper());
     private WebView webView;
+    private TextView loading;
+    private OnBackInvokedCallback backCallback;
+    private boolean loaded;
+    private ApkUpdater updater;
     private ValueCallback<Uri[]> filePathCallback;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        updater = new ApkUpdater(this);
 
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        if (Build.VERSION.SDK_INT >= 33
+                && !getPreferences(MODE_PRIVATE).getBoolean("asked_notifications", false)
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("asked_notifications", true).apply();
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 10);
         }
 
-        Intent svc = new Intent(this, BotForegroundService.class).setAction(BotForegroundService.ACTION_START);
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
-        else startService(svc);
-
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF130F0C);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+                android.graphics.Insets insets = windowInsets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+                int bottom = Math.max(insets.bottom, windowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom);
+                view.setPadding(insets.left, insets.top, insets.right, bottom);
+                return android.view.WindowInsets.CONSUMED;
+            });
+            root.requestApplyInsets();
+        }
 
-        TextView loading = new TextView(this);
+        loading = new TextView(this);
         loading.setText("Menyalakan AQW Bot Engine lokal...");
         loading.setTextColor(0xFFF9DB85);
         loading.setGravity(android.view.Gravity.CENTER);
@@ -63,13 +80,30 @@ public final class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if ("127.0.0.1".equals(uri.getHost()) || "localhost".equals(uri.getHost())) return false;
-                try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) {}
+                if (request.isForMainFrame() && "aqw-panel://updates".equals(uri.toString())
+                        && view.getUrl() != null && (view.getUrl().startsWith(PANEL_URL + "settings/profile")
+                        || view.getUrl().startsWith(PANEL_URL + "login"))) {
+                    updater.showSettings();
+                    return true;
+                }
+                if ("http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost())
+                        && uri.getPort() == LocalHttpServer.PORT) return false;
+                if (request.isForMainFrame() && ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
+                    catch (android.content.ActivityNotFoundException ignored) { /* No browser available. */ }
+                }
                 return true;
             }
             @Override
             public void onPageFinished(WebView view, String url) {
+                if (isDestroyed() || !loaded || !BotForegroundService.isReady()) return;
+                view.setVisibility(android.view.View.VISIBLE);
                 view.animate().alpha(1f).setDuration(200).start();
+                loading.setVisibility(android.view.View.GONE);
+            }
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+                if (request.isForMainFrame()) showStartupError("Panel lokal tidak dapat dibuka. Ketuk untuk mencoba lagi.");
             }
         });
 
@@ -83,49 +117,125 @@ public final class MainActivity extends Activity {
                     return true;
                 } catch (Exception e) {
                     filePathCallback = null;
-                    return false;
+                    cb.onReceiveValue(null);
+                    return true;
                 }
             }
         });
 
         root.addView(webView, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
-        waitForServerAndLoad(0);
+        if (Build.VERSION.SDK_INT >= 33) {
+            backCallback = this::handleBack;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+        }
+        startEngine();
+    }
+
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        if (!BotForegroundService.isReady()) startEngine();
+    }
+
+    private void startEngine() {
+        main.removeCallbacksAndMessages(null);
+        loading.setVisibility(android.view.View.VISIBLE);
+        loading.setOnClickListener(null);
+        loading.setText("Menyalakan AQW Bot Engine lokal…");
+        webView.setAlpha(0f);
+        webView.setVisibility(android.view.View.INVISIBLE);
+        loaded = false;
+        try {
+            startForegroundService(new Intent(this, BotForegroundService.class).setAction(BotForegroundService.ACTION_START));
+            main.postDelayed(() -> waitForServerAndLoad(0), 100);
+        } catch (RuntimeException e) {
+            showStartupError("Engine belum dapat dimulai. Ketuk untuk mencoba lagi.");
+        }
     }
 
     private void waitForServerAndLoad(int attempt) {
-        new Thread(() -> {
-            boolean ready = false;
-            try {
-                HttpURLConnection c = (HttpURLConnection) new URL(PANEL_URL + "api/health").openConnection();
-                c.setConnectTimeout(400);
-                c.setReadTimeout(400);
-                ready = c.getResponseCode() == 200;
-            } catch (Exception ignored) {}
-            final boolean ok = ready;
-            new Handler(Looper.getMainLooper()).post(() -> {
-                if (ok || attempt >= 25) webView.loadUrl(PANEL_URL);
-                else new Handler(Looper.getMainLooper()).postDelayed(() -> waitForServerAndLoad(attempt + 1), 150);
-            });
-        }).start();
+        if (isDestroyed() || isFinishing() || loaded) return;
+        if (BotForegroundService.isReady()) {
+            loaded = true;
+            CookieManager.getInstance().setCookie(PANEL_URL, LocalHttpServer.APP_LOGIN_COOKIE + "="
+                + LocalHttpServer.APP_LOGIN_TOKEN + "; Path=/api/auth; HttpOnly; SameSite=Strict", applied -> {
+                    if (!isDestroyed() && !isFinishing() && webView != null) webView.loadUrl(PANEL_URL);
+                });
+        } else {
+            String error = BotForegroundService.getStartupError();
+            if (error != null || attempt >= 80) {
+                showStartupError(error == null ? "Engine lokal belum merespons." : error);
+                return;
+            }
+            main.postDelayed(() -> waitForServerAndLoad(attempt + 1), 150);
+        }
+    }
+
+    private void showStartupError(String message) {
+        if (isDestroyed()) return;
+        loaded = false;
+        webView.setVisibility(android.view.View.INVISIBLE);
+        loading.setVisibility(android.view.View.VISIBLE);
+        loading.setText(message + "\nKetuk untuk mencoba lagi.");
+        loading.setOnClickListener(view -> startEngine());
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updater.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        updater.onPause();
+        super.onPause();
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == FILE_CHOOSER_REQ && filePathCallback != null) {
-            Uri[] results = null;
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                results = new Uri[]{data.getData()};
-            }
-            filePathCallback.onReceiveValue(results);
+            ValueCallback<Uri[]> callback = filePathCallback;
             filePathCallback = null;
+            Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            if (results != null) {
+                for (Uri uri : results) {
+                    if (uri == null || !"content".equals(uri.getScheme())) { results = null; break; }
+                }
+            }
+            callback.onReceiveValue(results);
         }
         super.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override
-    public void onBackPressed() {
+    public void onBackPressed() { handleBack(); }
+
+    private void handleBack() {
         if (webView != null && webView.canGoBack()) webView.goBack();
-        else super.onBackPressed();
+        else moveTaskToBack(true);
+    }
+
+    @Override
+    protected void onDestroy() {
+        updater.close();
+        main.removeCallbacksAndMessages(null);
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+        }
+        if (filePathCallback != null) {
+            filePathCallback.onReceiveValue(null);
+            filePathCallback = null;
+        }
+        if (webView != null) {
+            webView.stopLoading();
+            if (webView.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) webView.getParent()).removeView(webView);
+            }
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
     }
 }

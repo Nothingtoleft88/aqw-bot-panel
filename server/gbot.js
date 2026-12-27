@@ -1,5 +1,92 @@
 import { REPUTATION_SCRIPTS } from './data/reputation-scripts.js'
 
+const CONDITIONS = new Set(['if_item', 'if_qty', 'if_bank', 'if_rep', 'if_faction', 'if_class', 'if_map', 'if_gold'])
+const SCOPES = new Set(['available', 'total', 'inv', 'inventory', 'temp', 'bank'])
+const OPERATORS = new Set(['>=', '<=', '>', '<', '==', '!=', '='])
+
+export function validateGbotCommands(commands) {
+  const labels = new Set()
+  for (const [index, command] of commands.entries()) {
+    if (!command || typeof command !== 'object' || typeof command.type !== 'string') {
+      throw new Error(`Command ${index + 1} tidak valid.`)
+    }
+    if (command.type === 'label') {
+      if (!command.name?.trim() || labels.has(command.name)) {
+        throw new Error(`Label kosong atau duplikat pada command ${index + 1}.`)
+      }
+      labels.add(command.name)
+    }
+  }
+
+  for (const [index, command] of commands.entries()) {
+    const { type } = command
+    const requireTarget = (key) => {
+      if (typeof command[key] !== 'string' || !command[key].trim()) {
+        throw new Error(`Target kosong pada command ${index + 1}.`)
+      }
+    }
+    const checkNumber = (key, min = 0, max = 2_147_483_647) => {
+      const value = command[key]
+      if (!Number.isSafeInteger(value) || value < min || value > max) {
+        throw new Error(`Angka ${key} di luar batas pada command ${index + 1}.`)
+      }
+    }
+    if (type === 'goto' || CONDITIONS.has(type)) {
+      const target = type === 'goto' ? command.target : command.goto
+      if ((type === 'goto' || target) && !labels.has(target)) {
+        throw new Error(`Tujuan goto tidak ditemukan pada command ${index + 1}: ${target || ''}`)
+      }
+    }
+    if (CONDITIONS.has(type)) {
+      if (command.skip != null) checkNumber('skip')
+      if (!OPERATORS.has(command.op ?? '>=')) throw new Error(`Operator kondisi tidak valid pada command ${index + 1}.`)
+      if (['if_item', 'if_qty', 'if_bank'].includes(type)) { requireTarget('item'); checkNumber('qty') }
+      else if (['if_rep', 'if_faction'].includes(type)) { requireTarget('faction'); checkNumber('rank') }
+      else if (type === 'if_class') requireTarget('name')
+      else if (type === 'if_map') requireTarget('map')
+      else if (type === 'if_gold') checkNumber('amount', 0, Number.MAX_SAFE_INTEGER)
+    }
+    if (type === 'kill_for') { requireTarget('item'); checkNumber('qty', 1) }
+    if (['kill_for', 'if_item', 'if_qty'].includes(type) && !SCOPES.has(String(command.scope ?? 'total').toLowerCase())) {
+      throw new Error(`Scope item tidak valid pada command ${index + 1}.`)
+    }
+    if (type === 'bank_in' || type === 'bank_out') requireTarget('item')
+    if (type === 'delay') checkNumber('ms')
+    if (type === 'skill') checkNumber('index', 1)
+  }
+}
+
+function parsePlainCondition(verb, arg, id) {
+  const type = verb === 'if_qty' ? 'if_item' : verb === 'if_faction' ? 'if_rep' : verb
+  const [, expression, goto = ''] = arg.match(/^(.*?)(?:\s+goto\s+(\S+))?$/i) || []
+  const expr = expression?.trim()
+  if (!expr || /(?:^|\s)goto(?:\s|$)/i.test(expr)) throw new Error(`Kondisi .gbot tidak valid: ${arg}`)
+  const normalized = { id, type, goto, skip: 1, label: `If ${arg}` }
+  if (type === 'if_class') return { ...normalized, name: expr }
+  if (type === 'if_map') return { ...normalized, map: expr }
+  const quantity = expr.match(/^(.*?)\s*(>=|<=|==|!=|>|<|=)\s*([0-9]+)$/)
+  if (!quantity) throw new Error(`Operator atau jumlah kondisi tidak valid: ${arg}`)
+  const [, subject, op, amount] = quantity
+  const target = subject.trim()
+  if (/[<>=!]/.test(target) || (type === 'if_gold') === Boolean(target)) {
+    throw new Error(`Target kondisi tidak valid: ${arg}`)
+  }
+  const value = Number(amount)
+  if (type === 'if_gold') return { ...normalized, op, amount: value }
+  if (type === 'if_rep') return { ...normalized, op, faction: target, rank: value }
+  return { ...normalized, op, item: target, qty: value }
+}
+
+function branchOptions(cmd) {
+  const target = cmd.goto ?? cmd.Goto ?? ''
+  if (typeof target !== 'string') throw new Error('Tujuan goto harus berupa teks.')
+  const skip = cmd.skip ?? 1
+  if (!['number', 'string'].includes(typeof skip) || String(skip).trim() === '') {
+    throw new Error('Jumlah langkah yang dilewati harus berupa angka.')
+  }
+  return { goto: target.trim(), skip: Number(skip) }
+}
+
 /**
  * Grimoire (.gbot) script parser and normalizer.
  * Accepts either Grimoire JSON ({ Commands: { $values: [...] } }) or simplified JSON arrays.
@@ -16,7 +103,7 @@ export function parseGbot(rawContent) {
     try {
       parsed = JSON.parse(trimmed)
     } catch {
-      // Allow plain line-based mini-scripts: "join icestormarena-99999", "kill *", "quest 2857"
+      if (/^[\[{]/.test(trimmed)) throw new Error('JSON .gbot tidak valid.')
       return parsePlainScript(trimmed)
     }
   } else {
@@ -43,6 +130,7 @@ export function parseGbot(rawContent) {
   if (commands.length === 0) {
     throw new Error('Script tidak memiliki command yang valid.')
   }
+  validateGbotCommands(commands)
 
   return {
     commands,
@@ -66,25 +154,22 @@ function parsePlainScript(text) {
     const verb = verbRaw.toLowerCase()
     const arg = rest.join(' ')
     if (verb === 'join') return { id: idx + 1, type: 'join', map: arg || 'battleon-99999', label: `Join ${arg || 'battleon-99999'}` }
+    if (verb === 'move') {
+      const [cell = 'Enter', pad = 'Spawn'] = rest
+      return { id: idx + 1, type: 'move', cell, pad, label: `Move ${cell}` }
+    }
     if (verb === 'kill') return { id: idx + 1, type: 'kill', target: arg || '*', label: `Kill ${arg || '*'}` }
     if (verb === 'accept' || verb === 'quest') return { id: idx + 1, type: 'quest_accept', quest_id: arg || '0', label: `Accept quest ${arg}` }
     if (verb === 'complete' || verb === 'turnin') return { id: idx + 1, type: 'quest_complete', quest_id: arg || '0', label: `Complete quest ${arg}` }
     if (verb === 'drop' || verb === 'pickup') return { id: idx + 1, type: 'get_drop', item: arg || '*', label: `Pickup ${arg}` }
-    if (verb === 'delay' || verb === 'wait') return { id: idx + 1, type: 'delay', ms: Number(arg) || 1000, label: `Delay ${Number(arg) || 1000}ms` }
-    if (verb === 'skill') return { id: idx + 1, type: 'skill', index: Number(arg) || 1, label: `Use skill ${Number(arg) || 1}` }
-    if (verb === 'label') return { id: idx + 1, type: 'label', name: arg || `L${idx}`, label: `Label ${arg}` }
+    if (verb === 'delay' || verb === 'wait') return { id: idx + 1, type: 'delay', ms: (arg ? Number(arg) : 1000), label: `Delay ${(arg ? Number(arg) : 1000)}ms` }
+    if (verb === 'skill') return { id: idx + 1, type: 'skill', index: (arg ? Number(arg) : 1), label: `Use skill ${(arg ? Number(arg) : 1)}` }
+    if (verb === 'label') return { id: idx + 1, type: 'label', name: arg, label: `Label ${arg}` }
     if (verb === 'goto') return { id: idx + 1, type: 'goto', target: arg, label: `Goto ${arg}` }
     if (verb === 'bank_load') return { id: idx + 1, type: 'bank_load', label: 'Load Bank' }
     if (verb === 'bank_in') return { id: idx + 1, type: 'bank_in', item: arg, label: `Bank In ${arg}` }
     if (verb === 'bank_out') return { id: idx + 1, type: 'bank_out', item: arg, label: `Bank Out ${arg}` }
-    if (verb === 'if_item') {
-      const m = arg.match(/^(.+?)\s*(>=|<=|>|<|==|!=)\s*(\d+)(?:\s+goto\s+(\S+))?$/i)
-      if (m) return { id: idx + 1, type: 'if_item', item: m[1].trim(), op: m[2], qty: Number(m[3]), goto: m[4] || '', skip: 1, label: `If ${m[1].trim()} ${m[2]} ${m[3]}` }
-    }
-    if (verb === 'if_rep') {
-      const m = arg.match(/^(.+?)\s*(>=|<=|>|<|==|!=)\s*(\d+)(?:\s+goto\s+(\S+))?$/i)
-      if (m) return { id: idx + 1, type: 'if_rep', faction: m[1].trim(), op: m[2], rank: Number(m[3]), goto: m[4] || '', skip: 1, label: `If Rep ${m[1].trim()} ${m[2]} ${m[3]}` }
-    }
+    if (CONDITIONS.has(verb)) return parsePlainCondition(verb, arg, idx + 1)
     if (verb === 'require') {
       const m = arg.match(/^(\w+)\s+(.+?)(?:\s+(\d+))?$/i)
       if (m) return { id: idx + 1, type: 'require', kind: m[1].toLowerCase(), target: m[2].trim(), qty: Number(m[3] || 1), label: `Require ${m[2].trim()}${m[3] ? ` x${m[3]}` : ''}` }
@@ -93,6 +178,7 @@ function parsePlainScript(text) {
   })
 
   if (commands.length === 0) throw new Error('Script tidak memiliki baris perintah.')
+  validateGbotCommands(commands)
   return {
     commands,
     meta: { format: 'plain-dsl', author: 'operator', description: '', command_count: commands.length },
@@ -113,9 +199,10 @@ function normalizeCommand(cmd, idx) {
   }
   if (lower.includes('cmdkillfor') || lower === 'kill_for') {
     const target = String(cmd.Monster || cmd.target || '*')
-    const item = String(cmd.ItemName || cmd.item || 'Drop')
-    const qty = Number(cmd.Quantity || cmd.qty || 1)
-    return { id: idx + 1, type: 'kill_for', target, item, qty, label: `Farm ${item} (${qty}x) dari ${target}` }
+    const item = String(cmd.ItemName ?? cmd.item ?? '')
+    const qty = Number(cmd.Quantity ?? cmd.qty ?? 1)
+    const scope = String(cmd.scope || 'available').toLowerCase()
+    return { id: idx + 1, type: 'kill_for', target, item, qty, scope, label: `Farm ${item} (${qty}x) dari ${target}` }
   }
   if (lower.includes('cmdkill') || lower === 'kill') {
     const target = String(cmd.Monster || cmd.target || '*')
@@ -131,22 +218,22 @@ function normalizeCommand(cmd, idx) {
   }
   if (lower.includes('getdrop') || lower === 'get_drop') {
     const item = String(cmd.ItemName || cmd.item || '*')
-    return { id: idx + 1, type: 'get_drop', item, label: `Pickup ${item}` }
+    return { id: idx + 1, type: 'get_drop', item, ...(cmd.item_id == null ? {} : { item_id: String(cmd.item_id) }), label: `Pickup ${item}` }
   }
   if (lower.includes('skill') || lower === 'skill') {
-    const index = Number(cmd.Index || cmd.index || 1)
+    const index = Number(cmd.Index ?? cmd.index ?? 1)
     return { id: idx + 1, type: 'skill', index, label: `Cast Skill #${index}` }
   }
   if (lower.includes('delay') || lower === 'delay') {
-    const ms = Number(cmd.Delay || cmd.ms || 1000)
+    const ms = Number(cmd.Delay ?? cmd.ms ?? 1000)
     return { id: idx + 1, type: 'delay', ms, label: `Wait ${ms}ms` }
   }
   if (lower.includes('gotolabel') || lower === 'goto') {
-    const target = String(cmd.Label || cmd.target || '')
+    const target = String(cmd.Label || cmd.target || '').trim()
     return { id: idx + 1, type: 'goto', target, label: `Goto [${target}]` }
   }
-  if (lower.includes('label') || lower === 'label') {
-    const name = String(cmd.Name || cmd.name || `step-${idx + 1}`)
+  if (lower.includes('cmdlabel') || lower === 'label') {
+    const name = String(cmd.Name ?? cmd.name ?? '').trim()
     return { id: idx + 1, type: 'label', name, label: `Label [${name}]` }
   }
   if (lower.includes('movetocell') || lower === 'move') {
@@ -158,35 +245,33 @@ function normalizeCommand(cmd, idx) {
     const item = String(cmd.ItemName || cmd.item || '')
     const qty = Number(cmd.Quantity ?? cmd.qty ?? 1)
     const op = String(cmd.op || '>=')
-    const scope = String(cmd.scope || 'total')
-    const goto = String(cmd.goto || cmd.Goto || '')
-    const skip = Number(cmd.skip ?? 1)
-    return { id: idx + 1, type: 'if_item', item, qty, op, scope, goto, skip, label: cmd.label || `If ${item} ${op} ${qty}` }
+    const scope = String(cmd.scope || 'total').toLowerCase()
+    return { id: idx + 1, type: 'if_item', item, qty, op, scope, ...branchOptions(cmd), label: cmd.label || `If ${item} ${op} ${qty}` }
   }
   if (lower === 'if_bank') {
     const item = String(cmd.ItemName || cmd.item || '')
     const qty = Number(cmd.Quantity ?? cmd.qty ?? 1)
     const op = String(cmd.op || '>=')
-    return { id: idx + 1, type: 'if_bank', item, qty, op, goto: String(cmd.goto || ''), skip: Number(cmd.skip ?? 1), label: cmd.label || `If Bank ${item} ${op} ${qty}` }
+    return { id: idx + 1, type: 'if_bank', item, qty, op, ...branchOptions(cmd), label: cmd.label || `If Bank ${item} ${op} ${qty}` }
   }
   if (lower === 'if_rep' || lower === 'if_faction') {
     const faction = String(cmd.Faction || cmd.faction || '')
     const rank = Number(cmd.Rank ?? cmd.rank ?? 10)
     const op = String(cmd.op || '>=')
-    return { id: idx + 1, type: 'if_rep', faction, rank, op, goto: String(cmd.goto || ''), skip: Number(cmd.skip ?? 1), label: cmd.label || `If Rep ${faction} ${op} ${rank}` }
+    return { id: idx + 1, type: 'if_rep', faction, rank, op, ...branchOptions(cmd), label: cmd.label || `If Rep ${faction} ${op} ${rank}` }
   }
   if (lower === 'if_gold') {
     const amount = Number(cmd.Amount ?? cmd.amount ?? 0)
     const op = String(cmd.op || '>=')
-    return { id: idx + 1, type: 'if_gold', amount, op, goto: String(cmd.goto || ''), skip: Number(cmd.skip ?? 1), label: cmd.label || `If Gold ${op} ${amount}` }
+    return { id: idx + 1, type: 'if_gold', amount, op, ...branchOptions(cmd), label: cmd.label || `If Gold ${op} ${amount}` }
   }
   if (lower === 'if_class') {
     const name = String(cmd.Name || cmd.name || '')
-    return { id: idx + 1, type: 'if_class', name, goto: String(cmd.goto || ''), skip: Number(cmd.skip ?? 1), label: cmd.label || `If Class ${name}` }
+    return { id: idx + 1, type: 'if_class', name, ...branchOptions(cmd), label: cmd.label || `If Class ${name}` }
   }
   if (lower === 'if_map') {
     const map = String(cmd.Map || cmd.map || '')
-    return { id: idx + 1, type: 'if_map', map, goto: String(cmd.goto || ''), skip: Number(cmd.skip ?? 1), label: cmd.label || `If Map ${map}` }
+    return { id: idx + 1, type: 'if_map', map, ...branchOptions(cmd), label: cmd.label || `If Map ${map}` }
   }
   if (lower === 'bank_load' || lower.includes('loadbank')) {
     return { id: idx + 1, type: 'bank_load', label: cmd.label || 'Load Bank' }

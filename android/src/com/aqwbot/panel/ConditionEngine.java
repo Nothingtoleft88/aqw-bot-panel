@@ -27,6 +27,19 @@ public final class ConditionEngine {
         public EvalResult(boolean matched, String label) { this.matched = matched; this.label = label; }
     }
 
+    static String itemKey(String raw) {
+        return raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+    }
+
+    static boolean classNameMatches(String name, String aliases) {
+        String key = itemKey(name);
+        if (key.isEmpty() || aliases == null) return false;
+        for (String alias : aliases.split("/")) {
+            if (key.equals(itemKey(alias))) return true;
+        }
+        return false;
+    }
+
     public static List<String> parseDropList(String raw) {
         List<String> out = new ArrayList<>();
         if (raw == null || raw.trim().isEmpty()) return out;
@@ -64,25 +77,25 @@ public final class ConditionEngine {
         String itemName, String dropMode, String whitelistRaw, String blacklistRaw,
         Set<String> scriptNeeded, String stopItem
     ) {
-        String name = itemName == null ? "" : itemName.trim().toLowerCase(Locale.ROOT);
-        if (name.isEmpty()) return new DropDecision(true, "empty_name");
+        String name = itemKey(itemName);
+        if (name.isEmpty()) return new DropDecision(false, "empty_name");
 
         for (String b : parseDropList(blacklistRaw)) {
-            if (name.equals(b) || name.contains(b)) return new DropDecision(false, "blacklist");
+            if (name.equals(b)) return new DropDecision(false, "blacklist");
         }
         String stop = stopItem == null ? "" : stopItem.trim().toLowerCase(Locale.ROOT);
-        if (!stop.isEmpty() && (name.equals(stop) || name.contains(stop))) {
+        if (!stop.isEmpty() && (name.equals(stop))) {
             return new DropDecision(true, "stop_item");
         }
         if (!"whitelist".equals(dropMode)) return new DropDecision(true, "allow_all");
 
         if (scriptNeeded != null) {
             for (String req : scriptNeeded) {
-                if (name.equals(req) || name.contains(req)) return new DropDecision(true, "script_required");
+                if (name.equals(itemKey(req))) return new DropDecision(true, "script_required");
             }
         }
         for (String w : parseDropList(whitelistRaw)) {
-            if (name.equals(w) || name.contains(w)) return new DropDecision(true, "whitelist");
+            if (name.equals(w)) return new DropDecision(true, "whitelist");
         }
         return new DropDecision(false, "not_in_whitelist");
     }
@@ -107,7 +120,7 @@ public final class ConditionEngine {
             JSONObject o = list.optJSONObject(i);
             if (o == null) continue;
             String nm = o.optString("name", o.optString("sName", "")).trim().toLowerCase(Locale.ROOT);
-            if (nm.equals(t) || nm.contains(t)) total += o.optLong("quantity", o.optLong("iQty", 1));
+            if (nm.equals(t)) total += o.optLong("quantity", o.optLong("iQty", 1));
         }
         return total;
     }
@@ -118,17 +131,29 @@ public final class ConditionEngine {
         long total = 0;
         for (Map.Entry<String, Integer> e : temp.entrySet()) {
             String k = e.getKey().toLowerCase(Locale.ROOT);
-            if (k.equals(t) || k.contains(t)) total += e.getValue();
+            if (k.equals(t)) total += e.getValue();
         }
         return total;
     }
 
     public static long getTotalQty(JSONArray inv, JSONArray bank, Map<String, Integer> temp, Map<String, Integer> sessionItems, String item) {
-        long invQ = getQty(inv, item);
-        long bankQ = getQty(bank, item);
-        long tempQ = getTempQty(temp, item);
-        long sessQ = getTempQty(sessionItems, item);
-        return Math.max(invQ + tempQ + bankQ, sessQ + bankQ);
+        return getScopedQty(inv, bank, temp, sessionItems, item, "total");
+    }
+
+    public static long getScopedQty(JSONArray inv, JSONArray bank, Map<String, Integer> temp, Map<String, Integer> confirmedInventory, String item, String scope) {
+        String key = itemKey(item);
+        long invQty = confirmedInventory != null && confirmedInventory.containsKey(key)
+            ? confirmedInventory.get(key) : getQty(inv, key);
+        long tempQty = getTempQty(temp, key);
+        long bankQty = getQty(bank, key);
+        switch (itemKey(scope)) {
+            case "inv":
+            case "inventory": return invQty;
+            case "temp": return tempQty;
+            case "bank": return bankQty;
+            case "available": return invQty + tempQty;
+            default: return invQty + tempQty + bankQty;
+        }
     }
 
     public static int getFactionRank(JSONArray rep, String faction) {
@@ -137,7 +162,7 @@ public final class ConditionEngine {
         for (int i = 0; i < rep.length(); i++) {
             JSONObject f = rep.optJSONObject(i);
             if (f == null) continue;
-            if (f.optString("name", "").toLowerCase(Locale.ROOT).contains(t)) {
+            if (itemKey(f.optString("name", "")).equals(t)) {
                 return f.optInt("rank", 0);
             }
         }
@@ -146,7 +171,6 @@ public final class ConditionEngine {
 
     public static boolean hasClass(JSONArray inv, JSONArray bank, String className) {
         if (className == null || className.trim().isEmpty()) return false;
-        String[] aliases = className.toLowerCase(Locale.ROOT).split("/");
         for (JSONArray list : new JSONArray[]{inv, bank}) {
             if (list == null) continue;
             for (int i = 0; i < list.length(); i++) {
@@ -154,12 +178,8 @@ public final class ConditionEngine {
                 if (it == null) continue;
                 String type = it.optString("type", "");
                 String slot = it.optString("slot", "").toLowerCase(Locale.ROOT);
-                if (!"Class".equals(type) && !"ar".equals(slot)) continue;
-                String nm = it.optString("name", "").toLowerCase(Locale.ROOT);
-                for (String a : aliases) {
-                    String at = a.trim();
-                    if (!at.isEmpty() && nm.contains(at)) return true;
-                }
+                if (!"Class".equalsIgnoreCase(type) && !"ar".equals(slot)) continue;
+                if (classNameMatches(it.optString("name"), className)) return true;
             }
         }
         return false;
@@ -174,11 +194,7 @@ public final class ConditionEngine {
         if ("if_item".equals(type) || "if_qty".equals(type)) {
             String item = cmd.optString("item", "");
             String scope = cmd.optString("scope", "total").toLowerCase(Locale.ROOT);
-            long cur;
-            if ("inv".equals(scope) || "inventory".equals(scope)) cur = getQty(inv, item);
-            else if ("temp".equals(scope)) cur = getTempQty(temp, item);
-            else if ("bank".equals(scope)) cur = getQty(bank, item);
-            else cur = getTotalQty(inv, bank, temp, sessionItems, item);
+            long cur = getScopedQty(inv, bank, temp, sessionItems, item, scope);
             long req = cmd.optLong("qty", cmd.optLong("value", 1));
             return new EvalResult(compare(cur, op, req), item + " (" + cur + "/" + req + ")");
         }
@@ -204,8 +220,11 @@ public final class ConditionEngine {
             return new EvalResult(ok, "Class " + nm);
         }
         if ("if_map".equals(type)) {
-            String target = cmd.optString("map", "").toLowerCase(Locale.ROOT).split("-")[0];
-            boolean ok = !target.isEmpty() && target.equalsIgnoreCase(currentMap == null ? "" : currentMap);
+            String target = itemKey(cmd.optString("map", "")).replaceFirst("-[0-9]+$", "");
+            String requested = itemKey(cmd.optString("map", ""));
+            String area = itemKey(currentMap);
+            boolean ok = !target.isEmpty() && (requested.equals(area)
+                || (requested.equals(target) && target.equals(area.replaceFirst("-[0-9]+$", ""))));
             return new EvalResult(ok, "Map " + target);
         }
         return new EvalResult(false, cmd.optString("label", type));
@@ -244,14 +263,14 @@ public final class ConditionEngine {
                 if ("kill_for".equals(t)) {
                     String item = c.optString("item", "");
                     if (!item.isEmpty() && !"*".equals(item)) {
-                        long cur = getTotalQty(inv, bank, temp, sessionItems, item);
+                        long cur = getScopedQty(inv, bank, temp, sessionItems, item, c.optString("scope", "available"));
                         long req = Math.max(1, c.optLong("qty", 1));
                         addReq(out, seen, "item-" + item.toLowerCase(Locale.ROOT), "item", item, item, cur, req, cur >= req);
                     }
                 } else if ("if_item".equals(t)) {
                     String item = c.optString("item", "");
                     if (!item.isEmpty()) {
-                        long cur = getTotalQty(inv, bank, temp, sessionItems, item);
+                        long cur = getScopedQty(inv, bank, temp, sessionItems, item, c.optString("scope", "total"));
                         long req = Math.max(1, c.optLong("qty", 1));
                         addReq(out, seen, "item-" + item.toLowerCase(Locale.ROOT), "item", item, item, cur, req, compare(cur, c.optString("op", ">="), req));
                     }
@@ -281,7 +300,7 @@ public final class ConditionEngine {
         }
 
         if (stopItem != null && !stopItem.trim().isEmpty()) {
-            long cur = getTotalQty(inv, bank, temp, sessionItems, stopItem);
+            long cur = getScopedQty(inv, bank, temp, sessionItems, stopItem, "available");
             long req = Math.max(1, stopQty);
             addReq(out, seen, "stop-" + stopItem.toLowerCase(Locale.ROOT), "stop_item", stopItem, "Stop Item: " + stopItem, cur, req, cur >= req);
         }

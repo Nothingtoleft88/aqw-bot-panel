@@ -3,6 +3,7 @@ package com.aqwbot.panel;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.util.Log;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Date;
@@ -17,23 +18,26 @@ public final class Scheduler {
     private final PanelDb db;
     private final LocalHttpServer server;
     private ScheduledExecutorService exec;
+    private volatile boolean running;
 
     public Scheduler(PanelDb db, LocalHttpServer server) {
         this.db = db;
         this.server = server;
     }
 
-    public void start() {
+    public synchronized void start() {
         stop();
         exec = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "aqw-scheduler");
             t.setDaemon(true);
             return t;
         });
-        exec.scheduleAtFixedRate(this::tick, 30, 30, TimeUnit.SECONDS);
+        running = true;
+        exec.scheduleWithFixedDelay(this::tick, 30, 30, TimeUnit.SECONDS);
     }
 
-    public void stop() {
+    public synchronized void stop() {
+        running = false;
         if (exec != null) {
             exec.shutdownNow();
             exec = null;
@@ -46,10 +50,10 @@ public final class Scheduler {
             return formatIso(fromMs + mins * 60_000L);
         }
         int hh = 5, mm = 0;
-        if (runTime != null && runTime.contains(":")) {
+        if (runTime != null && runTime.matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]")) {
             String[] p = runTime.split(":");
-            try { hh = Math.min(23, Math.max(0, Integer.parseInt(p[0].trim()))); } catch (Exception ignored) {}
-            try { mm = Math.min(59, Math.max(0, Integer.parseInt(p[1].trim()))); } catch (Exception ignored) {}
+            hh = Integer.parseInt(p[0]);
+            mm = Integer.parseInt(p[1]);
         }
         Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
         cal.setTimeInMillis(fromMs);
@@ -77,18 +81,23 @@ public final class Scheduler {
 
     private void tick() {
         String now = PanelDb.nowIso();
+        java.util.List<Long> due = new java.util.ArrayList<>();
         try (Cursor c = db.getReadableDatabase().rawQuery(
-            "SELECT * FROM schedules WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? LIMIT 5",
+            "SELECT id FROM schedules WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at, id LIMIT 5",
             new String[]{now}
         )) {
-            while (c.moveToNext()) {
-                long id = c.getLong(c.getColumnIndexOrThrow("id"));
-                runSchedule(id, false);
-            }
-        } catch (Exception ignored) {}
+            while (c.moveToNext()) due.add(c.getLong(0));
+        } catch (Exception e) {
+            Log.w("AqwPanel", "Schedule lookup failed: " + e.getClass().getSimpleName());
+            return;
+        }
+        for (long id : due) {
+            if (!running) break;
+            runSchedule(id, null, false);
+        }
     }
 
-    public JSONObject runSchedule(long scheduleId, boolean manual) {
+    public synchronized JSONObject runSchedule(long scheduleId, Long requestingUser, boolean manual) {
         JSONObject res = new JSONObject();
         try {
             SQLiteDatabase r = db.getReadableDatabase();
@@ -99,6 +108,9 @@ public final class Scheduler {
             try (Cursor c = r.rawQuery("SELECT * FROM schedules WHERE id = ?", new String[]{String.valueOf(scheduleId)})) {
                 if (!c.moveToFirst()) return res.put("ok", false).put("error", "Jadwal tidak ditemukan.");
                 userId = c.getLong(c.getColumnIndexOrThrow("user_id"));
+                if (requestingUser != null && userId != requestingUser.longValue()) {
+                    return res.put("ok", false).put("error", "Jadwal tidak ditemukan.");
+                }
                 botId = c.getLong(c.getColumnIndexOrThrow("bot_id"));
                 int si = c.getColumnIndexOrThrow("script_id");
                 scriptId = c.isNull(si) ? null : c.getLong(si);
@@ -110,6 +122,10 @@ public final class Scheduler {
                 int ii = c.getColumnIndexOrThrow("interval_minutes");
                 interval = c.isNull(ii) ? null : c.getInt(ii);
                 curNext = c.getString(c.getColumnIndexOrThrow("next_run_at"));
+                if (!manual && (!running || c.getInt(c.getColumnIndexOrThrow("enabled")) == 0
+                        || curNext == null || curNext.compareTo(PanelDb.nowIso()) > 0)) {
+                    return res.put("ok", false).put("status", "skipped_not_due");
+                }
             }
             String now = PanelDb.nowIso();
             String next = (manual && curNext != null && !curNext.isEmpty())
@@ -118,12 +134,23 @@ public final class Scheduler {
 
             JSONObject body = new JSONObject();
             if (scriptId != null) body.put("script_id", scriptId);
+            body.put("skip_active", true);
+            if (!manual) {
+                ContentValues claim = new ContentValues();
+                claim.put("next_run_at", next);
+                if (r.update("schedules", claim, "id = ? AND enabled = 1 AND next_run_at = ?",
+                        new String[]{String.valueOf(scheduleId), curNext}) != 1) {
+                    return res.put("ok", false).put("status", "skipped_not_due");
+                }
+            }
             String status;
             boolean ok;
             try {
-                server.startBotInternal(userId, botId, body);
-                status = "started";
-                ok = true;
+                JSONObject bot = server.startBotInternal(userId, botId, body);
+                ok = bot != null;
+                status = ok ? "started" : "skipped_already_running";
+                if (ok) Notifier.enqueueEvent(db, userId, "schedule_started", "Scheduler: " + name,
+                    "Bot dimulai dari jadwal.", bot.optString("label"), botId);
             } catch (Exception e) {
                 status = "error: " + e.getMessage();
                 ok = false;
@@ -131,13 +158,13 @@ public final class Scheduler {
             }
             ContentValues cv = new ContentValues();
             cv.put("last_run_at", now);
-            cv.put("next_run_at", next);
             cv.put("last_status", status);
             cv.put("updated_at", now);
             db.getWritableDatabase().update("schedules", cv, "id = ?", new String[]{String.valueOf(scheduleId)});
             res.put("ok", ok).put("status", status);
         } catch (Exception e) {
-            try { res.put("ok", false).put("error", e.getMessage()); } catch (Exception ignored) {}
+            Log.w("AqwPanel", "Schedule run failed: " + e.getClass().getSimpleName());
+            try { res.put("ok", false).put("error", "Jadwal tidak dapat dijalankan."); } catch (Exception ignored) {}
         }
         return res;
     }

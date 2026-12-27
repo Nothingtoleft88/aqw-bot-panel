@@ -42,11 +42,11 @@ export function decideDropAction(itemName, opts = {}) {
 
   if (!name) return { action: 'accept', reason: 'empty_name' }
 
-  if (blacklist.some((b) => name === b || name.includes(b))) {
+  if (blacklist.some((b) => name === b)) {
     return { action: 'reject', reason: 'blacklist' }
   }
 
-  if (stopItem && (name === stopItem || name.includes(stopItem))) {
+  if (stopItem && name === stopItem) {
     return { action: 'accept', reason: 'stop_item' }
   }
 
@@ -55,12 +55,12 @@ export function decideDropAction(itemName, opts = {}) {
   }
 
   for (const reqItem of scriptItems) {
-    if (name === reqItem || name.includes(reqItem)) {
+    if (name === reqItem) {
       return { action: 'accept', reason: 'script_required' }
     }
   }
 
-  if (whitelist.some((w) => name === w || name.includes(w))) {
+  if (whitelist.some((w) => name === w)) {
     return { action: 'accept', reason: 'whitelist' }
   }
 
@@ -98,7 +98,7 @@ export function getItemQtyFromList(list, itemName) {
   let total = 0
   for (const it of list) {
     const nm = String(it?.name || it?.sName || '').trim().toLowerCase()
-    if (nm === target || nm.includes(target)) {
+    if (nm === target) {
       total += Number(it?.quantity ?? it?.iQty ?? 1)
     }
   }
@@ -111,7 +111,7 @@ export function getTempQty(tempInventory, itemName) {
   if (tempInventory instanceof Map) {
     let total = 0
     for (const [k, v] of tempInventory.entries()) {
-      if (k === target || k.includes(target)) total += Number(v || 0)
+      if (k === target) total += Number(v || 0)
     }
     return total
   }
@@ -122,7 +122,7 @@ export function getTempQty(tempInventory, itemName) {
     let total = 0
     for (const [k, v] of Object.entries(tempInventory)) {
       const kl = k.toLowerCase()
-      if (kl === target || kl.includes(target)) total += Number(v || 0)
+      if (kl === target) total += Number(v || 0)
     }
     return total
   }
@@ -132,7 +132,7 @@ export function getTempQty(tempInventory, itemName) {
 export function getFactionInfo(reputation, factionName) {
   if (!Array.isArray(reputation) || !factionName) return { rank: 0, xp: 0, maxed: false }
   const target = String(factionName).trim().toLowerCase()
-  const fac = reputation.find((f) => String(f?.name || '').toLowerCase().includes(target))
+  const fac = reputation.find((f) => String(f?.name || '').trim().toLowerCase() === target)
   if (!fac) return { rank: 0, xp: 0, maxed: false }
   return {
     name: fac.name,
@@ -153,20 +153,25 @@ export function hasOwnedClass(inventory, bank, className) {
     list.some(
       (i) =>
         (i?.type === 'Class' || String(i?.slot || '').toLowerCase() === 'ar') &&
-        aliases.some((a) => String(i?.name || '').toLowerCase().includes(a)),
+        aliases.some((a) => String(i?.name || '').trim().toLowerCase() === a),
     )
   return check(inventory) || check(bank)
 }
 
 export function getTotalItemQty(state, itemName) {
+  return getScopedItemQty(state, itemName, 'total')
+}
+
+export function getScopedItemQty(state, itemName, scope = 'total') {
+  const selectedScope = String(scope).toLowerCase()
   const invQty = getItemQtyFromList(state.inventory, itemName)
   const bankQty = getItemQtyFromList(state.bank, itemName)
   const tempQty = getTempQty(state.tempInventory, itemName)
-  const sessionQty =
-    state.sessionItems instanceof Map
-      ? Number(state.sessionItems.get(String(itemName || '').trim().toLowerCase()) || 0)
-      : Number(state.sessionItems?.[String(itemName || '').trim().toLowerCase()] || 0)
-  return Math.max(invQty + tempQty + bankQty, sessionQty + bankQty)
+  if (selectedScope === 'inv' || selectedScope === 'inventory') return invQty
+  if (selectedScope === 'bank') return bankQty
+  if (selectedScope === 'temp') return tempQty
+  if (selectedScope === 'available') return invQty + tempQty
+  return invQty + tempQty + bankQty
 }
 
 /**
@@ -175,12 +180,7 @@ export function getTotalItemQty(state, itemName) {
 export function evaluateCondition(cmd, state = {}) {
   const t = String(cmd?.type || '').toLowerCase()
   if (t === 'if_item' || t === 'if_qty') {
-    const scope = String(cmd.scope || 'total').toLowerCase()
-    let current = 0
-    if (scope === 'inv' || scope === 'inventory') current = getItemQtyFromList(state.inventory, cmd.item)
-    else if (scope === 'temp') current = getTempQty(state.tempInventory, cmd.item)
-    else if (scope === 'bank') current = getItemQtyFromList(state.bank, cmd.item)
-    else current = getTotalItemQty(state, cmd.item)
+    const current = getScopedItemQty(state, cmd.item, cmd.scope)
     const target = Number(cmd.qty ?? cmd.value ?? 1)
     return {
       matched: compareOp(current, cmd.op || '>=', target),
@@ -343,7 +343,7 @@ export function buildRequirements(commands = [], scriptName = '', state = {}) {
         })
       }
     } else if (cmd.type === 'kill_for' && cmd.item && cmd.item !== '*') {
-      const qty = getTotalItemQty(state, cmd.item)
+      const qty = getScopedItemQty(state, cmd.item, cmd.scope)
       const need = Number(cmd.qty || 1)
       add({
         id: `farm-${cmd.item}`,
@@ -410,7 +410,8 @@ export function buildRequirements(commands = [], scriptName = '', state = {}) {
   }
 
   if (state.stopItem) {
-    const qty = getTotalItemQty(state, state.stopItem)
+    const key = String(state.stopItem).trim().toLowerCase()
+    const qty = state.sessionItems instanceof Map ? state.sessionItems.get(key) || 0 : 0
     const need = Math.max(1, Number(state.stopQty || 1))
     add({
       id: `stop-${state.stopItem}`,

@@ -1,7 +1,7 @@
 # AQW Bot Panel (Self-Hosted)
 
 Panel kontrol bot AQW pribadi — dark medieval RPG theme dengan **Vue 3 + Tailwind CSS v4 + Vite + Express + SQLite (`node:sqlite`)** plus **worker socket SmartFoxServer 1.x TCP (`worker/`)**.
-Tanpa WhatsApp OTP, tanpa shop/billing, tanpa kode redeem, dan tanpa batas durasi bot.
+Tanpa WhatsApp OTP, tanpa shop/billing, tanpa kode redeem, dan tanpa batas durasi buatan panel PC.
 
 ## Fitur
 - **Auth lokal** (`scrypt` password hashing + `HttpOnly` session cookie).
@@ -20,7 +20,7 @@ Tanpa WhatsApp OTP, tanpa shop/billing, tanpa kode redeem, dan tanpa batas duras
 
 ## Menjalankan Sekali Klik (Mode Aplikasi Windows)
 Cukup klik shortcut **`AQW Bot Panel`** di Desktop / Start Menu, atau double-click **`JALANKAN_AQW_BOT.bat`**.
-- Otomatis build UI bila `dist/` belum ada
+- Membangun UI sebelum menyalakan server baru. Jika server lama masih aktif, launcher membukanya tanpa restart.
 - Otomatis menyalakan **1 server terpadu** (web panel + SQLite + **real SmartFoxServer 1.x TCP socket engine** dalam satu proses, `ENGINE_MODE=live`)
 - Otomatis membuka jendela aplikasi Chrome/Edge (`--app=http://127.0.0.1:3100`)
 
@@ -36,19 +36,34 @@ npm start
 ```
 
 Buka `http://127.0.0.1:3100`.
-Login awal panel: `operator` / `changeme123` — segera ubah di **Profil & Akun**.
+Pada instalasi PC baru untuk mode live, atur `ADMIN_PASSWORD` di `.env` sebelum start pertama. Pada database yang sudah ada, ganti password lewat **Profil & Akun**. Mode simulator mendukung akun demo lokal.
 
 Mode alternatif (`.env`):
 - `ENGINE_MODE=live` *(default)* — socket AQW langsung menyatu di server panel.
 - `ENGINE_MODE=simulator` — data simulasi lokal tanpa koneksi game.
 - `ENGINE_MODE=external` — worker terpisah via `npm run worker` + `EXTERNAL_WORKER_URL`.
 
-## Test (<10 detik)
-- Smoke test panel (mode simulator, saat server berjalan di `3100`):
-  ```bash
-  npm test
-  ```
-- Integration test worker socket end-to-end (memakai local mock HTTP login + mock TCP SmartFoxServer, tidak menyentuh akun/server asli):
-  ```bash
-  npm run test:worker
-  ```
+## Android standalone
+
+Build memakai JDK 17+, Android SDK platform 35, dan Build Tools 35.0.0. Jalankan `npm ci` di root, lalu `powershell -File android/build-apk.ps1`. APK berada di `android/dist/AQWBotPanel.apk`.
+
+- Pakai keystore yang sama untuk memasang pembaruan di atas APK lama. Build membaca `AQW_APK_KEYSTORE`, `AQW_APK_KEY_ALIAS`, `AQW_APK_STORE_PASSWORD`, dan `AQW_APK_KEY_PASSWORD` untuk signer yang disediakan operator.
+- Login awal Android memakai `operator` / `1234` di WebView bawaan. Akun dengan sandi yang sudah diganti tetap berlaku.
+- Buka **Pengaturan update APK** di Login atau Profil. Simpan fine-grained token GitHub untuk repo privat `Nothingtoleft88/aqw-bot-panel` dengan izin **Contents: Read-only**. Aplikasi memeriksa rilis dan mengunduh update sendiri saat dibuka lagi. Ketuk **Pasang** lalu konfirmasi lewat Android.
+- Untuk rilis berikutnya, naikkan `versionCode`, gunakan signer yang sama, lalu unggah `AQWBotPanel.apk` bersama `android-update.json` ke GitHub Release. File JSON dibuat otomatis dari APK yang lolos verifikasi.
+- Aplikasi menghentikan bot saat task dihapus. Android 15 menerapkan batas platform untuk foreground service `dataSync` saat aplikasi berjalan di background.
+- Verifikasi Quest membaca respons AQW pada PC dan APK. Cache bank mode live hanya diperbarui setelah konfirmasi dari AQW.
+
+## Verifikasi lokal
+
+Jalankan tes simulator terhadap port dan database percobaan, dengan `TEST_BASE_URL` mengarah ke server simulator tersebut. Smoke dan features test membuat serta mengubah data fixture.
+
+```bash
+npm run build
+node scripts/smoke-test.mjs
+node scripts/features-test.mjs
+node scripts/worker-test.mjs
+node scripts/panel-regression.mjs
+```
+
+Worker test memakai mock login HTTP dan SmartFox TCP lokal. Panel regression test memakai database dan worker mock terisolasi. Build APK memverifikasi tanda tangan v2/v3, alignment, dan isi aset.

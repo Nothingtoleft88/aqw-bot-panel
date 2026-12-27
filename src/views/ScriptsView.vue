@@ -26,6 +26,7 @@ const fileInput = ref(null)
 
 // Live quest ID verifier state
 const showVerifier = ref(false)
+const questVerifierAvailable = ref(false)
 const characters = ref([])
 const verifyCharId = ref(null)
 const verifyUser = ref('')
@@ -108,10 +109,12 @@ function badgeClass(cat) {
 async function loadScripts() {
   loading.value = true
   try {
-    const [res, chRes] = await Promise.all([
+    const [res, chRes, capabilities] = await Promise.all([
       apiFetch('/api/scripts'),
       apiFetch('/api/characters').catch(() => ({ characters: [] })),
+      apiFetch('/api/auth/config'),
     ])
+    questVerifierAvailable.value = capabilities.quest_verifier !== false
     scripts.value = res.scripts || []
     characters.value = chRes.characters || []
     if (!verifyCharId.value && characters.value.length > 0) {
@@ -265,7 +268,7 @@ async function deleteScript(script) {
             class="hidden"
             @change="handleFileUpload"
           />
-          <button type="button" class="btn-outline px-3 py-2 text-xs" @click="showVerifier = !showVerifier">
+          <button v-if="questVerifierAvailable" type="button" class="btn-outline px-3 py-2 text-xs" @click="showVerifier = !showVerifier">
             <ShieldCheck class="h-3.5 w-3.5 text-[#e6b333]" />
             <span>Uji Quest ID Live</span>
           </button>
@@ -281,7 +284,7 @@ async function deleteScript(script) {
       </div>
 
       <!-- Live Quest ID Verifier Panel -->
-      <section v-if="showVerifier" class="panel p-4 space-y-3">
+      <section v-if="questVerifierAvailable && showVerifier" class="panel p-4 space-y-3">
         <div class="flex items-center justify-between gap-2">
           <h2 class="plaque">Verifikasi Quest ID (Live Server)</h2>
           <button type="button" class="text-[#b8aa97] hover:text-[#f1eadb] cursor-pointer" @click="showVerifier = false">
