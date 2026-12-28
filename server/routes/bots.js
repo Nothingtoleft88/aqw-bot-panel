@@ -12,7 +12,7 @@ import { encryptSecret, decryptSecret } from '../crypto.js'
 import { fetchAqwCharacterSnapshot } from '../../worker/fetch-classes.js'
 import { normalizeClassProgress, pickActiveClass } from '../../worker/condition-engine.js'
 import { inferScriptSaga, parseGbot, STORY_SAGA_ORDER } from '../gbot.js'
-import { checkSkuaScript, isSkuaSource } from '../skua.js'
+import { checkAkiwekScript, isAkiwekSource } from '../akiwek.js'
 import { requireAuth } from './auth.js'
 
 const router = Router()
@@ -99,14 +99,14 @@ router.get('/:id', async (req, res) => {
   const { servers: liveServers, live: serversLive } = await fetchLiveServers(false)
 
   const scripts = db
-    .prepare('SELECT id, name, category, description, source_format, command_count, commands_json, skua_meta_json, updated_at FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC')
+    .prepare('SELECT id, name, category, description, source_format, command_count, commands_json, akiwek_meta_json, updated_at FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC')
     .all(req.user.id)
     .map((s) => {
       const category = s.category || 'Custom'
-      const skuaMeta = parseJsonSafe(s.skua_meta_json, {})
+      const akiwekMeta = parseJsonSafe(s.akiwek_meta_json, {})
       const saga = category === 'Story'
-        ? inferScriptSaga({ name: s.name, skua_meta: skuaMeta })
-        : (skuaMeta.saga || '')
+        ? inferScriptSaga({ name: s.name, akiwek_meta: akiwekMeta })
+        : (akiwekMeta.saga || '')
       return {
         id: s.id,
         name: s.name,
@@ -116,7 +116,7 @@ router.get('/:id', async (req, res) => {
         source_format: s.source_format,
         command_count: s.command_count,
         commands: parseJsonSafe(s.commands_json, []),
-        skua_meta: skuaMeta,
+        akiwek_meta: akiwekMeta,
         updated_at: s.updated_at,
       }
     })
@@ -470,15 +470,15 @@ router.post('/:id/start', async (req, res) => {
 
   let inlineCommands = null
   let inlineScriptName = ''
-  let inlineSkuaRaw = ''
+  let inlineAkiwekRaw = ''
   if (req.body?.inline_raw_content) {
     const rawInline = String(req.body.inline_raw_content)
     const inlineFile = String(req.body?.inline_filename || 'Uploaded.gbot')
-    if (isSkuaSource(rawInline, inlineFile)) {
+    if (isAkiwekSource(rawInline, inlineFile)) {
       try {
-        const rep = checkSkuaScript(rawInline, inlineFile.endsWith('.cs') ? inlineFile : `${inlineFile}.cs`)
-        if (!rep.ok) return res.status(400).json({ error: rep.reason || 'Kompilasi C# Skua gagal.' })
-        inlineSkuaRaw = rawInline
+        const rep = checkAkiwekScript(rawInline, inlineFile.endsWith('.cs') ? inlineFile : `${inlineFile}.cs`)
+        if (!rep.ok) return res.status(400).json({ error: rep.reason || 'Kompilasi C# Akiwek gagal.' })
+        inlineAkiwekRaw = rawInline
         inlineScriptName = inlineFile.replace(/\.cs$/i, '')
       } catch (err) {
         return res.status(400).json({ error: err.message })
@@ -522,11 +522,11 @@ router.post('/:id/start', async (req, res) => {
   try {
     const updated = await startBot(bot.id, {
       server: req.body?.server,
-      script_id: (inlineCommands || inlineSkuaRaw) ? null : scriptId,
+      script_id: (inlineCommands || inlineAkiwekRaw) ? null : scriptId,
       inline_commands: inlineCommands,
-      inline_skua_raw: inlineSkuaRaw,
+      inline_akiwek_raw: inlineAkiwekRaw,
       inline_script_name: inlineScriptName,
-      skua_options: req.body?.skua_options,
+      akiwek_options: req.body?.akiwek_options,
       character_id: characterId,
       direct_username: rawUser,
       direct_password: rawPass,
@@ -586,12 +586,12 @@ router.post('/:id/readiness', (req, res) => {
   const ch = charId ? db.prepare('SELECT * FROM characters WHERE id = ? AND user_id = ?').get(Number(charId), req.user.id) : null
   let commands = script ? parseJsonSafe(script.commands_json, []) : []
   let scriptName = script?.name || ''
-  let isSkua = script?.source_format === 'skua-cs'
+  let isAkiwek = script?.source_format === 'akiwek-cs'
   if (req.body?.inline_raw_content) {
     const rawInline = String(req.body.inline_raw_content)
     const inlineFile = String(req.body?.inline_filename || 'Uploaded')
-    if (isSkuaSource(rawInline, inlineFile)) {
-      isSkua = true
+    if (isAkiwekSource(rawInline, inlineFile)) {
+      isAkiwek = true
       commands = []
       scriptName = inlineFile
     } else {
@@ -612,8 +612,8 @@ router.post('/:id/readiness', (req, res) => {
     stopQty: Number(req.body?.stop_qty ?? bot.stop_qty ?? 1),
   }
   const checks = buildPreStartReadiness(commands, scriptName, state)
-  if (isSkua) {
-    checks.unshift({ id: 'skua_cs', label: 'Skua C# (.cs)', status: 'ok', detail: 'Dieksekusi oleh SkuaRunner (Roslyn)' })
+  if (isAkiwek) {
+    checks.unshift({ id: 'akiwek_cs', label: 'Akiwek C# (.cs)', status: 'ok', detail: 'Dieksekusi oleh AkiwekRunner (Roslyn)' })
   }
   res.json({ checks })
 })

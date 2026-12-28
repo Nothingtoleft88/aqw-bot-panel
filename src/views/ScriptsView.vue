@@ -29,13 +29,13 @@ const formSourceFormat = ref('')
 const editorMode = ref('code') // 'code' | 'visual'
 const saving = ref(false)
 const fileInput = ref(null)
-const skuaLibInput = ref(null)
-const showSkuaLib = ref(false)
-const skuaLibFiles = ref([])
-const loadingSkuaLib = ref(false)
-const skuaLibPath = ref('')
-const skuaLibFolder = ref('Semua Folder')
-const skuaLibSearch = ref('')
+const akiwekLibInput = ref(null)
+const showAkiwekLib = ref(false)
+const akiwekLibFiles = ref([])
+const loadingAkiwekLib = ref(false)
+const akiwekLibPath = ref('')
+const akiwekLibFolder = ref('Semua Folder')
+const akiwekLibSearch = ref('')
 
 // Daily / Weekly Checklist & Queue state
 const showDailies = ref(false)
@@ -89,7 +89,7 @@ const storySagaTabs = computed(() => {
   for (const sc of scripts.value) {
     if ((sc.category || 'Custom') !== 'Story') continue
     total += 1
-    const sg = sc.saga || sc.skua_meta?.saga || 'Side Stories & Zone'
+    const sg = sc.saga || sc.akiwek_meta?.saga || 'Side Stories & Zone'
     counts.set(sg, (counts.get(sg) || 0) + 1)
   }
   const ordered = storySagas.value.filter((sg) => counts.has(sg))
@@ -102,7 +102,7 @@ const storySagaTabs = computed(() => {
   ]
 })
 
-function skuaFolderOf(file) {
+function akiwekFolderOf(file) {
   const rel = String(file?.rel_path || file?.path || '').replace(/^Scripts\//i, '')
   const parts = rel.split('/').filter(Boolean)
   if (parts.length <= 1) return 'Root / Core'
@@ -111,23 +111,23 @@ function skuaFolderOf(file) {
   return parts[0]
 }
 
-const skuaLibFolders = computed(() => {
+const akiwekLibFolders = computed(() => {
   const counts = new Map()
-  for (const f of skuaLibFiles.value) {
-    const folder = skuaFolderOf(f)
+  for (const f of akiwekLibFiles.value) {
+    const folder = akiwekFolderOf(f)
     counts.set(folder, (counts.get(folder) || 0) + 1)
   }
   const sorted = Array.from(counts.keys()).sort((a, b) => a.localeCompare(b))
   return [
-    { name: 'Semua Folder', count: skuaLibFiles.value.length },
+    { name: 'Semua Folder', count: akiwekLibFiles.value.length },
     ...sorted.map((name) => ({ name, count: counts.get(name) || 0 })),
   ]
 })
 
-const filteredSkuaLibFiles = computed(() => {
-  const q = skuaLibSearch.value.trim().toLowerCase()
-  return skuaLibFiles.value.filter((f) => {
-    const folderOk = skuaLibFolder.value === 'Semua Folder' || skuaFolderOf(f) === skuaLibFolder.value
+const filteredAkiwekLibFiles = computed(() => {
+  const q = akiwekLibSearch.value.trim().toLowerCase()
+  return akiwekLibFiles.value.filter((f) => {
+    const folderOk = akiwekLibFolder.value === 'Semua Folder' || akiwekFolderOf(f) === akiwekLibFolder.value
     const pathStr = String(f.path || f.rel_path || '').toLowerCase()
     const matchQ = !q || pathStr.includes(q)
     return folderOk && matchQ
@@ -155,7 +155,7 @@ const groupedScripts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   const filtered = scripts.value.filter((sc) => {
     const cat = sc.category || 'Custom'
-    const saga = sc.saga || sc.skua_meta?.saga || (cat === 'Story' ? 'Side Stories & Zone' : '')
+    const saga = sc.saga || sc.akiwek_meta?.saga || (cat === 'Story' ? 'Side Stories & Zone' : '')
     const matchCat = activeCategory.value === 'Semua' || cat === activeCategory.value
     const matchSaga =
       activeSaga.value === 'Semua Saga' ||
@@ -190,7 +190,7 @@ const groupedScripts = computed(() => {
       if (category !== 'Story') return { category, scripts: sorted, sagaGroups: null }
       const bySaga = new Map()
       for (const sc of sorted) {
-        const sg = sc.saga || sc.skua_meta?.saga || 'Side Stories & Zone'
+        const sg = sc.saga || sc.akiwek_meta?.saga || 'Side Stories & Zone'
         if (!bySaga.has(sg)) bySaga.set(sg, [])
         bySaga.get(sg).push(sc)
       }
@@ -206,8 +206,8 @@ const groupedScripts = computed(() => {
         .map(([saga, items]) => ({
           saga,
           scripts: items.sort((a, b) => {
-            const pa = a.skua_meta?.rel_path || ''
-            const pb = b.skua_meta?.rel_path || ''
+            const pa = a.akiwek_meta?.rel_path || ''
+            const pb = b.akiwek_meta?.rel_path || ''
             if (pa && pb && pa !== pb) return pa.localeCompare(pb)
             return a.name.localeCompare(b.name)
           }),
@@ -334,7 +334,7 @@ async function handleFileUpload(e) {
   formCategory.value = activeCategory.value !== 'Semua' ? activeCategory.value : 'Custom'
   formDesc.value = `Diimport dari ${file.name}`
   formContent.value = text
-  formSourceFormat.value = isCs ? 'skua-cs' : ''
+  formSourceFormat.value = isCs ? 'akiwek-cs' : ''
   e.target.value = ''
   await inspectEditorScript(isCs ? `${formName.value}.cs` : `${formName.value}.gbot`)
 }
@@ -343,7 +343,7 @@ async function inspectEditorScript(overrideFilename = '') {
   if (!formContent.value.trim()) return
   auditing.value = true
   scriptAudit.value = null
-  const fn = overrideFilename || (formSourceFormat.value === 'skua-cs' || /\/\/cs_include|ScriptMain\s*\(\s*IScriptInterface/i.test(formContent.value)
+  const fn = overrideFilename || (formSourceFormat.value === 'akiwek-cs' || /\/\/cs_include|ScriptMain\s*\(\s*IScriptInterface/i.test(formContent.value)
     ? `${formName.value || 'script'}.cs`
     : `${formName.value || 'script'}.gbot`)
   try {
@@ -355,7 +355,7 @@ async function inspectEditorScript(overrideFilename = '') {
     })
     const data = await res.json().catch(() => ({}))
     scriptAudit.value = data
-    if (data.source_format === 'skua-cs') formSourceFormat.value = 'skua-cs'
+    if (data.source_format === 'akiwek-cs') formSourceFormat.value = 'akiwek-cs'
   } catch (err) {
     scriptAudit.value = { ok: false, reason: err.message, unsupported: [], broken_jumps: [], warnings: [], suggestions: [] }
   } finally {
@@ -363,40 +363,40 @@ async function inspectEditorScript(overrideFilename = '') {
   }
 }
 
-async function toggleSkuaLibrary() {
-  showSkuaLib.value = !showSkuaLib.value
-  if (showSkuaLib.value) await loadSkuaLibrary()
+async function toggleAkiwekLibrary() {
+  showAkiwekLib.value = !showAkiwekLib.value
+  if (showAkiwekLib.value) await loadAkiwekLibrary()
 }
 
-async function loadSkuaLibrary() {
-  loadingSkuaLib.value = true
+async function loadAkiwekLibrary() {
+  loadingAkiwekLib.value = true
   try {
     const res = await apiFetch('/api/scripts/library')
-    skuaLibFiles.value = res.files || []
+    akiwekLibFiles.value = res.files || []
   } catch (err) {
     pushToast(err.message, 'error')
   } finally {
-    loadingSkuaLib.value = false
+    loadingAkiwekLib.value = false
   }
 }
 
-async function handleSkuaLibUpload(e) {
+async function handleAkiwekLibUpload(e) {
   const files = Array.from(e.target.files || [])
   if (!files.length) return
   try {
     for (const f of files) {
       const content = await f.text()
-      const rel = skuaLibPath.value.trim() && files.length === 1
-        ? skuaLibPath.value.trim()
+      const rel = akiwekLibPath.value.trim() && files.length === 1
+        ? akiwekLibPath.value.trim()
         : (f.webkitRelativePath ? f.webkitRelativePath.replace(/^[^/]+\//, '') : f.name)
       await apiFetch('/api/scripts/library', {
         method: 'POST',
         body: JSON.stringify({ path: rel, content }),
       })
     }
-    skuaLibPath.value = ''
-    pushToast(`${files.length} file .cs ditambahkan ke Library Skua.`)
-    await loadSkuaLibrary()
+    akiwekLibPath.value = ''
+    pushToast(`${files.length} file .cs ditambahkan ke Library Akiwek.`)
+    await loadAkiwekLibrary()
   } catch (err) {
     pushToast(err.message, 'error')
   } finally {
@@ -404,7 +404,7 @@ async function handleSkuaLibUpload(e) {
   }
 }
 
-async function importFromSkuaLib(fileEntry) {
+async function importFromAkiwekLib(fileEntry) {
   try {
     const res = await apiFetch('/api/scripts/library/import', {
       method: 'POST',
@@ -414,22 +414,22 @@ async function importFromSkuaLib(fileEntry) {
     editing.value = { id: null }
     formName.value = res.name
     formCategory.value = relLower.includes('story') ? 'Story' : (relLower.includes('legion') ? 'Class' : 'Custom')
-    formDesc.value = `Skua C# (${fileEntry.path})`
+    formDesc.value = `Akiwek C# (${fileEntry.path})`
     formContent.value = res.content
-    formSourceFormat.value = 'skua-cs'
+    formSourceFormat.value = 'akiwek-cs'
     scriptAudit.value = res.check || null
-    showSkuaLib.value = false
+    showAkiwekLib.value = false
     pushToast(`${fileEntry.path} dimuat ke editor.`)
   } catch (err) {
     pushToast(err.message, 'error')
   }
 }
 
-async function deleteFromSkuaLib(fileEntry) {
+async function deleteFromAkiwekLib(fileEntry) {
   if (!window.confirm(`Hapus ${fileEntry.path} dari Library C#?`)) return
   try {
     await apiFetch(`/api/scripts/library?path=${encodeURIComponent(fileEntry.rel_path)}`, { method: 'DELETE' })
-    await loadSkuaLibrary()
+    await loadAkiwekLibrary()
   } catch (err) {
     pushToast(err.message, 'error')
   }
@@ -573,7 +573,7 @@ async function createDailyQueueScript() {
 </script>
 
 <template>
-  <AppShell title="Script .gbot & Skua .cs" subtitle="Pengelompokan Story, Class, Reputation, Farming, Endgame, Daily &amp; Custom (.gbot / .cs)">
+  <AppShell title="Script .gbot & Akiwek .cs" subtitle="Pengelompokan Story, Class, Reputation, Farming, Endgame, Daily &amp; Custom (.gbot / .cs)">
     <div class="flex flex-col gap-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm text-[#b8aa97]">
@@ -588,16 +588,16 @@ async function createDailyQueueScript() {
             @change="handleFileUpload"
           />
           <input
-            ref="skuaLibInput"
+            ref="akiwekLibInput"
             type="file"
             accept=".cs"
             multiple
             class="hidden"
-            @change="handleSkuaLibUpload"
+            @change="handleAkiwekLibUpload"
           />
-          <button type="button" class="btn-outline px-3 py-2 text-xs" @click="toggleSkuaLibrary">
+          <button type="button" class="btn-outline px-3 py-2 text-xs" @click="toggleAkiwekLibrary">
             <FileCode class="h-3.5 w-3.5 text-emerald-300" />
-            <span>Library Skua (.cs)</span>
+            <span>Library Akiwek (.cs)</span>
           </button>
           <button type="button" class="btn-outline px-3 py-2 text-xs" @click="toggleClassRoutes">
             <Compass class="h-3.5 w-3.5 text-purple-300" />
@@ -622,11 +622,11 @@ async function createDailyQueueScript() {
         </div>
       </div>
 
-      <!-- Skua C# Library & Include Manager -->
-      <section v-if="showSkuaLib" class="panel p-4 space-y-3">
+      <!-- Akiwek C# Library & Include Manager -->
+      <section v-if="showAkiwekLib" class="panel p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="plaque">Library C# Skua (<code>//cs_include Scripts/...</code>)</h2>
-          <button type="button" class="text-[#b8aa97] hover:text-[#f1eadb] cursor-pointer" @click="showSkuaLib = false">
+          <h2 class="plaque">Library C# Akiwek (<code>//cs_include Scripts/...</code>)</h2>
+          <button type="button" class="text-[#b8aa97] hover:text-[#f1eadb] cursor-pointer" @click="showAkiwekLib = false">
             <X class="h-4 w-4" />
           </button>
         </div>
@@ -634,34 +634,34 @@ async function createDailyQueueScript() {
           Semua script <code>.cs</code> dan file dependensi (mis. <code>CoreBots.cs</code>, <code>CoreLR.cs</code>) disimpan lokal untuk compiler Roslyn di PC dan APK Android.
         </p>
         <div class="flex flex-col sm:flex-row gap-2 text-xs">
-          <input v-model="skuaLibPath" type="text" class="field-input py-1.5 text-xs sm:flex-1" placeholder="Path opsional (mis. Custom/CoreCustom.cs) jika upload 1 file" />
-          <button type="button" class="btn-battle px-3 py-1.5 text-xs" @click="skuaLibInput?.click()">
+          <input v-model="akiwekLibPath" type="text" class="field-input py-1.5 text-xs sm:flex-1" placeholder="Path opsional (mis. Custom/CoreCustom.cs) jika upload 1 file" />
+          <button type="button" class="btn-battle px-3 py-1.5 text-xs" @click="akiwekLibInput?.click()">
             <Upload class="h-3.5 w-3.5" />
             <span>Upload Helper .cs</span>
           </button>
         </div>
-        <p v-if="loadingSkuaLib" class="text-xs text-[#b8aa97]">Memuat daftar file .cs...</p>
+        <p v-if="loadingAkiwekLib" class="text-xs text-[#b8aa97]">Memuat daftar file .cs...</p>
         <div v-else class="space-y-2.5">
           <div class="flex flex-col sm:flex-row gap-2">
-            <select v-model="skuaLibFolder" class="field-input py-1.5 text-xs sm:w-56">
-              <option v-for="fld in skuaLibFolders" :key="fld.name" :value="fld.name">
+            <select v-model="akiwekLibFolder" class="field-input py-1.5 text-xs sm:w-56">
+              <option v-for="fld in akiwekLibFolders" :key="fld.name" :value="fld.name">
                 {{ fld.name }} ({{ fld.count }})
               </option>
             </select>
             <div class="relative flex-1">
               <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#b8aa97] pointer-events-none" />
-              <input v-model="skuaLibSearch" type="text" class="field-input pl-8 py-1.5 text-xs" placeholder="Cari file .cs di Library..." />
+              <input v-model="akiwekLibSearch" type="text" class="field-input pl-8 py-1.5 text-xs" placeholder="Cari file .cs di Library..." />
             </div>
           </div>
           <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 max-h-64 overflow-auto pr-1">
-            <div v-for="f in filteredSkuaLibFiles" :key="f.path" class="flex items-center justify-between gap-2 rounded border border-[#5d4c32]/70 bg-black/40 p-2 text-xs">
+            <div v-for="f in filteredAkiwekLibFiles" :key="f.path" class="flex items-center justify-between gap-2 rounded border border-[#5d4c32]/70 bg-black/40 p-2 text-xs">
               <div class="min-w-0">
                 <div class="font-mono text-[#f1eadb] truncate">{{ f.path }}</div>
                 <div class="text-[10px] text-[#b8aa97]">{{ Math.max(1, Math.round((f.size || 0) / 1024)) }} KB</div>
               </div>
               <div class="flex items-center gap-1 shrink-0">
-                <button type="button" class="btn-outline px-2 py-1 text-[10px]" @click="importFromSkuaLib(f)">Pakai</button>
-                <button type="button" class="text-red-400 hover:text-red-300 px-1" title="Hapus file" @click="deleteFromSkuaLib(f)">
+                <button type="button" class="btn-outline px-2 py-1 text-[10px]" @click="importFromAkiwekLib(f)">Pakai</button>
+                <button type="button" class="text-red-400 hover:text-red-300 px-1" title="Hapus file" @click="deleteFromAkiwekLib(f)">
                   <Trash2 class="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -975,11 +975,11 @@ async function createDailyQueueScript() {
                           </span>
                           <span
                             class="rounded border px-1.5 py-0.5"
-                            :class="sc.source_format === 'skua-cs' ? 'border-emerald-600/60 bg-emerald-950/60 text-emerald-300 font-semibold' : 'border-[#5d4c32] bg-black/40 text-[#f9db85]'"
+                            :class="sc.source_format === 'akiwek-cs' ? 'border-emerald-600/60 bg-emerald-950/60 text-emerald-300 font-semibold' : 'border-[#5d4c32] bg-black/40 text-[#f9db85]'"
                           >
-                            {{ sc.source_format === 'skua-cs' ? 'SKUA .CS' : sc.source_format }}
+                            {{ sc.source_format === 'akiwek-cs' ? 'AKIWEK .CS' : sc.source_format }}
                           </span>
-                          <span v-if="sc.source_format !== 'skua-cs'">{{ sc.command_count }} step</span>
+                          <span v-if="sc.source_format !== 'akiwek-cs'">{{ sc.command_count }} step</span>
                         </div>
                       </div>
                       <button
@@ -1019,9 +1019,9 @@ async function createDailyQueueScript() {
                       </span>
                       <span
                         class="rounded border px-1.5 py-0.5"
-                        :class="sc.source_format === 'skua-cs' ? 'border-emerald-600/60 bg-emerald-950/60 text-emerald-300 font-semibold' : 'border-[#5d4c32] bg-black/40 text-[#f9db85]'"
+                        :class="sc.source_format === 'akiwek-cs' ? 'border-emerald-600/60 bg-emerald-950/60 text-emerald-300 font-semibold' : 'border-[#5d4c32] bg-black/40 text-[#f9db85]'"
                       >
-                        {{ sc.source_format === 'skua-cs' ? 'SKUA .CS' : sc.source_format }}
+                        {{ sc.source_format === 'akiwek-cs' ? 'AKIWEK .CS' : sc.source_format }}
                       </span>
                       <span>{{ sc.command_count }} step</span>
                     </div>
@@ -1120,8 +1120,8 @@ async function createDailyQueueScript() {
             <div v-if="scriptAudit" class="rounded border p-3 text-xs space-y-2" :class="scriptAudit.ok ? 'border-emerald-700/70 bg-emerald-950/30' : 'border-red-700/70 bg-red-950/40'">
               <div class="font-semibold" :class="scriptAudit.ok ? 'text-emerald-300' : 'text-red-300'">
                 {{ scriptAudit.ok
-                  ? (scriptAudit.source_format === 'skua-cs'
-                    ? `Compile Sukses (Skua C# • Main: ${scriptAudit.mainType || 'ScriptMain'} • ${scriptAudit.includes?.length || 0} include • ${scriptAudit.options?.length || 0} opsi)`
+                  ? (scriptAudit.source_format === 'akiwek-cs'
+                    ? `Compile Sukses (Akiwek C# • Main: ${scriptAudit.mainType || 'ScriptMain'} • ${scriptAudit.includes?.length || 0} include • ${scriptAudit.options?.length || 0} opsi)`
                     : `Lolos Pemeriksaan (${scriptAudit.format} • ${scriptAudit.command_count} step)`)
                   : (scriptAudit.reason || 'Script memiliki masalah:') }}
               </div>

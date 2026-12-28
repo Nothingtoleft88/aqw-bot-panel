@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>com.aqwbot.panel</ApplicationId>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+
+    <!-- Package all ABIs or mobile ABIs safely; keep trimming off so community C# Akiwek scripts have full BCL APIs -->
+    <RuntimeIdentifiers>android-arm64;android-arm;android-x64</RuntimeIdentifiers>
+    <PublishTrimmed>false</PublishTrimmed>
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <AndroidLinkMode>None</AndroidLinkMode>
+    <AndroidUseAssemblyStore>false</AndroidUseAssemblyStore>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+
+    <!-- Reuse our exact existing AndroidManifest, Java UI/Services, resources, and built web/seed assets -->
+    <AndroidManifest>..\..\..\android\AndroidManifest.xml</AndroidManifest>
+    <UseMaui>false</UseMaui>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Mono.Android.Export" />
+    <ProjectReference Include="..\Akiwek.Core\Akiwek.Core.csproj" />
+    <ProjectReference Include="..\AkiwekRunner.Core\AkiwekRunner.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AndroidJavaSource Include="..\..\..\android\src\**\*.java" />
+    <AndroidResource Include="..\..\..\android\res\**\*" Link="Resources\%(RecursiveDir)%(Filename)%(Extension)" />
+    <AndroidAsset Include="..\..\..\android\assets\**\*" Link="Assets\%(RecursiveDir)%(Filename)%(Extension)" />
+    <AndroidAsset Include="..\..\..\docs\akiwek-scripts\Scripts\**\*.cs" Link="Assets\akiwek\Scripts\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

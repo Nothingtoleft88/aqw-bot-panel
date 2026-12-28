@@ -151,7 +151,7 @@ const uploadedFileRaw = ref('')
 const uploadedInfo = ref(null)
 const uploadError = ref('')
 const checkingFile = ref(false)
-const formSkuaOptions = ref({})
+const formAkiwekOptions = ref({})
 
 // Class fetch state
 const fetchedClasses = ref(null)
@@ -198,7 +198,7 @@ const availableStorySagas = computed(() => {
   const counts = new Map()
   for (const s of scripts.value) {
     if ((s.category || 'Custom') !== 'Story') continue
-    const sg = s.saga || s.skua_meta?.saga || 'Side Stories & Zone'
+    const sg = s.saga || s.akiwek_meta?.saga || 'Side Stories & Zone'
     counts.set(sg, (counts.get(sg) || 0) + 1)
   }
   const ordered = storySagas.value.filter((sg) => counts.has(sg))
@@ -216,7 +216,7 @@ const filteredScripts = computed(() => {
   const q = scriptSearch.value.trim().toLowerCase()
   return scripts.value.filter((s) => {
     const cat = s.category || 'Custom'
-    const saga = s.saga || s.skua_meta?.saga || ''
+    const saga = s.saga || s.akiwek_meta?.saga || ''
     const matchCat = scriptCategory.value === 'Semua' || cat === scriptCategory.value
     const matchSaga = scriptCategory.value !== 'Story' || scriptSaga.value === 'Semua Saga' || saga === scriptSaga.value
     const matchQ =
@@ -542,8 +542,8 @@ function syncFormFromBot(b) {
   } catch {
     formTaskQueue.value = []
   }
-  if (b.skua_options && typeof b.skua_options === 'object') {
-    formSkuaOptions.value = { ...b.skua_options }
+  if (b.akiwek_options && typeof b.akiwek_options === 'object') {
+    formAkiwekOptions.value = { ...b.akiwek_options }
   }
   if (!newQueueScriptId.value && scripts.value.length > 0) newQueueScriptId.value = scripts.value[0].id
   if (scripts.value.length === 0) scriptMode.value = 'file'
@@ -1103,19 +1103,19 @@ async function loadInventory(askWorker = false) {
   }
 }
 
-const activeSkuaOptionDefs = computed(() => {
+const activeAkiwekOptionDefs = computed(() => {
   if (scriptMode.value === 'file') {
     return Array.isArray(uploadAudit.value?.options) ? uploadAudit.value.options : []
   }
   const sc = scripts.value.find((s) => s.id === formScriptId.value)
-  return Array.isArray(sc?.skua_meta?.options) ? sc.skua_meta.options : []
+  return Array.isArray(sc?.akiwek_meta?.options) ? sc.akiwek_meta.options : []
 })
 
-watch(activeSkuaOptionDefs, (defs) => {
+watch(activeAkiwekOptionDefs, (defs) => {
   for (const opt of defs || []) {
-    if (formSkuaOptions.value[opt.Name ?? opt.name] === undefined) {
+    if (formAkiwekOptions.value[opt.Name ?? opt.name] === undefined) {
       const k = opt.Name ?? opt.name
-      if (k) formSkuaOptions.value[k] = opt.DefaultValue ?? opt.default ?? ''
+      if (k) formAkiwekOptions.value[k] = opt.DefaultValue ?? opt.default ?? ''
     }
   }
 }, { immediate: true })
@@ -1297,7 +1297,7 @@ async function start(options = {}) {
       resume_from_checkpoint: formResumeCheckpoint.value,
       resume_checkpoint_idx: Number(options?.resume_checkpoint_idx || 0),
       start_stage_label: options?.start_stage_label ?? formStartStageLabel.value,
-      skua_options: formSkuaOptions.value || {},
+      akiwek_options: formAkiwekOptions.value || {},
     }
     if (scriptMode.value === 'file') {
       body.inline_raw_content = uploadedFileRaw.value
@@ -1711,7 +1711,7 @@ onBeforeUnmount(closePage)
                       {{ sc.saga || sc.category || 'Custom' }}
                     </span>
                     <span
-                      v-if="sc.source_format === 'skua-cs'"
+                      v-if="sc.source_format === 'akiwek-cs'"
                       class="shrink-0 rounded border border-emerald-600/60 bg-emerald-950/60 px-1 py-0.5 text-[9px] font-semibold text-emerald-300"
                     >
                       .CS
@@ -1719,7 +1719,7 @@ onBeforeUnmount(closePage)
                     <span class="font-medium truncate">{{ sc.name }}</span>
                   </span>
                   <span class="shrink-0 inline-flex items-center gap-1.5 text-[11px] text-[#b8aa97]">
-                    <span>{{ sc.source_format === 'skua-cs' ? 'Skua C#' : `${sc.command_count} command` }}</span>
+                    <span>{{ sc.source_format === 'akiwek-cs' ? 'Akiwek C#' : `${sc.command_count} command` }}</span>
                     <Check v-if="formScriptId === sc.id" class="h-3.5 w-3.5 text-[#e6b333]" />
                   </span>
                 </button>
@@ -1758,7 +1758,7 @@ onBeforeUnmount(closePage)
                 <template v-else-if="uploadedInfo">
                   <div class="flex items-center gap-2 text-xs text-emerald-300 font-semibold">
                     <FileCode class="h-4 w-4" />
-                    <span>{{ uploadedFileName }} ({{ uploadedFileSize }} KB • {{ uploadedInfo.source_format === 'skua-cs' ? 'Skua C#' : `${uploadedInfo.command_count} command` }})</span>
+                    <span>{{ uploadedFileName }} ({{ uploadedFileSize }} KB • {{ uploadedInfo.source_format === 'akiwek-cs' ? 'Akiwek C#' : `${uploadedInfo.command_count} command` }})</span>
                   </div>
                   <button
                     type="button"
@@ -1770,7 +1770,7 @@ onBeforeUnmount(closePage)
                 </template>
                 <template v-else>
                   <p class="text-xs font-medium text-[#f1eadb]">Klik untuk pilih file, atau seret ke sini</p>
-                  <p class="text-[11px] text-[#b8aa97]">.gbot, .json, atau .cs (Skua), maks. 4 MB.</p>
+                  <p class="text-[11px] text-[#b8aa97]">.gbot, .json, atau .cs (Akiwek), maks. 4 MB.</p>
                 </template>
               </div>
               <p v-if="uploadError" class="rounded border border-red-700/70 bg-red-950/60 px-3 py-2 text-xs text-red-200 space-y-1">
@@ -1787,15 +1787,15 @@ onBeforeUnmount(closePage)
               </p>
             </div>
 
-            <!-- Dynamic Skua C# Script Options -->
-            <div v-if="activeSkuaOptionDefs.length > 0" class="mt-3 rounded border border-emerald-700/50 bg-emerald-950/20 p-3 space-y-2">
-              <div class="text-xs font-semibold text-emerald-300">Opsi Script Skua (.cs)</div>
+            <!-- Dynamic Akiwek C# Script Options -->
+            <div v-if="activeAkiwekOptionDefs.length > 0" class="mt-3 rounded border border-emerald-700/50 bg-emerald-950/20 p-3 space-y-2">
+              <div class="text-xs font-semibold text-emerald-300">Opsi Script Akiwek (.cs)</div>
               <div class="grid gap-2 sm:grid-cols-2">
-                <div v-for="opt in activeSkuaOptionDefs" :key="(opt.Group || opt.group || 'Options') + ':' + (opt.Name || opt.name)" class="flex flex-col gap-1 text-xs">
+                <div v-for="opt in activeAkiwekOptionDefs" :key="(opt.Group || opt.group || 'Options') + ':' + (opt.Name || opt.name)" class="flex flex-col gap-1 text-xs">
                   <label class="text-[#f1eadb] font-medium">{{ opt.DisplayName || opt.displayName || opt.Name || opt.name }}</label>
                   <select
                     v-if="(opt.Type || opt.type) === 'enum'"
-                    v-model="formSkuaOptions[opt.Name || opt.name]"
+                    v-model="formAkiwekOptions[opt.Name || opt.name]"
                     class="field-input py-1 text-xs"
                   >
                     <option v-for="ev in (opt.EnumValues || opt.enumValues || [])" :key="ev" :value="ev">{{ ev }}</option>
@@ -1803,15 +1803,15 @@ onBeforeUnmount(closePage)
                   <label v-else-if="(opt.Type || opt.type) === 'bool'" class="flex items-center gap-2 text-[#b8aa97]">
                     <input
                       type="checkbox"
-                      :checked="String(formSkuaOptions[opt.Name || opt.name]) === 'true' || formSkuaOptions[opt.Name || opt.name] === true"
+                      :checked="String(formAkiwekOptions[opt.Name || opt.name]) === 'true' || formAkiwekOptions[opt.Name || opt.name] === true"
                       class="accent-[#e6b333]"
-                      @change="formSkuaOptions[opt.Name || opt.name] = $event.target.checked ? 'true' : 'false'"
+                      @change="formAkiwekOptions[opt.Name || opt.name] = $event.target.checked ? 'true' : 'false'"
                     />
                     <span>{{ opt.Description || opt.description || 'Aktifkan' }}</span>
                   </label>
                   <input
                     v-else
-                    v-model="formSkuaOptions[opt.Name || opt.name]"
+                    v-model="formAkiwekOptions[opt.Name || opt.name]"
                     :type="(opt.Type || opt.type) === 'int' ? 'number' : 'text'"
                     class="field-input py-1 text-xs"
                     :placeholder="opt.Description || opt.description || ''"

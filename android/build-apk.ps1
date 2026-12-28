@@ -32,18 +32,18 @@ $wwwDir = Join-Path $androidDir 'assets\www'
 if (Test-Path $wwwDir) { Remove-Item -Recurse -Force $wwwDir }
 Copy-Item -Recurse -Force (Join-Path $root 'dist') $wwwDir
 
-Write-Host '[3/5] Compiling Java, Skua.Core, SkuaRunner (Roslyn) & .NET CoreCLR Android APK...'
-$csproj = Join-Path $root 'skua-runner\src\SkuaRunner.Android\SkuaRunner.Android.csproj'
+Write-Host '[3/5] Compiling Java, Akiwek.Core, AkiwekRunner (Roslyn) & .NET CoreCLR Android APK...'
+$csproj = Join-Path $root 'akiwek-runner\src\AkiwekRunner.Android\AkiwekRunner.Android.csproj'
 & dotnet build $csproj -c Release -t:PackageForAndroid `
   "-p:AndroidSdkDirectory=$sdk" `
   "-p:JavaSdkDirectory=$jdk21" `
   '-p:AndroidCreatePackagePerAbi=false'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$binRelease = Join-Path $root 'skua-runner\src\SkuaRunner.Android\bin\Release\net11.0-android'
+$binRelease = Join-Path $root 'akiwek-runner\src\AkiwekRunner.Android\bin\Release\net11.0-android'
 $unsignedApk = Get-ChildItem -Path $binRelease -Filter '*Unsigned*.apk' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
 if (-not $unsignedApk) {
-  $unsignedApk = Get-ChildItem -Path (Join-Path $root 'skua-runner\src\SkuaRunner.Android\obj\Release\net11.0-android\android\bin') -Filter '*.apk' | Select-Object -First 1 -ExpandProperty FullName
+  $unsignedApk = Get-ChildItem -Path (Join-Path $root 'akiwek-runner\src\AkiwekRunner.Android\obj\Release\net11.0-android\android\bin') -Filter '*.apk' | Select-Object -First 1 -ExpandProperty FullName
 }
 if (-not $unsignedApk -or -not (Test-Path $unsignedApk)) { throw 'Unsigned APK output dari .NET Android tidak ditemukan.' }
 
@@ -95,7 +95,7 @@ try {
     'assets/' + $_.FullName.Substring($assetsRoot.Length + 1).Replace([char]92, [char]47)
   })
   foreach ($required in @('assets/www/index.html', 'assets/seed/scripts.json', 'assets/seed/servers.json',
-      'assets/seed/factions.json', 'assets/seed/categories.json', 'assets/vibeskua/Scripts/CoreBots.cs') + $expectedAssets) {
+      'assets/seed/factions.json', 'assets/seed/categories.json', 'assets/akiwek/Scripts/CoreBots.cs') + $expectedAssets) {
     if ($entries -cnotcontains $required) { throw "Missing APK entry: $required" }
   }
 } finally { $signed.Dispose() }

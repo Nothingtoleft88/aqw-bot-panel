@@ -204,8 +204,8 @@ public final class LocalHttpServer {
             try {
                 PanelHttpRequest req = PanelHttpRequest.read(in);
                 if (req == null || !running) return;
-                if (req.path.startsWith("/internal/skua/")) {
-                    handleSkuaBridgeRequest(req, out);
+                if (req.path.startsWith("/internal/akiwek/")) {
+                    handleAkiwekBridgeRequest(req, out);
                 } else if (req.path.startsWith("/api/")) {
                     if ("GET".equals(req.method) && req.path.matches("/api/bots/\\d+/stream")) {
                         JSONObject user = authenticate(req);
@@ -753,12 +753,12 @@ public final class LocalHttpServer {
             Long cid = b.has("character_id") ? positiveId(b, "character_id") : positiveId(bot, "character_id");
             JSONArray cmds = new JSONArray();
             String sName = "";
-            boolean isSkua = false;
+            boolean isAkiwek = false;
             if (!b.optString("inline_raw_content", "").isEmpty()) {
                 String rawIn = b.optString("inline_raw_content");
                 String fn = b.optString("inline_filename", "Uploaded");
-                if (isSkuaSource(rawIn, fn)) {
-                    isSkua = true;
+                if (isAkiwekSource(rawIn, fn)) {
+                    isAkiwek = true;
                     sName = fn;
                 } else {
                     try {
@@ -769,7 +769,7 @@ public final class LocalHttpServer {
             } else if (sid != null) {
                 JSONObject sc = getScriptById(userId, sid);
                 if (sc != null) {
-                    isSkua = "skua-cs".equals(sc.optString("source_format"));
+                    isAkiwek = "akiwek-cs".equals(sc.optString("source_format"));
                     cmds = sc.optJSONArray("commands");
                     sName = sc.optString("name");
                 }
@@ -795,10 +795,10 @@ public final class LocalHttpServer {
                 b.optString("stop_item", bot.optString("stop_item", "")),
                 b.optInt("stop_qty", bot.optInt("stop_qty", 1)), lvl
             );
-            if (isSkua) {
+            if (isAkiwek) {
                 JSONArray next = new JSONArray().put(new JSONObject()
-                    .put("id", "skua_cs").put("label", "Skua C# (.cs)").put("status", "ok")
-                    .put("detail", "Dieksekusi oleh SkuaRunner CoreCLR"));
+                    .put("id", "akiwek_cs").put("label", "Akiwek C# (.cs)").put("status", "ok")
+                    .put("detail", "Dieksekusi oleh AkiwekRunner CoreCLR"));
                 for (int i = 0; i < checks.length(); i++) next.put(checks.get(i));
                 checks = next;
             }
@@ -938,13 +938,13 @@ public final class LocalHttpServer {
             return;
         }
         if ("GET".equals(m) && "/api/scripts/library".equals(p)) {
-            sendJson(out, 200, new JSONObject().put("files", listSkuaLibrary()));
+            sendJson(out, 200, new JSONObject().put("files", listAkiwekLibrary()));
             return;
         }
         if ("POST".equals(m) && "/api/scripts/library".equals(p)) {
             JSONObject b = parseJson(req.body);
             try {
-                JSONObject saved = saveSkuaLibraryFile(b.optString("path", b.optString("filename", "")), b.optString("content", ""));
+                JSONObject saved = saveAkiwekLibraryFile(b.optString("path", b.optString("filename", "")), b.optString("content", ""));
                 sendJson(out, 201, new JSONObject().put("ok", true).put("file", saved));
             } catch (Exception e) {
                 sendJson(out, 400, new JSONObject().put("error", e.getMessage()));
@@ -953,17 +953,17 @@ public final class LocalHttpServer {
         }
         if ("DELETE".equals(m) && "/api/scripts/library".equals(p)) {
             String targetPath = req.query.containsKey("path") ? req.query.get("path") : parseJson(req.body).optString("path", "");
-            sendJson(out, 200, new JSONObject().put("ok", deleteSkuaLibraryFile(targetPath)));
+            sendJson(out, 200, new JSONObject().put("ok", deleteAkiwekLibraryFile(targetPath)));
             return;
         }
         if ("POST".equals(m) && "/api/scripts/library/import".equals(p)) {
             try {
                 JSONObject b = parseJson(req.body);
-                String rel = sanitizeSkuaRelPath(b.optString("path", ""));
-                java.io.File f = new java.io.File(db.getSkuaScriptsDir(), rel);
+                String rel = sanitizeAkiwekRelPath(b.optString("path", ""));
+                java.io.File f = new java.io.File(db.getAkiwekScriptsDir(), rel);
                 if (!f.exists()) { sendJson(out, 404, new JSONObject().put("error", "File .cs tidak ditemukan.")); return; }
                 String content = readUtf8File(f);
-                String checkRaw = SkuaNativeBridge.checkScript(db.getSkuaScriptsDir().getAbsolutePath(), f.getName(), content, db.getSkuaCacheDir().getAbsolutePath());
+                String checkRaw = AkiwekNativeBridge.checkScript(db.getAkiwekScriptsDir().getAbsolutePath(), f.getName(), content, db.getAkiwekCacheDir().getAbsolutePath());
                 JSONObject check = new JSONObject(checkRaw);
                 sendJson(out, 200, new JSONObject()
                     .put("filename", f.getName())
@@ -986,8 +986,8 @@ public final class LocalHttpServer {
             JSONObject b = parseJson(req.body);
             String raw = b.optString("raw_content", "");
             String fn = b.optString("filename", "script.gbot");
-            if (isSkuaSource(raw, fn)) {
-                String resJson = SkuaNativeBridge.checkScript(db.getSkuaScriptsDir().getAbsolutePath(), fn.endsWith(".cs") ? fn : (fn + ".cs"), raw, db.getSkuaCacheDir().getAbsolutePath());
+            if (isAkiwekSource(raw, fn)) {
+                String resJson = AkiwekNativeBridge.checkScript(db.getAkiwekScriptsDir().getAbsolutePath(), fn.endsWith(".cs") ? fn : (fn + ".cs"), raw, db.getAkiwekCacheDir().getAbsolutePath());
                 JSONObject rep = new JSONObject(resJson);
                 boolean ok = rep.optBoolean("ok", false);
                 rep.put("rejected", !ok);
@@ -1016,19 +1016,19 @@ public final class LocalHttpServer {
                 try {
                     String nm = b.optString("name", cur.optString("name")).trim();
                     String raw = b.has("raw_content") ? b.optString("raw_content") : cur.optString("raw_content");
-                    boolean isSkua = "skua-cs".equals(b.optString("source_format")) || "skua-cs".equals(cur.optString("source_format")) || isSkuaSource(raw, nm + ".gbot");
+                    boolean isAkiwek = "akiwek-cs".equals(b.optString("source_format")) || "akiwek-cs".equals(cur.optString("source_format")) || isAkiwekSource(raw, nm + ".gbot");
                     ContentValues cv = new ContentValues();
                     cv.put("name", nm);
                     cv.put("description", b.optString("description", cur.optString("description")).trim());
                     cv.put("category", b.optString("category", cur.optString("category")).trim());
                     cv.put("raw_content", raw);
-                    if (isSkua) {
-                        JSONObject rep = new JSONObject(SkuaNativeBridge.checkScript(db.getSkuaScriptsDir().getAbsolutePath(), nm + ".cs", raw, db.getSkuaCacheDir().getAbsolutePath()));
-                        if (!rep.optBoolean("ok", false)) { sendJson(out, 400, new JSONObject().put("error", rep.optString("reason", "Kompilasi C# Skua gagal."))); return; }
-                        cv.put("source_format", "skua-cs");
+                    if (isAkiwek) {
+                        JSONObject rep = new JSONObject(AkiwekNativeBridge.checkScript(db.getAkiwekScriptsDir().getAbsolutePath(), nm + ".cs", raw, db.getAkiwekCacheDir().getAbsolutePath()));
+                        if (!rep.optBoolean("ok", false)) { sendJson(out, 400, new JSONObject().put("error", rep.optString("reason", "Kompilasi C# Akiwek gagal."))); return; }
+                        cv.put("source_format", "akiwek-cs");
                         cv.put("commands_json", "[]");
                         cv.put("command_count", 1);
-                        cv.put("skua_meta_json", new JSONObject()
+                        cv.put("akiwek_meta_json", new JSONObject()
                             .put("mainType", rep.opt("mainType"))
                             .put("includes", rep.optJSONArray("includes"))
                             .put("options", rep.optJSONArray("options"))
@@ -1038,7 +1038,7 @@ public final class LocalHttpServer {
                         cv.put("source_format", ps.format);
                         cv.put("commands_json", ps.commands.toString());
                         cv.put("command_count", ps.commands.length());
-                        cv.put("skua_meta_json", "{}");
+                        cv.put("akiwek_meta_json", "{}");
                     }
                     cv.put("updated_at", PanelDb.nowIso());
                     db.getWritableDatabase().update("scripts", cv, "id = ? AND user_id = ?", new String[]{String.valueOf(sid), String.valueOf(userId)});
@@ -1069,13 +1069,13 @@ public final class LocalHttpServer {
                 cv.put("user_id", userId); cv.put("name", nm); cv.put("category", cat);
                 cv.put("description", desc); cv.put("raw_content", raw);
                 cv.put("created_at", now); cv.put("updated_at", now);
-                if ("skua-cs".equals(b.optString("source_format")) || isSkuaSource(raw, b.optString("filename", nm + ".gbot"))) {
-                    JSONObject rep = new JSONObject(SkuaNativeBridge.checkScript(db.getSkuaScriptsDir().getAbsolutePath(), b.optString("filename", nm + ".cs"), raw, db.getSkuaCacheDir().getAbsolutePath()));
-                    if (!rep.optBoolean("ok", false)) { sendJson(out, 400, new JSONObject().put("error", rep.optString("reason", "Kompilasi C# Skua gagal."))); return; }
-                    cv.put("source_format", "skua-cs");
+                if ("akiwek-cs".equals(b.optString("source_format")) || isAkiwekSource(raw, b.optString("filename", nm + ".gbot"))) {
+                    JSONObject rep = new JSONObject(AkiwekNativeBridge.checkScript(db.getAkiwekScriptsDir().getAbsolutePath(), b.optString("filename", nm + ".cs"), raw, db.getAkiwekCacheDir().getAbsolutePath()));
+                    if (!rep.optBoolean("ok", false)) { sendJson(out, 400, new JSONObject().put("error", rep.optString("reason", "Kompilasi C# Akiwek gagal."))); return; }
+                    cv.put("source_format", "akiwek-cs");
                     cv.put("commands_json", "[]");
                     cv.put("command_count", 1);
-                    cv.put("skua_meta_json", new JSONObject()
+                    cv.put("akiwek_meta_json", new JSONObject()
                         .put("mainType", rep.opt("mainType"))
                         .put("includes", rep.optJSONArray("includes"))
                         .put("options", rep.optJSONArray("options"))
@@ -1084,7 +1084,7 @@ public final class LocalHttpServer {
                     GbotParser.ParsedScript ps = GbotParser.parse(raw);
                     cv.put("source_format", ps.format);
                     cv.put("commands_json", ps.commands.toString()); cv.put("command_count", ps.commands.length());
-                    cv.put("skua_meta_json", "{}");
+                    cv.put("akiwek_meta_json", "{}");
                 }
                 long id = db.getWritableDatabase().insert("scripts", null, cv);
                 sendJson(out, 201, new JSONObject().put("script", getScriptById(userId, id)));
@@ -1281,16 +1281,16 @@ public final class LocalHttpServer {
         String scriptName;
         String scriptCat = "";
         String sourceFormat = "simple-json";
-        String skuaRawContent = "";
+        String akiwekRawContent = "";
         Long scriptId = positiveId(opts.has("script_id") ? opts : bot, "script_id");
         if (!opts.optString("inline_raw_content", "").isEmpty()) {
             String rawInline = opts.optString("inline_raw_content");
             String inlineFn = opts.optString("inline_filename", "Uploaded.gbot");
-            if (isSkuaSource(rawInline, inlineFn)) {
-                JSONObject rep = new JSONObject(SkuaNativeBridge.checkScript(db.getSkuaScriptsDir().getAbsolutePath(), inlineFn.endsWith(".cs") ? inlineFn : (inlineFn + ".cs"), rawInline, db.getSkuaCacheDir().getAbsolutePath()));
-                if (!rep.optBoolean("ok", false)) throw new Exception(rep.optString("reason", "Kompilasi C# Skua gagal."));
-                sourceFormat = "skua-cs";
-                skuaRawContent = rawInline;
+            if (isAkiwekSource(rawInline, inlineFn)) {
+                JSONObject rep = new JSONObject(AkiwekNativeBridge.checkScript(db.getAkiwekScriptsDir().getAbsolutePath(), inlineFn.endsWith(".cs") ? inlineFn : (inlineFn + ".cs"), rawInline, db.getAkiwekCacheDir().getAbsolutePath()));
+                if (!rep.optBoolean("ok", false)) throw new Exception(rep.optString("reason", "Kompilasi C# Akiwek gagal."));
+                sourceFormat = "akiwek-cs";
+                akiwekRawContent = rawInline;
                 scriptName = inlineFn.replaceAll("(?i)\\.cs$", "");
                 scriptId = null;
             } else {
@@ -1305,17 +1305,17 @@ public final class LocalHttpServer {
             scriptName = sc.optString("name");
             scriptCat = sc.optString("category");
             sourceFormat = sc.optString("source_format", "simple-json");
-            if ("skua-cs".equals(sourceFormat)) {
-                skuaRawContent = sc.optString("raw_content", "");
+            if ("akiwek-cs".equals(sourceFormat)) {
+                akiwekRawContent = sc.optString("raw_content", "");
             } else {
                 commands = GbotParser.restoreFarmScopes(sc.optJSONArray("commands"), sc.optString("raw_content", ""));
             }
         } else {
             throw new Exception("Pilih script dulu.");
         }
-        String skuaOptionsJson = opts.optJSONObject("skua_options") != null
-            ? opts.optJSONObject("skua_options").toString()
-            : bot.optString("skua_options_json", "{}");
+        String akiwekOptionsJson = opts.optJSONObject("akiwek_options") != null
+            ? opts.optJSONObject("akiwek_options").toString()
+            : bot.optString("akiwek_options_json", "{}");
 
         if (!running) throw new PanelHttpRequest.Invalid(503, "Engine sedang berhenti.");
         boolean forceLoop = "Reputation".equals(scriptCat) || "Class".equals(scriptCat);
@@ -1343,7 +1343,7 @@ public final class LocalHttpServer {
         bv.put("target_level", Math.min(100, Math.max(0, opts.optInt("target_level", bot.optInt("target_level", 0)))));
         bv.put("stop_on_target_level", opts.optBoolean("stop_on_target_level", bot.optBoolean("stop_on_target_level", false)) ? 1 : 0);
         bv.put("resume_from_checkpoint", opts.optBoolean("resume_from_checkpoint", bot.optBoolean("resume_from_checkpoint", true)) ? 1 : 0);
-        bv.put("skua_options_json", skuaOptionsJson);
+        bv.put("akiwek_options_json", akiwekOptionsJson);
         bv.put("updated_at", now);
         ContentValues rv = new ContentValues();
         rv.put("bot_id", botId); rv.put("script_name", scriptName);
@@ -1363,8 +1363,8 @@ public final class LocalHttpServer {
         updatedBot.put("resume_checkpoint_idx", Math.max(0, opts.optInt("resume_checkpoint_idx", 0)));
         updatedBot.put("start_stage_label", opts.optString("start_stage_label", ""));
         updatedBot.put("source_format", sourceFormat);
-        updatedBot.put("skua_raw_content", skuaRawContent);
-        updatedBot.put("skua_options_json", skuaOptionsJson);
+        updatedBot.put("akiwek_raw_content", akiwekRawContent);
+        updatedBot.put("akiwek_options_json", akiwekOptionsJson);
         BotSession[] owner = new BotSession[1];
         BotSession session = new BotSession(db, updatedBot, runId, scriptName, scriptCat, commands, resolvedUser, resolvedPass, () -> {
             sessions.remove(botId, owner[0]);
@@ -1710,13 +1710,13 @@ public final class LocalHttpServer {
         }
     }
 
-    private static boolean isSkuaSource(String raw, String filename) {
+    private static boolean isAkiwekSource(String raw, String filename) {
         if (filename != null && filename.trim().toLowerCase(Locale.ROOT).endsWith(".cs")) return true;
         if (raw == null) return false;
-        return raw.contains("//cs_include") || raw.contains("using Skua.Core") || raw.contains("ScriptMain(IScriptInterface");
+        return raw.contains("//cs_include") || raw.contains("using Akiwek.Core") || raw.contains("ScriptMain(IScriptInterface");
     }
 
-    private static String sanitizeSkuaRelPath(String raw) throws Exception {
+    private static String sanitizeAkiwekRelPath(String raw) throws Exception {
         String p = String.valueOf(raw).trim().replace('\\', '/');
         if (p.toLowerCase(Locale.ROOT).startsWith("scripts/")) p = p.substring(8);
         String[] parts = p.split("/");
@@ -1728,25 +1728,25 @@ public final class LocalHttpServer {
         }
         if (clean.isEmpty() || p.startsWith("/")) throw new Exception("Path library C# tidak valid.");
         String joined = String.join("/", clean);
-        if (!joined.toLowerCase(Locale.ROOT).endsWith(".cs")) throw new Exception("File library Skua harus .cs");
+        if (!joined.toLowerCase(Locale.ROOT).endsWith(".cs")) throw new Exception("File library Akiwek harus .cs");
         return joined;
     }
 
-    private JSONArray listSkuaLibrary() {
+    private JSONArray listAkiwekLibrary() {
         JSONArray out = new JSONArray();
-        java.io.File root = db.getSkuaScriptsDir();
-        walkSkuaDir(root, "", out);
+        java.io.File root = db.getAkiwekScriptsDir();
+        walkAkiwekDir(root, "", out);
         return out;
     }
 
-    private static void walkSkuaDir(java.io.File dir, String prefix, JSONArray out) {
+    private static void walkAkiwekDir(java.io.File dir, String prefix, JSONArray out) {
         java.io.File[] children = dir.listFiles();
         if (children == null) return;
         java.util.Arrays.sort(children, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         for (java.io.File f : children) {
             if (f.getName().startsWith(".")) continue;
             String rel = prefix.isEmpty() ? f.getName() : (prefix + "/" + f.getName());
-            if (f.isDirectory()) walkSkuaDir(f, rel, out);
+            if (f.isDirectory()) walkAkiwekDir(f, rel, out);
             else if (f.getName().toLowerCase(Locale.ROOT).endsWith(".cs")) {
                 try {
                     out.put(new JSONObject().put("path", "Scripts/" + rel).put("rel_path", rel).put("size", f.length()));
@@ -1755,9 +1755,9 @@ public final class LocalHttpServer {
         }
     }
 
-    private JSONObject saveSkuaLibraryFile(String rawRel, String content) throws Exception {
-        String clean = sanitizeSkuaRelPath(rawRel);
-        java.io.File root = db.getSkuaScriptsDir();
+    private JSONObject saveAkiwekLibraryFile(String rawRel, String content) throws Exception {
+        String clean = sanitizeAkiwekRelPath(rawRel);
+        java.io.File root = db.getAkiwekScriptsDir();
         java.io.File dest = new java.io.File(root, clean);
         if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
         try (java.io.FileOutputStream fos = new java.io.FileOutputStream(dest)) {
@@ -1766,10 +1766,10 @@ public final class LocalHttpServer {
         return new JSONObject().put("path", "Scripts/" + clean).put("rel_path", clean).put("size", dest.length());
     }
 
-    private boolean deleteSkuaLibraryFile(String rawRel) {
+    private boolean deleteAkiwekLibraryFile(String rawRel) {
         try {
-            String clean = sanitizeSkuaRelPath(rawRel);
-            java.io.File dest = new java.io.File(db.getSkuaScriptsDir(), clean);
+            String clean = sanitizeAkiwekRelPath(rawRel);
+            java.io.File dest = new java.io.File(db.getAkiwekScriptsDir(), clean);
             return dest.exists() && dest.delete();
         } catch (Exception e) { return false; }
     }
@@ -1784,39 +1784,39 @@ public final class LocalHttpServer {
         return new String(bos.toByteArray(), StandardCharsets.UTF_8);
     }
 
-    private void handleSkuaBridgeRequest(PanelHttpRequest req, OutputStream out) throws Exception {
-        // /internal/skua/<sessionId>/<endpoint>
+    private void handleAkiwekBridgeRequest(PanelHttpRequest req, OutputStream out) throws Exception {
+        // /internal/akiwek/<sessionId>/<endpoint>
         String[] segs = req.path.split("/");
         if (segs.length < 5) { sendJson(out, 404, new JSONObject().put("ok", false)); return; }
         String sid = segs[3];
         String endpoint = segs[4];
         BotSession target = null;
         for (BotSession bs : sessions.values()) {
-            if (sid.equals(bs.getSkuaSessionId())) { target = bs; break; }
+            if (sid.equals(bs.getAkiwekSessionId())) { target = bs; break; }
         }
         if (target == null) { sendJson(out, 410, new JSONObject().put("ok", false).put("stop", true)); return; }
         String auth = req.headers.getOrDefault("authorization", "");
         String tok = auth.startsWith("Bearer ") ? auth.substring(7).trim() : "";
-        if (tok.isEmpty() || !java.security.MessageDigest.isEqual(tok.getBytes(StandardCharsets.UTF_8), target.getSkuaBridgeToken().getBytes(StandardCharsets.UTF_8))) {
+        if (tok.isEmpty() || !java.security.MessageDigest.isEqual(tok.getBytes(StandardCharsets.UTF_8), target.getAkiwekBridgeToken().getBytes(StandardCharsets.UTF_8))) {
             sendJson(out, 401, new JSONObject().put("ok", false));
             return;
         }
         if ("GET".equals(req.method) && "state".equals(endpoint)) {
-            JSONObject resp = new JSONObject().put("stop", target.isStopping()).put("state", target.buildSkuaHostState());
+            JSONObject resp = new JSONObject().put("stop", target.isStopping()).put("state", target.buildAkiwekHostState());
             sendJson(out, 200, resp);
             return;
         }
         JSONObject b = parseJson(req.body);
-        if ("log".equals(endpoint)) { target.logFromSkua(b.optString("message", "")); sendJson(out, 200, new JSONObject().put("ok", true)); return; }
-        if ("stage".equals(endpoint)) { target.stageFromSkua(b.optString("stage", "")); sendJson(out, 200, new JSONObject().put("ok", true)); return; }
+        if ("log".equals(endpoint)) { target.logFromAkiwek(b.optString("message", "")); sendJson(out, 200, new JSONObject().put("ok", true)); return; }
+        if ("stage".equals(endpoint)) { target.stageFromAkiwek(b.optString("stage", "")); sendJson(out, 200, new JSONObject().put("ok", true)); return; }
         if ("stop".equals(endpoint)) {
-            target.notifySkuaFinished();
-            if (!target.isStopping()) target.stop(b.optString("reason", "Script Skua selesai"));
+            target.notifyAkiwekFinished();
+            if (!target.isStopping()) target.stop(b.optString("reason", "Script Akiwek selesai"));
             sendJson(out, 200, new JSONObject().put("ok", true));
             return;
         }
         if ("action".equals(endpoint)) {
-            sendJson(out, 200, target.handleSkuaAction(b));
+            sendJson(out, 200, target.handleAkiwekAction(b));
             return;
         }
         sendJson(out, 404, new JSONObject().put("ok", false));
@@ -1834,7 +1834,7 @@ public final class LocalHttpServer {
 
     private JSONArray listScripts(long userId) {
         JSONArray out = new JSONArray();
-        try (Cursor c = db.getReadableDatabase().rawQuery("SELECT id, name, category, description, source_format, command_count, commands_json, skua_meta_json, updated_at FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC", new String[]{String.valueOf(userId)})) {
+        try (Cursor c = db.getReadableDatabase().rawQuery("SELECT id, name, category, description, source_format, command_count, commands_json, akiwek_meta_json, updated_at FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC", new String[]{String.valueOf(userId)})) {
             while (c.moveToNext()) {
                 try {
                     JSONObject sm = new JSONObject();
@@ -1846,7 +1846,7 @@ public final class LocalHttpServer {
                         .put("saga", resolveScriptSaga(cat, name, sm))
                         .put("description", c.getString(3)).put("source_format", c.getString(4))
                         .put("command_count", c.getInt(5)).put("commands", new JSONArray(c.getString(6)))
-                        .put("skua_meta", sm)
+                        .put("akiwek_meta", sm)
                         .put("updated_at", c.getString(8)));
                 } catch (Exception ignored) {}
             }
@@ -1855,7 +1855,7 @@ public final class LocalHttpServer {
     }
 
     private JSONObject getScriptById(long userId, long sid) {
-        try (Cursor c = db.getReadableDatabase().rawQuery("SELECT id, name, category, description, source_format, command_count, commands_json, raw_content, skua_meta_json, updated_at FROM scripts WHERE id = ? AND user_id = ?", new String[]{String.valueOf(sid), String.valueOf(userId)})) {
+        try (Cursor c = db.getReadableDatabase().rawQuery("SELECT id, name, category, description, source_format, command_count, commands_json, raw_content, akiwek_meta_json, updated_at FROM scripts WHERE id = ? AND user_id = ?", new String[]{String.valueOf(sid), String.valueOf(userId)})) {
             if (c.moveToFirst()) {
                 try {
                     JSONObject sm = new JSONObject();
@@ -1866,7 +1866,7 @@ public final class LocalHttpServer {
                         .put("saga", resolveScriptSaga(cat, name, sm))
                         .put("description", c.getString(3)).put("source_format", c.getString(4))
                         .put("command_count", c.getInt(5)).put("commands", new JSONArray(c.getString(6)))
-                        .put("raw_content", c.getString(7)).put("skua_meta", sm).put("updated_at", c.getString(9));
+                        .put("raw_content", c.getString(7)).put("akiwek_meta", sm).put("updated_at", c.getString(9));
                 } catch (Exception ignored) {}
             }
         }

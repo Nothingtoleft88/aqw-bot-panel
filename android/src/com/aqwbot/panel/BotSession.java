@@ -62,13 +62,13 @@ public final class BotSession {
     private final String scriptCategory;
     private final JSONArray commands;
     private final String sourceFormat;
-    private final String skuaRawContent;
-    private final String skuaOptionsJson;
-    private final String skuaSessionId;
-    private final String skuaBridgeToken;
+    private final String akiwekRawContent;
+    private final String akiwekOptionsJson;
+    private final String akiwekSessionId;
+    private final String akiwekBridgeToken;
     private final boolean allowSell;
     private volatile JSONObject lastShopInfo = null;
-    private final java.util.concurrent.CountDownLatch skuaFinishedSignal = new java.util.concurrent.CountDownLatch(1);
+    private final java.util.concurrent.CountDownLatch akiwekFinishedSignal = new java.util.concurrent.CountDownLatch(1);
     private final boolean isRepScript;
     private final boolean isClassScript;
     private final String targetFaction;
@@ -249,11 +249,11 @@ public final class BotSession {
         this.scriptCategory = scriptCategory == null ? "" : scriptCategory;
         this.commands = commands == null ? new JSONArray() : commands;
         this.sourceFormat = botCfg.optString("source_format", "json");
-        this.skuaRawContent = botCfg.optString("skua_raw_content", "");
-        this.skuaOptionsJson = botCfg.optString("skua_options_json", "{}");
+        this.akiwekRawContent = botCfg.optString("akiwek_raw_content", "");
+        this.akiwekOptionsJson = botCfg.optString("akiwek_options_json", "{}");
         this.allowSell = botCfg.optBoolean("allow_sell", false);
-        this.skuaSessionId = botId + "-" + runId;
-        this.skuaBridgeToken = CryptoUtil.createSessionToken();
+        this.akiwekSessionId = botId + "-" + runId;
+        this.akiwekBridgeToken = CryptoUtil.createSessionToken();
         this.onFinished = onFinished;
         this.onPurchaseChanged = onPurchaseChanged;
 
@@ -366,7 +366,7 @@ public final class BotSession {
             stopping = true;
         }
         resolvePurchaseDecision("", false);
-        if (isSkuaScript()) SkuaNativeBridge.stopScript(skuaSessionId);
+        if (isAkiwekScript()) AkiwekNativeBridge.stopScript(akiwekSessionId);
         AqwApi.LoginRequest auth = loginRequest;
         if (auth != null) auth.cancel();
         SmartFoxClient active = client;
@@ -673,7 +673,7 @@ public final class BotSession {
         String error = null;
         String reason = "Script selesai (mode non-loop)";
         try {
-            if (!isSkuaScript()) GbotParser.validate(commands);
+            if (!isAkiwekScript()) GbotParser.validate(commands);
             while (!stopping) {
                 try {
                     connectAndExecute();
@@ -873,8 +873,8 @@ public final class BotSession {
             if (!stopping) c.sendXtChecked("loadHouseInventory", roomId);
             if (!stopping) ensureActiveBoosts(c, null, null);
 
-            if (isSkuaScript()) {
-                executeSkuaScript(c);
+            if (isAkiwekScript()) {
+                executeAkiwekScript(c);
             } else {
                 executeCommands(c);
             }
@@ -2607,14 +2607,14 @@ public final class BotSession {
     }
 
     private void log(String text) { db.appendLog(runId, botId, text); }
-    public boolean isSkuaScript() { return "skua-cs".equals(sourceFormat) || (skuaRawContent != null && !skuaRawContent.isEmpty()); }
-    public String getSkuaSessionId() { return skuaSessionId; }
-    public String getSkuaBridgeToken() { return skuaBridgeToken; }
-    public void logFromSkua(String msg) { log("[skua] " + msg); lastProgressAt = SystemClock.elapsedRealtime(); }
-    public void stageFromSkua(String stage) { lastProgressAt = SystemClock.elapsedRealtime(); updateSummary(summary.optInt("step", 1), stage, "running"); }
-    public void notifySkuaFinished() { skuaFinishedSignal.countDown(); }
+    public boolean isAkiwekScript() { return "akiwek-cs".equals(sourceFormat) || (akiwekRawContent != null && !akiwekRawContent.isEmpty()); }
+    public String getAkiwekSessionId() { return akiwekSessionId; }
+    public String getAkiwekBridgeToken() { return akiwekBridgeToken; }
+    public void logFromAkiwek(String msg) { log("[akiwek] " + msg); lastProgressAt = SystemClock.elapsedRealtime(); }
+    public void stageFromAkiwek(String stage) { lastProgressAt = SystemClock.elapsedRealtime(); updateSummary(summary.optInt("step", 1), stage, "running"); }
+    public void notifyAkiwekFinished() { akiwekFinishedSignal.countDown(); }
 
-    public synchronized JSONObject buildSkuaHostState() {
+    public synchronized JSONObject buildAkiwekHostState() {
         JSONObject state = new JSONObject();
         try {
             SmartFoxClient active = client;
@@ -2658,12 +2658,12 @@ public final class BotSession {
             JSONArray pNames = new JSONArray().put(username == null ? "" : username);
             synchronized (roomPlayers) { for (String p : roomPlayers) pNames.put(p); }
             state.put("PlayerNames", pNames);
-            state.put("Inventory", mapArrayToSkua(inventory));
+            state.put("Inventory", mapArrayToAkiwek(inventory));
             state.put("BagSlots", bagSlots);
-            state.put("Bank", mapArrayToSkua(bank));
+            state.put("Bank", mapArrayToAkiwek(bank));
             state.put("BankSlots", bankSlots);
             state.put("BankLoaded", bankLoaded);
-            state.put("House", mapArrayToSkua(house));
+            state.put("House", mapArrayToAkiwek(house));
             state.put("HouseSlots", houseSlots);
             JSONArray tArr = new JSONArray();
             for (Map.Entry<String, Integer> e : tempInventory.entrySet()) {
@@ -2729,7 +2729,7 @@ public final class BotSession {
         return state;
     }
 
-    private static JSONArray mapArrayToSkua(JSONArray src) throws Exception {
+    private static JSONArray mapArrayToAkiwek(JSONArray src) throws Exception {
         JSONArray out = new JSONArray();
         if (src == null) return out;
         for (int i = 0; i < src.length(); i++) {
@@ -2752,7 +2752,7 @@ public final class BotSession {
         return out;
     }
 
-    public JSONObject handleSkuaAction(JSONObject body) {
+    public JSONObject handleAkiwekAction(JSONObject body) {
         JSONObject out = new JSONObject();
         try {
             SmartFoxClient c = client;
@@ -2930,29 +2930,29 @@ public final class BotSession {
         }
     }
 
-    private void executeSkuaScript(SmartFoxClient c) throws Exception {
-        String hostUrl = "http://127.0.0.1:" + LocalHttpServer.PORT + "/internal/skua/" + skuaSessionId;
-        updateSummary(1, "Menjalankan Skua C#: " + scriptName, "running");
-        log("[skua] memulai " + scriptName + ".cs via CoreCLR Roslyn (" + hostUrl + ")...");
-        String err = SkuaNativeBridge.startScript(
-            skuaSessionId,
-            db.getSkuaScriptsDir().getAbsolutePath(),
+    private void executeAkiwekScript(SmartFoxClient c) throws Exception {
+        String hostUrl = "http://127.0.0.1:" + LocalHttpServer.PORT + "/internal/akiwek/" + akiwekSessionId;
+        updateSummary(1, "Menjalankan Akiwek C#: " + scriptName, "running");
+        log("[akiwek] memulai " + scriptName + ".cs via CoreCLR Roslyn (" + hostUrl + ")...");
+        String err = AkiwekNativeBridge.startScript(
+            akiwekSessionId,
+            db.getAkiwekScriptsDir().getAbsolutePath(),
             scriptName + ".cs",
-            skuaRawContent,
+            akiwekRawContent,
             hostUrl,
-            skuaBridgeToken,
-            skuaOptionsJson,
+            akiwekBridgeToken,
+            akiwekOptionsJson,
             "",
-            db.getSkuaCacheDir().getAbsolutePath());
+            db.getAkiwekCacheDir().getAbsolutePath());
         if (err != null && !err.isEmpty()) {
-            throw new ScriptControlError("Gagal menjalankan Skua C#: " + err);
+            throw new ScriptControlError("Gagal menjalankan Akiwek C#: " + err);
         }
         try {
             while (!stopping && c.isConnected()) {
-                if (skuaFinishedSignal.await(500, TimeUnit.MILLISECONDS)) break;
+                if (akiwekFinishedSignal.await(500, TimeUnit.MILLISECONDS)) break;
             }
         } finally {
-            SkuaNativeBridge.stopScript(skuaSessionId);
+            AkiwekNativeBridge.stopScript(akiwekSessionId);
         }
     }
     private void sleepSafe(long ms) { if (stopping) return; try { Thread.sleep(ms); } catch (InterruptedException ignored) {} }

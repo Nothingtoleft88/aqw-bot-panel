@@ -6,13 +6,13 @@ import { DAILY_WEEKLY_CATALOG } from '../data/daily-weekly.js'
 import { CLASS_UNLOCK_ROUTES } from '../data/class-routes.js'
 import { analyzeGbotReport, inferScriptCategory, inferScriptSaga, parseGbot, SCRIPT_CATEGORIES, STORY_SAGA_ORDER } from '../gbot.js'
 import {
-  checkSkuaScript,
-  deleteSkuaLibraryFile,
-  isSkuaSource,
-  listSkuaLibraryFiles,
-  saveSkuaLibraryFile,
-  getSkuaLibraryDir,
-} from '../skua.js'
+  checkAkiwekScript,
+  deleteAkiwekLibraryFile,
+  isAkiwekSource,
+  listAkiwekLibraryFiles,
+  saveAkiwekLibraryFile,
+  getAkiwekLibraryDir,
+} from '../akiwek.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { requireAuth } from './auth.js'
@@ -22,7 +22,7 @@ router.use(requireAuth)
 
 function formatScript(row, includeRaw = false) {
   let commands = []
-  let skuaMeta = {}
+  let akiwekMeta = {}
   try {
     commands = JSON.parse(row.commands_json)
     if (!Array.isArray(commands)) commands = []
@@ -30,14 +30,14 @@ function formatScript(row, includeRaw = false) {
     commands = []
   }
   try {
-    skuaMeta = row.skua_meta_json ? JSON.parse(row.skua_meta_json) : {}
+    akiwekMeta = row.akiwek_meta_json ? JSON.parse(row.akiwek_meta_json) : {}
   } catch {
-    skuaMeta = {}
+    akiwekMeta = {}
   }
   const category = row.category || inferScriptCategory(row.name, row.description)
   const saga = category === 'Story'
-    ? inferScriptSaga({ name: row.name, skua_meta: skuaMeta })
-    : (skuaMeta.saga || '')
+    ? inferScriptSaga({ name: row.name, akiwek_meta: akiwekMeta })
+    : (akiwekMeta.saga || '')
   const base = {
     id: row.id,
     name: row.name,
@@ -47,7 +47,7 @@ function formatScript(row, includeRaw = false) {
     source_format: row.source_format,
     command_count: row.command_count,
     commands,
-    skua_meta: skuaMeta,
+    akiwek_meta: akiwekMeta,
     created_at: row.created_at,
     updated_at: row.updated_at,
   }
@@ -218,7 +218,7 @@ router.post('/verify-quests', async (req, res) => {
 })
 
 router.get('/library', (_req, res) => {
-  res.json({ files: listSkuaLibraryFiles() })
+  res.json({ files: listAkiwekLibraryFiles() })
 })
 
 router.post('/library', (req, res) => {
@@ -227,7 +227,7 @@ router.post('/library', (req, res) => {
   if (!relPath) return res.status(400).json({ error: 'Path file library .cs wajib diisi.' })
   if (content.length > 4 * 1024 * 1024) return res.status(400).json({ error: 'Ukuran file maksimal 4 MB.' })
   try {
-    const saved = saveSkuaLibraryFile(relPath, content)
+    const saved = saveAkiwekLibraryFile(relPath, content)
     res.status(201).json({ ok: true, file: saved })
   } catch (err) {
     res.status(400).json({ error: err.message })
@@ -236,7 +236,7 @@ router.post('/library', (req, res) => {
 
 router.delete('/library', (req, res) => {
   try {
-    const ok = deleteSkuaLibraryFile(String(req.query?.path || req.body?.path || ''))
+    const ok = deleteAkiwekLibraryFile(String(req.query?.path || req.body?.path || ''))
     res.json({ ok })
   } catch (err) {
     res.status(400).json({ error: err.message })
@@ -246,14 +246,14 @@ router.delete('/library', (req, res) => {
 router.post('/library/import', (req, res) => {
   try {
     const relPath = String(req.body?.path || '').replace(/^scripts\//i, '')
-    const root = getSkuaLibraryDir()
+    const root = getAkiwekLibraryDir()
     const target = path.resolve(root, relPath)
     if (!target.startsWith(path.resolve(root) + path.sep) || !fs.existsSync(target)) {
       return res.status(404).json({ error: 'File .cs tidak ditemukan di library.' })
     }
     const content = fs.readFileSync(target, 'utf8')
     const baseName = path.basename(target, '.cs')
-    const check = checkSkuaScript(content, path.basename(target))
+    const check = checkAkiwekScript(content, path.basename(target))
     res.json({ filename: path.basename(target), name: baseName, content, check })
   } catch (err) {
     res.status(400).json({ error: err.message })
@@ -269,9 +269,9 @@ router.post('/check', (req, res) => {
   if (!/\.(gbot|json|txt|cs)$/i.test(filename)) {
     return res.status(400).json({ ok: false, rejected: true, reason: 'Pilih file .gbot, .json, .txt, atau .cs.' })
   }
-  if (isSkuaSource(rawContent, filename)) {
+  if (isAkiwekSource(rawContent, filename)) {
     try {
-      const report = checkSkuaScript(rawContent, filename.endsWith('.cs') ? filename : `${filename}.cs`)
+      const report = checkAkiwekScript(rawContent, filename.endsWith('.cs') ? filename : `${filename}.cs`)
       return res.status(report.ok ? 200 : 422).json({
         ...report,
         rejected: !report.ok,
@@ -281,13 +281,13 @@ router.post('/check', (req, res) => {
       return res.status(422).json({
         ok: false,
         rejected: true,
-        source_format: 'skua-cs',
+        source_format: 'akiwek-cs',
         reason: err.message,
         unsupported: [],
         broken_jumps: [],
         warnings: [],
         suggestions: [],
-        diagnostics: [{ severity: 'error', id: 'SKUA999', file: filename, line: 1, column: 1, message: err.message }],
+        diagnostics: [{ severity: 'error', id: 'AKIWEK999', file: filename, line: 1, column: 1, message: err.message }],
         filename,
       })
     }
@@ -321,15 +321,15 @@ router.post('/', (req, res) => {
   let sourceFormat = 'simple-json'
   let commandsJson = '[]'
   let commandCount = 0
-  let skuaMetaJson = '{}'
+  let akiwekMetaJson = '{}'
 
-  if (req.body?.source_format === 'skua-cs' || isSkuaSource(rawContent, filename || `${name}.gbot`)) {
+  if (req.body?.source_format === 'akiwek-cs' || isAkiwekSource(rawContent, filename || `${name}.gbot`)) {
     try {
-      const rep = checkSkuaScript(rawContent, filename || `${name}.cs`)
-      if (!rep.ok) return res.status(400).json({ error: rep.reason || 'Kompilasi C# Skua gagal.' })
-      sourceFormat = 'skua-cs'
+      const rep = checkAkiwekScript(rawContent, filename || `${name}.cs`)
+      if (!rep.ok) return res.status(400).json({ error: rep.reason || 'Kompilasi C# Akiwek gagal.' })
+      sourceFormat = 'akiwek-cs'
       commandCount = 1
-      skuaMetaJson = JSON.stringify({
+      akiwekMetaJson = JSON.stringify({
         mainType: rep.mainType,
         includes: rep.includes,
         options: rep.options,
@@ -352,7 +352,7 @@ router.post('/', (req, res) => {
   const now = new Date().toISOString()
   const info = db
     .prepare(`
-      INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, skua_meta_json, created_at, updated_at)
+      INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, akiwek_meta_json, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     .run(
@@ -364,7 +364,7 @@ router.post('/', (req, res) => {
       rawContent,
       commandsJson,
       commandCount,
-      skuaMetaJson,
+      akiwekMetaJson,
       now,
       now,
     )
@@ -391,17 +391,17 @@ router.patch('/:id', (req, res) => {
   let sourceFormat = row.source_format
   let commandsJson = row.commands_json
   let commandCount = row.command_count
-  let skuaMetaJson = row.skua_meta_json || '{}'
+  let akiwekMetaJson = row.akiwek_meta_json || '{}'
 
-  if (req.body?.raw_content !== undefined || req.body?.source_format === 'skua-cs') {
-    if (req.body?.source_format === 'skua-cs' || row.source_format === 'skua-cs' || isSkuaSource(rawContent, `${name}.gbot`)) {
+  if (req.body?.raw_content !== undefined || req.body?.source_format === 'akiwek-cs') {
+    if (req.body?.source_format === 'akiwek-cs' || row.source_format === 'akiwek-cs' || isAkiwekSource(rawContent, `${name}.gbot`)) {
       try {
-        const rep = checkSkuaScript(rawContent, `${name}.cs`)
-        if (!rep.ok) return res.status(400).json({ error: rep.reason || 'Kompilasi C# Skua gagal.' })
-        sourceFormat = 'skua-cs'
+        const rep = checkAkiwekScript(rawContent, `${name}.cs`)
+        if (!rep.ok) return res.status(400).json({ error: rep.reason || 'Kompilasi C# Akiwek gagal.' })
+        sourceFormat = 'akiwek-cs'
         commandsJson = '[]'
         commandCount = 1
-        skuaMetaJson = JSON.stringify({
+        akiwekMetaJson = JSON.stringify({
           mainType: rep.mainType,
           includes: rep.includes,
           options: rep.options,
@@ -416,7 +416,7 @@ router.patch('/:id', (req, res) => {
         sourceFormat = parsed.meta.format
         commandsJson = JSON.stringify(parsed.commands)
         commandCount = parsed.commands.length
-        skuaMetaJson = '{}'
+        akiwekMetaJson = '{}'
       } catch (err) {
         return res.status(400).json({ error: err.message })
       }
@@ -425,7 +425,7 @@ router.patch('/:id', (req, res) => {
 
   db.prepare(`
     UPDATE scripts
-    SET name = ?, category = ?, description = ?, source_format = ?, raw_content = ?, commands_json = ?, command_count = ?, skua_meta_json = ?, updated_at = ?
+    SET name = ?, category = ?, description = ?, source_format = ?, raw_content = ?, commands_json = ?, command_count = ?, akiwek_meta_json = ?, updated_at = ?
     WHERE id = ?
   `).run(
     name,
@@ -435,7 +435,7 @@ router.patch('/:id', (req, res) => {
     rawContent,
     commandsJson,
     commandCount,
-    skuaMetaJson,
+    akiwekMetaJson,
     new Date().toISOString(),
     row.id,
   )

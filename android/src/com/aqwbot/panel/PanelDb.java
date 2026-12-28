@@ -20,7 +20,7 @@ import org.json.JSONObject;
 
 public final class PanelDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "panel.db";
-    private static final int DB_VERSION = 6;
+    private static final int DB_VERSION = 7;
     private static final String BOOTSTRAP_PREFS = "panel_bootstrap";
     private static final String BOOTSTRAP_PASSWORD = "initial_password";
     private static final String BOOTSTRAP_USER = "initial_user";
@@ -110,7 +110,7 @@ public final class PanelDb extends SQLiteOpenHelper {
             + "category TEXT NOT NULL DEFAULT 'Custom', description TEXT NOT NULL DEFAULT '', "
             + "source_format TEXT NOT NULL DEFAULT 'simple-json', raw_content TEXT NOT NULL, "
             + "commands_json TEXT NOT NULL, command_count INTEGER NOT NULL DEFAULT 0, "
-            + "skua_meta_json TEXT NOT NULL DEFAULT '{}', "
+            + "akiwek_meta_json TEXT NOT NULL DEFAULT '{}', "
             + "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
         db.execSQL("CREATE TABLE IF NOT EXISTS bots ("
             + "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, label TEXT NOT NULL, "
@@ -135,7 +135,7 @@ public final class PanelDb extends SQLiteOpenHelper {
             + "safe_room_evade INTEGER NOT NULL DEFAULT 0, safe_room_threshold INTEGER NOT NULL DEFAULT 1, "
             + "target_level INTEGER NOT NULL DEFAULT 0, stop_on_target_level INTEGER NOT NULL DEFAULT 0, "
             + "resume_from_checkpoint INTEGER NOT NULL DEFAULT 1, task_queue_json TEXT NOT NULL DEFAULT '[]', "
-            + "skua_options_json TEXT NOT NULL DEFAULT '{}', "
+            + "akiwek_options_json TEXT NOT NULL DEFAULT '{}', "
             + "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
         db.execSQL("CREATE TABLE IF NOT EXISTS bot_runs ("
             + "id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER NOT NULL, script_name TEXT NOT NULL, "
@@ -220,29 +220,46 @@ public final class PanelDb extends SQLiteOpenHelper {
             if (!bcols.contains("resume_from_checkpoint")) db.execSQL("ALTER TABLE bots ADD COLUMN resume_from_checkpoint INTEGER NOT NULL DEFAULT 1");
             if (!bcols.contains("task_queue_json")) db.execSQL("ALTER TABLE bots ADD COLUMN task_queue_json TEXT NOT NULL DEFAULT '[]'");
         }
-        if (oldVersion < 6) {
+        if (oldVersion < 7) {
             java.util.Set<String> scols = new java.util.HashSet<>();
             try (Cursor sc = db.rawQuery("PRAGMA table_info(scripts)", null)) {
                 while (sc.moveToNext()) scols.add(sc.getString(1));
             }
-            if (!scols.contains("skua_meta_json")) db.execSQL("ALTER TABLE scripts ADD COLUMN skua_meta_json TEXT NOT NULL DEFAULT '{}'");
+            if (!scols.contains("akiwek_meta_json")) {
+                db.execSQL("ALTER TABLE scripts ADD COLUMN akiwek_meta_json TEXT NOT NULL DEFAULT '{}'");
+                for (String col : scols) {
+                    if (col.endsWith("_meta_json") && !"akiwek_meta_json".equals(col)) {
+                        db.execSQL("UPDATE scripts SET akiwek_meta_json = " + col + " WHERE akiwek_meta_json = '{}' AND " + col + " != '{}'");
+                        break;
+                    }
+                }
+            }
+            db.execSQL("UPDATE scripts SET source_format = 'akiwek-cs' WHERE source_format LIKE '%-cs' AND source_format != 'akiwek-cs'");
             java.util.Set<String> bcols = new java.util.HashSet<>();
             try (Cursor bc = db.rawQuery("PRAGMA table_info(bots)", null)) {
                 while (bc.moveToNext()) bcols.add(bc.getString(1));
             }
-            if (!bcols.contains("skua_options_json")) db.execSQL("ALTER TABLE bots ADD COLUMN skua_options_json TEXT NOT NULL DEFAULT '{}'");
+            if (!bcols.contains("akiwek_options_json")) {
+                db.execSQL("ALTER TABLE bots ADD COLUMN akiwek_options_json TEXT NOT NULL DEFAULT '{}'");
+                for (String col : bcols) {
+                    if (col.endsWith("_options_json") && !"akiwek_options_json".equals(col)) {
+                        db.execSQL("UPDATE bots SET akiwek_options_json = " + col + " WHERE akiwek_options_json = '{}' AND " + col + " != '{}'");
+                        break;
+                    }
+                }
+            }
         }
     }
 
-    public java.io.File getSkuaScriptsDir() {
-        java.io.File dir = new java.io.File(appCtx.getFilesDir(), "skua-scripts");
+    public java.io.File getAkiwekScriptsDir() {
+        java.io.File dir = new java.io.File(appCtx.getFilesDir(), "akiwek-scripts");
         if (!dir.exists()) dir.mkdirs();
-        copyAssetTree("vibeskua/Scripts", dir);
+        copyAssetTree("akiwek/Scripts", dir);
         return dir;
     }
 
-    public java.io.File getSkuaCacheDir() {
-        java.io.File dir = new java.io.File(appCtx.getFilesDir(), "skua-cache");
+    public java.io.File getAkiwekCacheDir() {
+        java.io.File dir = new java.io.File(appCtx.getFilesDir(), "akiwek-cache");
         if (!dir.exists()) dir.mkdirs();
         return dir;
     }
@@ -330,8 +347,8 @@ public final class PanelDb extends SQLiteOpenHelper {
                 JSONArray cmds = s.optJSONArray("commands");
                 sv.put("commands_json", cmds == null ? "[]" : cmds.toString());
                 sv.put("command_count", s.optInt("command_count", 0));
-                JSONObject sm = s.optJSONObject("skua_meta");
-                sv.put("skua_meta_json", sm == null ? "{}" : sm.toString());
+                JSONObject sm = s.optJSONObject("akiwek_meta");
+                sv.put("akiwek_meta_json", sm == null ? "{}" : sm.toString());
                 sv.put("created_at", now);
                 sv.put("updated_at", now);
                 long sid = db.insertOrThrow("scripts", null, sv);
@@ -393,7 +410,7 @@ public final class PanelDb extends SQLiteOpenHelper {
                         String sName = s.optString("name");
                         if (sName.isEmpty()) continue;
                         JSONArray cmds = s.optJSONArray("commands");
-                        JSONObject sm = s.optJSONObject("skua_meta");
+                        JSONObject sm = s.optJSONObject("akiwek_meta");
                         ContentValues sv = new ContentValues();
                         sv.put("category", s.optString("category", "Custom"));
                         sv.put("description", s.optString("description", ""));
@@ -401,7 +418,7 @@ public final class PanelDb extends SQLiteOpenHelper {
                         sv.put("raw_content", s.optString("raw_content", "[]"));
                         sv.put("commands_json", cmds == null ? "[]" : cmds.toString());
                         sv.put("command_count", s.optInt("command_count", 0));
-                        sv.put("skua_meta_json", sm == null ? "{}" : sm.toString());
+                        sv.put("akiwek_meta_json", sm == null ? "{}" : sm.toString());
                         try (Cursor ex = db.rawQuery("SELECT id, created_at, updated_at FROM scripts WHERE user_id = ? AND name = ? LIMIT 1",
                                 new String[]{String.valueOf(primaryUid), sName})) {
                             if (ex.moveToFirst()) {
@@ -570,7 +587,7 @@ public final class PanelDb extends SQLiteOpenHelper {
             o.put("stop_on_target_level", c.getInt(c.getColumnIndexOrThrow("stop_on_target_level")) != 0);
             o.put("resume_from_checkpoint", c.getInt(c.getColumnIndexOrThrow("resume_from_checkpoint")) != 0);
             try { o.put("task_queue", new JSONArray(c.getString(c.getColumnIndexOrThrow("task_queue_json")))); } catch (Exception e) { o.put("task_queue", new JSONArray()); }
-            try { o.put("skua_options", new JSONObject(c.getString(c.getColumnIndexOrThrow("skua_options_json")))); } catch (Exception e) { o.put("skua_options", new JSONObject()); }
+            try { o.put("akiwek_options", new JSONObject(c.getString(c.getColumnIndexOrThrow("akiwek_options_json")))); } catch (Exception e) { o.put("akiwek_options", new JSONObject()); }
             o.put("gold", gold);
             o.put("gold_cap", ConditionEngine.GOLD_CAP);
             o.put("acs", acs);

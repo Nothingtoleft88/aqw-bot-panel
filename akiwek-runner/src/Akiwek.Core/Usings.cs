@@ -1,0 +1,15 @@
+global using Newtonsoft.Json;
+global using Newtonsoft.Json.Linq;
+global using Akiwek.Core.Interfaces;
+global using Akiwek.Core.Models;
+global using Akiwek.Core.Models.Auras;
+global using Akiwek.Core.Models.Factions;
+global using Akiwek.Core.Models.Items;
+global using Akiwek.Core.Models.Monsters;
+global using Akiwek.Core.Models.Players;
+global using Akiwek.Core.Models.Quests;
+global using Akiwek.Core.Models.Servers;
+global using Akiwek.Core.Models.Shops;
+global using Akiwek.Core.Models.Skills;
+global using Akiwek.Core.Options;
+global using Akiwek.Core.Utils;

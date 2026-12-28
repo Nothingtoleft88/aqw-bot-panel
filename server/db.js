@@ -173,9 +173,14 @@ export function initDatabase() {
   if (!scriptCols.has('category')) {
     db.exec("ALTER TABLE scripts ADD COLUMN category TEXT NOT NULL DEFAULT 'Custom';")
   }
-  if (!scriptCols.has('skua_meta_json')) {
-    db.exec("ALTER TABLE scripts ADD COLUMN skua_meta_json TEXT NOT NULL DEFAULT '{}';")
+  if (!scriptCols.has('akiwek_meta_json')) {
+    db.exec("ALTER TABLE scripts ADD COLUMN akiwek_meta_json TEXT NOT NULL DEFAULT '{}';")
+    const legacyMeta = Array.from(scriptCols).find((c) => c.endsWith('_meta_json') && c !== 'akiwek_meta_json')
+    if (legacyMeta) {
+      db.exec(`UPDATE scripts SET akiwek_meta_json = ${legacyMeta} WHERE akiwek_meta_json = '{}' AND ${legacyMeta} != '{}';`)
+    }
   }
+  db.exec("UPDATE scripts SET source_format = 'akiwek-cs' WHERE source_format LIKE '%-cs' AND source_format != 'akiwek-cs';")
 
   const botCols = new Set(db.prepare('PRAGMA table_info(bots)').all().map((c) => c.name))
   if (!botCols.has('allow_sell')) db.exec('ALTER TABLE bots ADD COLUMN allow_sell INTEGER NOT NULL DEFAULT 0;')
@@ -215,7 +220,13 @@ export function initDatabase() {
   if (!botCols.has('stop_on_target_level')) db.exec('ALTER TABLE bots ADD COLUMN stop_on_target_level INTEGER NOT NULL DEFAULT 0;')
   if (!botCols.has('resume_from_checkpoint')) db.exec('ALTER TABLE bots ADD COLUMN resume_from_checkpoint INTEGER NOT NULL DEFAULT 1;')
   if (!botCols.has('task_queue_json')) db.exec("ALTER TABLE bots ADD COLUMN task_queue_json TEXT NOT NULL DEFAULT '[]';")
-  if (!botCols.has('skua_options_json')) db.exec("ALTER TABLE bots ADD COLUMN skua_options_json TEXT NOT NULL DEFAULT '{}';")
+  if (!botCols.has('akiwek_options_json')) {
+    db.exec("ALTER TABLE bots ADD COLUMN akiwek_options_json TEXT NOT NULL DEFAULT '{}';")
+    const legacyOpts = Array.from(botCols).find((c) => c.endsWith('_options_json') && c !== 'akiwek_options_json')
+    if (legacyOpts) {
+      db.exec(`UPDATE bots SET akiwek_options_json = ${legacyOpts} WHERE akiwek_options_json = '{}' AND ${legacyOpts} != '{}';`)
+    }
+  }
 
   const userCount = db.prepare('SELECT COUNT(*) AS c FROM users').get().c
   if (userCount === 0) {
@@ -243,12 +254,12 @@ export function initDatabase() {
     const now = new Date().toISOString()
     const starterRecords = getAllStarterScripts().map(resolveStarterScriptRecord)
     const insertScript = db.prepare(`
-      INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, skua_meta_json, created_at, updated_at)
+      INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, akiwek_meta_json, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     const updateStarter = db.prepare(`
       UPDATE scripts
-      SET category = ?, description = ?, source_format = ?, raw_content = ?, commands_json = ?, command_count = ?, skua_meta_json = ?
+      SET category = ?, description = ?, source_format = ?, raw_content = ?, commands_json = ?, command_count = ?, akiwek_meta_json = ?
       WHERE id = ? AND created_at = updated_at
     `)
     const updateCategory = db.prepare('UPDATE scripts SET category = ? WHERE id = ?')
@@ -265,7 +276,7 @@ export function initDatabase() {
           }
         }
         for (const rec of starterRecords) {
-          const skuaMetaJson = JSON.stringify(rec.skua_meta || {})
+          const akiwekMetaJson = JSON.stringify(rec.akiwek_meta || {})
           const commandsJson = JSON.stringify(rec.commands || [])
           const existing = byName.get(rec.name)
           if (existing) {
@@ -276,7 +287,7 @@ export function initDatabase() {
               rec.raw_content,
               commandsJson,
               rec.command_count,
-              skuaMetaJson,
+              akiwekMetaJson,
               existing.id,
             )
             continue
@@ -290,7 +301,7 @@ export function initDatabase() {
             rec.raw_content,
             commandsJson,
             rec.command_count,
-            skuaMetaJson,
+            akiwekMetaJson,
             now,
             now,
           )
@@ -303,7 +314,7 @@ export function initDatabase() {
 function seedUserWorkspace(userId, now) {
   const starterRecords = getAllStarterScripts().map(resolveStarterScriptRecord)
   const insertScript = db.prepare(`
-    INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, skua_meta_json, created_at, updated_at)
+    INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, akiwek_meta_json, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
 
@@ -319,7 +330,7 @@ function seedUserWorkspace(userId, now) {
         rec.raw_content,
         JSON.stringify(rec.commands || []),
         rec.command_count,
-        JSON.stringify(rec.skua_meta || {}),
+        JSON.stringify(rec.akiwek_meta || {}),
         now,
         now,
       )

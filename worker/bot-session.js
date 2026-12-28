@@ -2,7 +2,7 @@ import http from 'node:http'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { aqwHttpLogin } from './aqw-api.js'
 import { SmartFoxClient } from './sfs-client.js'
-import { spawnSkuaProcess } from '../server/skua.js'
+import { spawnAkiwekProcess } from '../server/akiwek.js'
 import {
   ENHANCE_SHOPS,
   getClassProfile,
@@ -131,10 +131,10 @@ export class BotSession {
     this.autoReconnect = (this.isRepScript || this.isClassScript) ? true : job.auto_reconnect !== false
     this.allowSell = Boolean(job.allow_sell)
     this.sourceFormat = String(job.source_format || 'json')
-    this.skuaRawContent = String(job.skua_raw_content || '')
-    this.skuaOptions = job.skua_options && typeof job.skua_options === 'object' ? job.skua_options : {}
-    this.skuaChild = null
-    this.skuaBridgeServer = null
+    this.akiwekRawContent = String(job.akiwek_raw_content || '')
+    this.akiwekOptions = job.akiwek_options && typeof job.akiwek_options === 'object' ? job.akiwek_options : {}
+    this.akiwekChild = null
+    this.akiwekBridgeServer = null
     this.lastShopInfo = null
     this.selectedClass = String(job.selected_class || '')
     this.combatMode = ['auto', 'farm', 'boss'].includes(job.combat_mode) ? job.combat_mode : 'auto'
@@ -797,10 +797,10 @@ export class BotSession {
     this.client?.destroy()
     this._cleanupTimers()
     this.tempInventory.clear()
-    try { this.skuaChild?.kill() } catch {}
-    try { this.skuaBridgeServer?.close() } catch {}
-    this.skuaChild = null
-    this.skuaBridgeServer = null
+    try { this.akiwekChild?.kill() } catch {}
+    try { this.akiwekBridgeServer?.close() } catch {}
+    this.akiwekChild = null
+    this.akiwekBridgeServer = null
     this.dirtyInventory = true
     this.summary.finished_at = new Date().toISOString()
     this.summary.diagnosis = this._buildStopDiagnosis(reason, error)
@@ -1194,8 +1194,8 @@ export class BotSession {
       await this.autoBankAcItems()
     }
 
-    if (this.sourceFormat === 'skua-cs' || this.skuaRawContent) {
-      await this._executeSkuaScript(client)
+    if (this.sourceFormat === 'akiwek-cs' || this.akiwekRawContent) {
+      await this._executeAkiwekScript(client)
     } else {
       await this._executeCommands(client)
     }
@@ -2606,7 +2606,7 @@ export class BotSession {
     return out
   }
 
-  _mapItemToSkua(item) {
+  _mapItemToAkiwek(item) {
     return {
       ItemID: Number(item.item_id || item.ItemID || 0),
       CharItemID: Number(item.char_item_id || item.CharItemID || 0),
@@ -2623,7 +2623,7 @@ export class BotSession {
     }
   }
 
-  _buildSkuaHostState() {
+  _buildAkiwekHostState() {
     const toAuraList = (map) => Array.from((map || new Map()).values()).map((a) => ({
       nam: String(a.name || ''),
       val: Number(a.stacks || 1),
@@ -2657,12 +2657,12 @@ export class BotSession {
       Pad: this.currentPad || 'Spawn',
       Cells: Array.from(new Set(['Enter', ...this.roomMonsters.map((m) => m.frame).filter(Boolean)])),
       PlayerNames: [this.username, ...Array.from(this.roomPlayers)],
-      Inventory: (this.inventory || []).map((i) => this._mapItemToSkua(i)),
+      Inventory: (this.inventory || []).map((i) => this._mapItemToAkiwek(i)),
       BagSlots: Number(this.bagSlots || 60),
-      Bank: (this.bank || []).map((i) => this._mapItemToSkua(i)),
+      Bank: (this.bank || []).map((i) => this._mapItemToAkiwek(i)),
       BankSlots: Number(this.bankSlots || 100),
       BankLoaded: Boolean(this.bankLoaded),
-      House: (this.house || []).map((i) => this._mapItemToSkua(i)),
+      House: (this.house || []).map((i) => this._mapItemToAkiwek(i)),
       HouseSlots: Number(this.houseSlots || 100),
       TempInv: Array.from(this.tempInventory.entries()).map(([nm, qty]) => ({ ItemID: 0, sName: nm, iQty: Number(qty || 1), bTemp: true })),
       Factions: (this.reputation || []).map((f) => ({ sName: f.name, iRank: Number(f.rank || 1), iSpillRep: Number(f.current_xp || 0), iRepToRank: Number(f.required_xp || 900) })),
@@ -2700,7 +2700,7 @@ export class BotSession {
     }
   }
 
-  async _handleSkuaAction(client, body) {
+  async _handleAkiwekAction(client, body) {
     if (this.stopping || !client?.connected) return { ok: false, reason: 'Bot berhenti atau terputus.' }
     while (this.paused && !this.stopping && client.connected) {
       this._touchProgress()
@@ -2871,7 +2871,7 @@ export class BotSession {
     return { ok: true }
   }
 
-  async _executeSkuaScript(client) {
+  async _executeAkiwekScript(client) {
     const bridgeToken = randomUUID()
     const readJson = (req) => new Promise((resolve) => {
       let buf = ''
@@ -2891,12 +2891,12 @@ export class BotSession {
       }
       res.setHeader('Content-Type', 'application/json')
       if (req.method === 'GET' && req.url === '/state') {
-        res.end(JSON.stringify({ stop: this.stopping || !client.connected, state: this._buildSkuaHostState() }))
+        res.end(JSON.stringify({ stop: this.stopping || !client.connected, state: this._buildAkiwekHostState() }))
         return
       }
       const body = await readJson(req)
       if (req.url === '/log') {
-        this.log(`[skua] ${String(body.message || '')}`)
+        this.log(`[akiwek] ${String(body.message || '')}`)
         this._touchProgress()
         res.end('{"ok":true}')
         return
@@ -2909,11 +2909,11 @@ export class BotSession {
       }
       if (req.url === '/stop') {
         res.end('{"ok":true}')
-        if (!this.stopping) void this.stop(String(body.reason || 'Script Skua selesai'))
+        if (!this.stopping) void this.stop(String(body.reason || 'Script Akiwek selesai'))
         return
       }
       if (req.url === '/action') {
-        const result = await this._handleSkuaAction(client, body)
+        const result = await this._handleAkiwekAction(client, body)
         res.end(JSON.stringify(result))
         return
       }
@@ -2921,24 +2921,24 @@ export class BotSession {
       res.end('{"ok":false}')
     })
 
-    this.skuaBridgeServer = server
+    this.akiwekBridgeServer = server
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
     const addr = server.address()
     const hostUrl = `http://127.0.0.1:${addr.port}`
-    this.summary.stage = `Menjalankan Skua C#: ${this.scriptName}`
-    this.log(`[skua] memulai ${this.scriptName}.cs via Roslyn host bridge (${hostUrl})...`)
+    this.summary.stage = `Menjalankan Akiwek C#: ${this.scriptName}`
+    this.log(`[akiwek] memulai ${this.scriptName}.cs via Roslyn host bridge (${hostUrl})...`)
 
-    const child = spawnSkuaProcess({
+    const child = spawnAkiwekProcess({
       scriptName: `${this.scriptName || 'Script'}.cs`,
-      rawContent: this.skuaRawContent,
+      rawContent: this.akiwekRawContent,
       hostUrl,
       token: bridgeToken,
-      optionsJson: JSON.stringify(this.skuaOptions || {}),
+      optionsJson: JSON.stringify(this.akiwekOptions || {}),
     })
-    this.skuaChild = child
+    this.akiwekChild = child
     child.stderr.on('data', (chunk) => {
       const txt = String(chunk || '').trim()
-      if (txt) this.log(`[skua-err] ${txt}`)
+      if (txt) this.log(`[akiwek-err] ${txt}`)
     })
 
     try {
@@ -2952,7 +2952,7 @@ export class BotSession {
         }, 500)
         child.on('exit', (code) => {
           clearInterval(pollDisconnect)
-          if (!this.stopping && code && code !== 0) reject(new Error(`SkuaRunner keluar dengan kode ${code}`))
+          if (!this.stopping && code && code !== 0) reject(new Error(`AkiwekRunner keluar dengan kode ${code}`))
           else resolve()
         })
         child.on('error', (err) => {
@@ -2963,8 +2963,8 @@ export class BotSession {
     } finally {
       try { child.kill() } catch {}
       try { server.close() } catch {}
-      this.skuaChild = null
-      this.skuaBridgeServer = null
+      this.akiwekChild = null
+      this.akiwekBridgeServer = null
     }
 
     if (!this.stopping && !client.connected) {

@@ -1,6 +1,6 @@
 # AQW Bot Panel
 
-Panel lokal untuk menjalankan dan memantau bot AdventureQuest Worlds di Windows dan Android. APK Android menjalankan bot langsung di HP, termasuk saat layar mati jika pengaturan baterai mengizinkan. Windows menjalankan engine melalui Node.js dan membuka panel di browser.
+Panel lokal untuk menjalankan dan memantau bot AdventureQuest Worlds di Windows dan Android. Proyek ini dikembangkan sebagai besutan dari [**KannaKiwek / Akiwek**](https://github.com/KannaKiwek/Akiwek). APK Android menjalankan bot langsung di HP, termasuk saat layar mati jika pengaturan baterai mengizinkan. Windows menjalankan engine melalui Node.js dan membuka panel di browser.
 
 **[Unduh APK Android](https://github.com/Nothingtoleft88/aqw-bot-panel/releases/latest/download/AQWBotPanel.apk)** · [Catatan rilis](https://github.com/Nothingtoleft88/aqw-bot-panel/releases) · [Cara menjalankan di Windows](#windows)
 
@@ -26,7 +26,7 @@ Panel lokal untuk menjalankan dan memantau bot AdventureQuest Worlds di Windows 
 | Area | Yang bisa dilakukan |
 | --- | --- |
 | Monitor bot | Start dan Stop, lihat progres skrip, statistik farming, dan log langsung lewat SSE. |
-| Skrip | Impor `.gbot`, JSON, atau DSL teks. Gunakan kondisi item, reputasi, emas, kelas, atau map. |
+| Skrip | Impor `.gbot`, JSON, DSL teks, serta **Akiwek C# (`.cs`)** via compiler Roslyn & `//cs_include`, lengkap dengan **Story Saga Pack**. |
 | Inventory dan Bank | Lihat item, saldo, dan reputasi. Kelola Bank dan filter drop sesuai konfigurasi bot. |
 | Otomasi | Jadwalkan sesi harian, mingguan, atau berkala. Kirim notifikasi melalui Discord atau Telegram. |
 | Akun | Simpan kredensial karakter di Vault lokal terenkripsi. |
@@ -62,7 +62,7 @@ Buka [panel lokal](http://127.0.0.1:3100). Gunakan `ENGINE_MODE=simulator` di `.
 
 ## Pengembangan
 
-Frontend memakai Vue 3, Tailwind CSS, dan Vite. Backend Windows memakai Express dan SQLite melalui `node:sqlite`. APK memadukan WebView, server HTTP loopback, dan engine SmartFox TCP native.
+Frontend memakai Vue 3, Tailwind CSS, dan Vite. Backend Windows memakai Express dan SQLite melalui `node:sqlite`, dipadukan dengan `AkiwekRunner.Host` (Roslyn `.cs`). APK memadukan WebView, server HTTP loopback, engine SmartFox TCP native, dan `AkiwekRunner.Android` (.NET CoreCLR + Roslyn in-process). Engine C# script pada panel ini merupakan adaptasi dari [KannaKiwek/Akiwek](https://github.com/KannaKiwek/Akiwek).
 
 Untuk membangun APK dari tag rilis, gunakan JDK 17+, Android SDK Platform 35, dan Build Tools 35.0.0. Jalankan `npm ci`, lalu `powershell -File android/build-apk.ps1`. Script menghasilkan APK dan manifest update di `android/dist/`. Pembaruan APK harus memakai sertifikat yang sama dengan instalasi sebelumnya.
 

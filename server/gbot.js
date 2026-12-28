@@ -1,5 +1,5 @@
 import { REPUTATION_SCRIPTS } from './data/reputation-scripts.js'
-import { inferScriptSaga, SKUA_STORY_SCRIPTS, STORY_SAGA_ORDER } from './data/skua-story-catalog.js'
+import { inferScriptSaga, AKIWEK_STORY_SCRIPTS, STORY_SAGA_ORDER } from './data/akiwek-story-catalog.js'
 
 export { inferScriptSaga, STORY_SAGA_ORDER }
 
@@ -1927,29 +1927,29 @@ export const STARTER_SCRIPTS = [
 ]
 
 export function getAllStarterScripts() {
-  return [...STARTER_SCRIPTS, ...SKUA_STORY_SCRIPTS]
+  return [...STARTER_SCRIPTS, ...AKIWEK_STORY_SCRIPTS]
 }
 
 export function resolveStarterScriptRecord(s) {
   const cat = s.category || inferScriptCategory(s.name, s.description)
-  if (s.source_format === 'skua-cs') {
-    const saga = s.saga || s.skua_meta?.saga || inferScriptSaga(s)
-    const skuaMeta = { ...(s.skua_meta || {}), ...(saga ? { saga } : {}) }
+  if (s.source_format === 'akiwek-cs') {
+    const saga = s.saga || s.akiwek_meta?.saga || inferScriptSaga(s)
+    const akiwekMeta = { ...(s.akiwek_meta || {}), ...(saga ? { saga } : {}) }
     return {
       name: s.name,
       category: cat,
       description: s.description || '',
-      source_format: 'skua-cs',
+      source_format: 'akiwek-cs',
       raw_content: s.raw_content,
       commands: Array.isArray(s.commands) ? s.commands : [],
       command_count: Number.isInteger(s.command_count) ? s.command_count : 1,
-      skua_meta: skuaMeta,
+      akiwek_meta: akiwekMeta,
       saga,
     }
   }
   const parsed = parseGbot(s.raw_content)
   const saga = cat === 'Story' ? inferScriptSaga(s) : ''
-  const skuaMeta = saga ? { saga } : {}
+  const akiwekMeta = saga ? { saga } : {}
   return {
     name: s.name,
     category: cat,
@@ -1958,7 +1958,7 @@ export function resolveStarterScriptRecord(s) {
     raw_content: s.raw_content,
     commands: parsed.commands,
     command_count: parsed.commands.length,
-    skua_meta: skuaMeta,
+    akiwek_meta: akiwekMeta,
     saga,
   }
 }
