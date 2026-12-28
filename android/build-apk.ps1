@@ -1,68 +1,56 @@
 $ErrorActionPreference = 'Stop'
-
-$root = Split-Path -Parent $PSScriptRoot
-$androidDir = $PSScriptRoot
+$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$androidDir = Join-Path $root 'android'
 $buildDir = Join-Path $androidDir 'build'
-$outDir = Join-Path $androidDir 'dist'
-if ($env:AQW_APK_OUTPUT_DIR) { $outDir = [IO.Path]::GetFullPath($env:AQW_APK_OUTPUT_DIR) }
+$outDir = Join-Path $androidDir 'out'
 $sdk = $env:ANDROID_HOME
 if (-not $sdk) { $sdk = "$env:LOCALAPPDATA\Android\Sdk" }
-$platformJar = Join-Path $sdk 'platforms\android-35\android.jar'
 $bt = Join-Path $sdk 'build-tools\35.0.0'
-$aapt2 = Join-Path $bt 'aapt2.exe'
-$d8 = Join-Path $bt 'd8.bat'
 $zipalign = Join-Path $bt 'zipalign.exe'
 $apksigner = Join-Path $bt 'apksigner.bat'
 
-Write-Host '[1/6] Building web bundle (dist/)...'
-Push-Location $root
-npm run build
-if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
-node android/export-seed.mjs
-if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
-Pop-Location
+$jdk21 = (Get-ChildItem 'C:\Program Files\Microsoft\jdk-21*' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName)
+if (-not $jdk21 -and $env:JAVA_HOME_21) { $jdk21 = $env:JAVA_HOME_21 }
+if (-not $jdk21) { throw 'JDK 21 diperlukan untuk build .NET Android. Instal Microsoft.OpenJDK.21.' }
 
-Write-Host '[2/6] Cleaning build directory...'
+foreach ($tool in @($zipalign, $apksigner)) {
+  if (-not (Test-Path $tool)) { throw "Android SDK tool missing: $tool" }
+}
+
+Set-Location $root
+Write-Host '[1/5] Building web UI bundle...'
+& npm run build
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+Write-Host '[2/5] Exporting Android database seed and web assets...'
+& node (Join-Path $androidDir 'export-seed.mjs')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 if (Test-Path $buildDir) { Remove-Item -Recurse -Force $buildDir }
-New-Item -ItemType Directory -Force -Path "$buildDir\res", "$buildDir\gen", "$buildDir\classes", "$buildDir\dex", $outDir | Out-Null
+New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+$wwwDir = Join-Path $androidDir 'assets\www'
+if (Test-Path $wwwDir) { Remove-Item -Recurse -Force $wwwDir }
+Copy-Item -Recurse -Force (Join-Path $root 'dist') $wwwDir
 
-Write-Host '[3/6] Compiling resources with aapt2...'
-& $aapt2 compile --dir "$androidDir\res" -o "$buildDir\res\compiled.zip"
+Write-Host '[3/5] Compiling Java, Skua.Core, SkuaRunner (Roslyn) & .NET CoreCLR Android APK...'
+$csproj = Join-Path $root 'skua-runner\src\SkuaRunner.Android\SkuaRunner.Android.csproj'
+& dotnet build $csproj -c Release -t:PackageForAndroid `
+  "-p:AndroidSdkDirectory=$sdk" `
+  "-p:JavaSdkDirectory=$jdk21" `
+  '-p:AndroidCreatePackagePerAbi=false'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-& $aapt2 link `
-  -I $platformJar `
-  --manifest "$androidDir\AndroidManifest.xml" `
-  --java "$buildDir\gen" `
-  --auto-add-overlay `
-  -o "$buildDir\base.unsigned.apk" `
-  "$buildDir\res\compiled.zip"
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$binRelease = Join-Path $root 'skua-runner\src\SkuaRunner.Android\bin\Release\net11.0-android'
+$unsignedApk = Get-ChildItem -Path $binRelease -Filter '*Unsigned*.apk' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+if (-not $unsignedApk) {
+  $unsignedApk = Get-ChildItem -Path (Join-Path $root 'skua-runner\src\SkuaRunner.Android\obj\Release\net11.0-android\android\bin') -Filter '*.apk' | Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $unsignedApk -or -not (Test-Path $unsignedApk)) { throw 'Unsigned APK output dari .NET Android tidak ditemukan.' }
 
-Write-Host '[4/6] Compiling Java sources (JDK 17 -> bytecode 11)...'
-$javaFiles = @(Get-ChildItem -Recurse -Path "$androidDir\src", "$buildDir\gen" -Filter '*.java' | Select-Object -ExpandProperty FullName)
-& javac --release 11 -encoding UTF-8 -cp $platformJar -d "$buildDir\classes" @javaFiles
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-Write-Host '[5/6] Dexing with d8...'
-$classFiles = @(Get-ChildItem -Recurse -Path "$buildDir\classes" -Filter '*.class' | Select-Object -ExpandProperty FullName)
-& $d8 --min-api 26 --lib $platformJar --output "$buildDir\dex" @classFiles
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-Write-Host '[6/6] Packaging (with POSIX forward-slash asset paths), zipaligning, and signing APK...'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zip = [System.IO.Compression.ZipFile]::Open("$buildDir\base.unsigned.apk", 'Update')
-try {
-  [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$buildDir\dex\classes.dex", 'classes.dex', 'Optimal') | Out-Null
-  $assetsRoot = (Resolve-Path "$androidDir\assets").Path
-  Get-ChildItem -Recurse -File -Path $assetsRoot | ForEach-Object {
-    $rel = $_.FullName.Substring($assetsRoot.Length + 1).Replace([char]92, [char]47)
-    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, "assets/$rel", 'Optimal') | Out-Null
-  }
-} finally { $zip.Dispose() }
-
-$aligned = "$buildDir\base.aligned.apk"
-& $zipalign -f -P 16 4 "$buildDir\base.unsigned.apk" $aligned
+Write-Host '[4/5] Aligning and signing final APK (v2 + v3)...'
+New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
+$aligned = Join-Path $buildDir 'base.aligned.apk'
+& $zipalign -f -P 16 4 $unsignedApk $aligned
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $signingArgs = @()
@@ -86,6 +74,7 @@ $finalApk = Join-Path $outDir 'AQWBotPanel.apk'
 & $apksigner sign @signingArgs --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out $finalApk $aligned
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Write-Host '[5/5] Verifying signature, alignment, and required assets...'
 $verification = & $apksigner verify --verbose $finalApk
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $verification | Write-Host
@@ -96,6 +85,8 @@ if (-not ($verification -match 'APK Signature Scheme v2\): true') -or
 & $zipalign -c -P 16 4 $finalApk
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$assetsRoot = (Resolve-Path "$androidDir\assets").Path
 $signed = [System.IO.Compression.ZipFile]::OpenRead($finalApk)
 try {
   $entries = @($signed.Entries.FullName)
@@ -104,7 +95,7 @@ try {
     'assets/' + $_.FullName.Substring($assetsRoot.Length + 1).Replace([char]92, [char]47)
   })
   foreach ($required in @('assets/www/index.html', 'assets/seed/scripts.json', 'assets/seed/servers.json',
-      'assets/seed/factions.json', 'assets/seed/categories.json') + $expectedAssets) {
+      'assets/seed/factions.json', 'assets/seed/categories.json', 'assets/vibeskua/Scripts/CoreBots.cs') + $expectedAssets) {
     if ($entries -cnotcontains $required) { throw "Missing APK entry: $required" }
   }
 } finally { $signed.Dispose() }

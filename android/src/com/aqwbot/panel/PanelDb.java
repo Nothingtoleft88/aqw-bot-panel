@@ -20,7 +20,7 @@ import org.json.JSONObject;
 
 public final class PanelDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "panel.db";
-    private static final int DB_VERSION = 5;
+    private static final int DB_VERSION = 6;
     private static final String BOOTSTRAP_PREFS = "panel_bootstrap";
     private static final String BOOTSTRAP_PASSWORD = "initial_password";
     private static final String BOOTSTRAP_USER = "initial_user";
@@ -108,6 +108,7 @@ public final class PanelDb extends SQLiteOpenHelper {
             + "category TEXT NOT NULL DEFAULT 'Custom', description TEXT NOT NULL DEFAULT '', "
             + "source_format TEXT NOT NULL DEFAULT 'simple-json', raw_content TEXT NOT NULL, "
             + "commands_json TEXT NOT NULL, command_count INTEGER NOT NULL DEFAULT 0, "
+            + "skua_meta_json TEXT NOT NULL DEFAULT '{}', "
             + "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
         db.execSQL("CREATE TABLE IF NOT EXISTS bots ("
             + "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, label TEXT NOT NULL, "
@@ -132,6 +133,7 @@ public final class PanelDb extends SQLiteOpenHelper {
             + "safe_room_evade INTEGER NOT NULL DEFAULT 0, safe_room_threshold INTEGER NOT NULL DEFAULT 1, "
             + "target_level INTEGER NOT NULL DEFAULT 0, stop_on_target_level INTEGER NOT NULL DEFAULT 0, "
             + "resume_from_checkpoint INTEGER NOT NULL DEFAULT 1, task_queue_json TEXT NOT NULL DEFAULT '[]', "
+            + "skua_options_json TEXT NOT NULL DEFAULT '{}', "
             + "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
         db.execSQL("CREATE TABLE IF NOT EXISTS bot_runs ("
             + "id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER NOT NULL, script_name TEXT NOT NULL, "
@@ -216,6 +218,54 @@ public final class PanelDb extends SQLiteOpenHelper {
             if (!bcols.contains("resume_from_checkpoint")) db.execSQL("ALTER TABLE bots ADD COLUMN resume_from_checkpoint INTEGER NOT NULL DEFAULT 1");
             if (!bcols.contains("task_queue_json")) db.execSQL("ALTER TABLE bots ADD COLUMN task_queue_json TEXT NOT NULL DEFAULT '[]'");
         }
+        if (oldVersion < 6) {
+            java.util.Set<String> scols = new java.util.HashSet<>();
+            try (Cursor sc = db.rawQuery("PRAGMA table_info(scripts)", null)) {
+                while (sc.moveToNext()) scols.add(sc.getString(1));
+            }
+            if (!scols.contains("skua_meta_json")) db.execSQL("ALTER TABLE scripts ADD COLUMN skua_meta_json TEXT NOT NULL DEFAULT '{}'");
+            java.util.Set<String> bcols = new java.util.HashSet<>();
+            try (Cursor bc = db.rawQuery("PRAGMA table_info(bots)", null)) {
+                while (bc.moveToNext()) bcols.add(bc.getString(1));
+            }
+            if (!bcols.contains("skua_options_json")) db.execSQL("ALTER TABLE bots ADD COLUMN skua_options_json TEXT NOT NULL DEFAULT '{}'");
+        }
+    }
+
+    public java.io.File getSkuaScriptsDir() {
+        java.io.File dir = new java.io.File(appCtx.getFilesDir(), "skua-scripts");
+        if (!dir.exists()) dir.mkdirs();
+        copyAssetTree("vibeskua/Scripts", dir);
+        return dir;
+    }
+
+    public java.io.File getSkuaCacheDir() {
+        java.io.File dir = new java.io.File(appCtx.getFilesDir(), "skua-cache");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private void copyAssetTree(String assetPath, java.io.File targetDir) {
+        try {
+            String[] children = appCtx.getAssets().list(assetPath);
+            if (children == null || children.length == 0) return;
+            for (String name : children) {
+                String childAsset = assetPath + "/" + name;
+                java.io.File dest = new java.io.File(targetDir, name);
+                String[] sub = appCtx.getAssets().list(childAsset);
+                if (sub != null && sub.length > 0) {
+                    if (!dest.exists()) dest.mkdirs();
+                    copyAssetTree(childAsset, dest);
+                } else if (!dest.exists()) {
+                    try (InputStream is = appCtx.getAssets().open(childAsset);
+                         java.io.FileOutputStream fos = new java.io.FileOutputStream(dest)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = is.read(buf)) != -1) fos.write(buf, 0, n);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     private static void addReferenceCleanup(SQLiteDatabase db) {
@@ -514,6 +564,7 @@ public final class PanelDb extends SQLiteOpenHelper {
             o.put("stop_on_target_level", c.getInt(c.getColumnIndexOrThrow("stop_on_target_level")) != 0);
             o.put("resume_from_checkpoint", c.getInt(c.getColumnIndexOrThrow("resume_from_checkpoint")) != 0);
             try { o.put("task_queue", new JSONArray(c.getString(c.getColumnIndexOrThrow("task_queue_json")))); } catch (Exception e) { o.put("task_queue", new JSONArray()); }
+            try { o.put("skua_options", new JSONObject(c.getString(c.getColumnIndexOrThrow("skua_options_json")))); } catch (Exception e) { o.put("skua_options", new JSONObject()); }
             o.put("gold", gold);
             o.put("gold_cap", ConditionEngine.GOLD_CAP);
             o.put("acs", acs);

@@ -1,6 +1,8 @@
-import { randomUUID } from 'node:crypto'
+import http from 'node:http'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { aqwHttpLogin } from './aqw-api.js'
 import { SmartFoxClient } from './sfs-client.js'
+import { spawnSkuaProcess } from '../server/skua.js'
 import {
   ENHANCE_SHOPS,
   getClassProfile,
@@ -128,6 +130,12 @@ export class BotSession {
     this.loopScript = (this.isRepScript || this.isClassScript) ? true : job.loop_script !== false
     this.autoReconnect = (this.isRepScript || this.isClassScript) ? true : job.auto_reconnect !== false
     this.allowSell = Boolean(job.allow_sell)
+    this.sourceFormat = String(job.source_format || 'json')
+    this.skuaRawContent = String(job.skua_raw_content || '')
+    this.skuaOptions = job.skua_options && typeof job.skua_options === 'object' ? job.skua_options : {}
+    this.skuaChild = null
+    this.skuaBridgeServer = null
+    this.lastShopInfo = null
     this.selectedClass = String(job.selected_class || '')
     this.combatMode = ['auto', 'farm', 'boss'].includes(job.combat_mode) ? job.combat_mode : 'auto'
     this.autoEnhance = Boolean(job.auto_enhance)
@@ -789,6 +797,10 @@ export class BotSession {
     this.client?.destroy()
     this._cleanupTimers()
     this.tempInventory.clear()
+    try { this.skuaChild?.kill() } catch {}
+    try { this.skuaBridgeServer?.close() } catch {}
+    this.skuaChild = null
+    this.skuaBridgeServer = null
     this.dirtyInventory = true
     this.summary.finished_at = new Date().toISOString()
     this.summary.diagnosis = this._buildStopDiagnosis(reason, error)
@@ -1182,7 +1194,11 @@ export class BotSession {
       await this.autoBankAcItems()
     }
 
-    await this._executeCommands(client)
+    if (this.sourceFormat === 'skua-cs' || this.skuaRawContent) {
+      await this._executeSkuaScript(client)
+    } else {
+      await this._executeCommands(client)
+    }
   }
 
   _recordRepGain(factionName, gained) {
@@ -1818,6 +1834,7 @@ export class BotSession {
     }
 
     if (cmd === 'loadShop' && obj?.shopinfo) {
+      this.lastShopInfo = obj.shopinfo
       this._notifyWaiters(this.shopWaiters, obj.shopinfo)
       return
     }
@@ -1826,6 +1843,7 @@ export class BotSession {
       const previousMap = this.currentMap
       const previousRoom = this.roomId
       if (obj?.areaId) this.roomId = Number(obj.areaId)
+      this.currentAreaFull = String(obj?.areaName || '')
       this.currentMap = mapBase(obj?.areaName || '')
       this.currentCell = 'Enter'
       this.currentPad = 'Spawn'
@@ -1861,6 +1879,7 @@ export class BotSession {
         this.roomMonsters = obj.monmap.map((m) => {
           const b = branchById.get(String(m.MonMapID)) || {}
           return {
+            monId: String(m.MonID || ''),
             monMapId: String(m.MonMapID),
             name: defs.get(String(m.MonID)) || `Monster #${m.MonMapID}`,
             frame: String(b.strFrame || m.strFrame || 'Enter'),
@@ -2267,9 +2286,11 @@ export class BotSession {
       throw new ScriptControlError(`Shop #${shopId} gagal dimuat dari server untuk membeli "${itemName}".`)
     }
     const targetKey = normalizeName(itemName)
-    let shopItem = shopInfo.items.find((it) => normalizeName(it?.sName) === targetKey)
+    let shopItem = shopInfo.items.find((it) =>
+      (cmd.item_id && String(it?.ItemID) === String(cmd.item_id) && (!cmd.shop_item_id || Number(cmd.shop_item_id) <= 0 || String(it?.ShopItemID) === String(cmd.shop_item_id)))
+      || (targetKey && normalizeName(it?.sName) === targetKey))
     if (!shopItem) {
-      throw new ScriptControlError(`Item "${itemName}" tidak ditemukan di Shop #${shopId}.`)
+      throw new ScriptControlError(`Item "${itemName || cmd.item_id}" tidak ditemukan di Shop #${shopId}.`)
     }
 
     const price = Number(shopItem.iCost ?? 0)
@@ -2562,6 +2583,390 @@ export class BotSession {
       }
 
     }
+    if (!this.stopping && !client.connected) {
+      throw new Error('Koneksi socket ditutup oleh server.')
+    }
+  }
+
+  _decodeQuestSlots() {
+    const out = []
+    if (!this.questStrings || typeof this.questStrings !== 'object') return out
+    const keys = Object.keys(this.questStrings).sort((a, b) => {
+      const na = Number(a.replace('strQuests', '') || '0')
+      const nb = Number(b.replace('strQuests', '') || '0')
+      return na - nb
+    })
+    for (const k of keys) {
+      const str = String(this.questStrings[k] || '')
+      for (let i = 0; i < str.length; i += 1) {
+        const val = Number.parseInt(str[i], 36)
+        out.push(Number.isFinite(val) ? val : 0)
+      }
+    }
+    return out
+  }
+
+  _mapItemToSkua(item) {
+    return {
+      ItemID: Number(item.item_id || item.ItemID || 0),
+      CharItemID: Number(item.char_item_id || item.CharItemID || 0),
+      sName: String(item.name || item.sName || ''),
+      sType: String(item.type || item.sType || 'Item'),
+      sES: String(item.slot || item.sES || ''),
+      bCoins: Boolean(item.ac || Number(item.bCoins || 0)),
+      bEquip: Boolean(item.equipped || Number(item.bEquip || 0)),
+      bUpg: Boolean(item.member || Number(item.bUpg || 0)),
+      iLvl: Number(item.level || item.iLvl || 1),
+      iQty: Number(item.quantity || item.iQty || 1),
+      iStk: Number(item.max_stack || item.iStk || 1),
+      sMeta: String(item.meta || item.sMeta || ''),
+    }
+  }
+
+  _buildSkuaHostState() {
+    const toAuraList = (map) => Array.from((map || new Map()).values()).map((a) => ({
+      nam: String(a.name || ''),
+      val: Number(a.stacks || 1),
+      dur: a.expiresAt ? Math.max(0, Math.round((a.expiresAt - Date.now()) / 1000)) : 60,
+    }))
+    const shopObj = this.lastShopInfo ? {
+      ID: Number(this.lastShopInfo.ShopID || 0),
+      Name: String(this.lastShopInfo.sName || ''),
+      Items: Array.isArray(this.lastShopInfo.items) ? this.lastShopInfo.items : [],
+    } : null
+    return {
+      Connected: Boolean(this.client?.connected),
+      Loaded: Boolean(this.inventoryLoaded && this.joinedFirstRoom),
+      LoggedIn: Boolean(this.client?.loggedIn),
+      Username: this.username,
+      PlayerId: Number(this.userId || 0),
+      ServerName: this.activeServerName || '',
+      IsMember: false,
+      Level: Number(this.playerLevel || 1),
+      Gold: Number(this.gold || 0),
+      Acs: Number(this.acs || 0),
+      Health: Number(this.playerHp || 100),
+      MaxHealth: Math.max(1, Number(this.playerMaxHp || 100)),
+      Mana: Number(this.playerMp || 100),
+      MaxMana: Math.max(1, Number(this.playerMaxMp || 100)),
+      State: this.playerDead ? 0 : (this.inCombat ? 2 : 1),
+      MapName: this.currentMap || 'battleon',
+      FullMapName: this.currentAreaFull || this.currentMap || 'battleon-1',
+      RoomId: Number(this.roomId || 1),
+      Cell: this.currentCell || 'Enter',
+      Pad: this.currentPad || 'Spawn',
+      Cells: Array.from(new Set(['Enter', ...this.roomMonsters.map((m) => m.frame).filter(Boolean)])),
+      PlayerNames: [this.username, ...Array.from(this.roomPlayers)],
+      Inventory: (this.inventory || []).map((i) => this._mapItemToSkua(i)),
+      BagSlots: Number(this.bagSlots || 60),
+      Bank: (this.bank || []).map((i) => this._mapItemToSkua(i)),
+      BankSlots: Number(this.bankSlots || 100),
+      BankLoaded: Boolean(this.bankLoaded),
+      House: (this.house || []).map((i) => this._mapItemToSkua(i)),
+      HouseSlots: Number(this.houseSlots || 100),
+      TempInv: Array.from(this.tempInventory.entries()).map(([nm, qty]) => ({ ItemID: 0, sName: nm, iQty: Number(qty || 1), bTemp: true })),
+      Factions: (this.reputation || []).map((f) => ({ sName: f.name, iRank: Number(f.rank || 1), iSpillRep: Number(f.current_xp || 0), iRepToRank: Number(f.required_xp || 900) })),
+      Monsters: (this.roomMonsters || []).map((m) => ({
+        MonID: Number(m.monId || 0),
+        MonMapID: Number(m.monMapId || 0),
+        strMonName: String(m.name || ''),
+        strFrame: String(m.frame || 'Enter'),
+        intHP: Number(m.hp || 0),
+        intHPMax: Math.max(1, Number(m.hpMax || 1)),
+        intState: Number(m.state || 0),
+      })),
+      TargetMapId: Number(this.activeCombatTarget || 0),
+      QuestTree: Array.from(this.questMeta.entries()).map(([qid, q]) => ({
+        QuestID: Number(qid),
+        sName: String(q.sName || ''),
+        iSlot: Number(q.iSlot ?? -1),
+        iValue: Number(q.iValue ?? 0),
+        sField: String(q.sField || ''),
+        iIndex: Number(q.iIndex ?? -1),
+        status: q.status || null,
+        oItems: Array.isArray(q.oItems) ? q.oItems : [],
+        turnin: Array.isArray(q.turnin) ? q.turnin : [],
+      })),
+      Drops: Array.from(this.dropMap.entries()).map(([id, offer]) => ({
+        ItemID: Number(id),
+        sName: String(offer.name || ''),
+        bCoins: Boolean(offer.isAc),
+        iQty: Number(offer.qty || 1),
+      })),
+      SelfAuras: toAuraList(this.selfAuras),
+      CurrentShop: shopObj,
+      QuestSlotValues: this._decodeQuestSlots(),
+      Achievements: this.achievements || {},
+    }
+  }
+
+  async _handleSkuaAction(client, body) {
+    if (this.stopping || !client?.connected) return { ok: false, reason: 'Bot berhenti atau terputus.' }
+    while (this.paused && !this.stopping && client.connected) {
+      this._touchProgress()
+      await this._abortableSleep(400)
+    }
+    if (this.stopping || !client.connected) return { ok: false, reason: 'Bot berhenti.' }
+
+    const op = String(body?.op || '')
+    this._touchProgress()
+
+    if (op === 'join') {
+      const targetMap = this._resolveJoinMap(body.map || 'battleon')
+      await this._leaveCombatForTransfer(client)
+      this.lastTferAt = Date.now()
+      const joined = this._waitFor(this.moveWaiters, 6000)
+      client.sendXt('cmd', this.roomId, 'tfer', this.username, targetMap)
+      const ok = Boolean(await joined)
+      if (ok && body.cell && body.cell !== 'Enter') {
+        await this._moveToCell(client, body.cell, body.pad || 'Spawn')
+      }
+      return { ok }
+    }
+    if (op === 'jump') {
+      await this._moveToCell(client, body.cell || 'Enter', body.pad || 'Spawn')
+      return { ok: true }
+    }
+    if (op === 'attack_id' || op === 'attack_name') {
+      const mob = op === 'attack_id'
+        ? (this.roomMonsters.find((m) => String(m.monMapId) === String(body.monMapId)) || this._findMonster('*'))
+        : this._findMonster(String(body.name || '*'))
+      if (!mob) return { ok: false }
+      if (mob.frame && mob.frame !== this.currentCell) await this._moveToCell(client, mob.frame, 'Left')
+      this.activeCombatTarget = mob.monMapId
+      this.summary.target = { id: mob.monMapId, name: mob.name, cell: mob.frame, hp: mob.hp, hp_max: mob.hpMax || mob.hp || 1000 }
+      this.actionId += 1
+      client.sendXt('gar', this.roomId, this.actionId, `aa>m:${mob.monMapId}`, 'wvz')
+      return { ok: true }
+    }
+    if (op === 'cancel_target') {
+      this.activeCombatTarget = null
+      this.summary.target = null
+      return { ok: true }
+    }
+    if (op === 'skill') {
+      const idx = Number(body.index || 0)
+      const mob = (this.activeCombatTarget && this.roomMonsters.find((m) => String(m.monMapId) === String(this.activeCombatTarget) && m.state !== 0 && m.hp > 0))
+        || this._findMonster('*')
+      if (!mob) return { ok: false }
+      this.actionId += 1
+      const key = idx <= 0 ? 'aa' : (idx >= 5 ? 'i1' : `a${idx}`)
+      client.sendXt('gar', this.roomId, this.actionId, `${key}>m:${mob.monMapId}`, 'wvz')
+      return { ok: true }
+    }
+    if (op === 'rest') {
+      client.sendXt('restPlayer', this.roomId)
+      return { ok: true }
+    }
+    if (op === 'get_map_item') {
+      client.sendXt('getMapItem', this.roomId, String(body.itemId || 0))
+      await this._abortableSleep(450)
+      return { ok: true }
+    }
+    if (op === 'equip') {
+      client.sendXt('equipItem', this.roomId, String(body.itemId || 0))
+      await this._abortableSleep(450)
+      return { ok: true }
+    }
+    if (op === 'pickup') {
+      const itemName = String(body.item || '').trim()
+      for (const [id, offer] of this.dropMap) {
+        if (normalizeName(offer.name) === normalizeName(itemName)) {
+          this._requestDrop(id, offer.name, offer)
+          break
+        }
+      }
+      return { ok: true }
+    }
+    if (op === 'reject') {
+      const itemName = normalizeName(body.item || '')
+      for (const [id, offer] of this.dropMap) {
+        if (normalizeName(offer.name) === itemName) this.dropMap.delete(id)
+      }
+      return { ok: true }
+    }
+    if (op === 'load_quests') {
+      const ids = Array.isArray(body.ids) ? body.ids.map(String) : []
+      if (ids.length > 0) {
+        client.sendXt('getQuests', this.roomId, ...ids)
+        await this._abortableSleep(450)
+      }
+      return { ok: true }
+    }
+    if (op === 'accept_quest') {
+      const qid = String(body.questId || 0)
+      client.sendXt('acceptQuest', this.roomId, qid)
+      await this._abortableSleep(350)
+      return { ok: true }
+    }
+    if (op === 'complete_quest') {
+      const qid = String(body.questId || 0)
+      const reward = String(body.rewardItemId ?? -1)
+      this.activeTurnInQuestId = qid
+      const turnIn = this._waitFor(this.turnInWaiters, 5000, (r) => !r?.questId || String(r.questId) === qid)
+      client.sendXt('tryQuestComplete', this.roomId, qid, reward, Boolean(body.special), 'wvz')
+      const res = await turnIn
+      this.activeTurnInQuestId = null
+      return { ok: Boolean(res?.ok) }
+    }
+    if (op === 'update_quest') {
+      if (body.slot >= 0) {
+        this.questStrings = updateQuestSlotValue(this.questStrings || {}, Number(body.slot), Number(body.value || 1))
+      }
+      return { ok: true }
+    }
+    if (op === 'load_bank') {
+      await this.requestBankLoad()
+      return { ok: true }
+    }
+    if (op === 'to_bank' || op === 'to_inv' || op === 'house_to_bank') {
+      const actionMap = { to_bank: 'to_bank', to_inv: 'to_inventory', house_to_bank: 'house_to_bank' }
+      const ok = await this._queueBankAction(() => this._moveBankItem(actionMap[op], {
+        item_id: String(body.itemId || ''),
+        char_item_id: String(body.charItemId || ''),
+      }))
+      return { ok }
+    }
+    if (op === 'load_shop') {
+      const info = await this._loadShopInfo(client, Number(body.shopId || 0))
+      return {
+        ok: Boolean(info),
+        shop: info ? { ID: Number(info.ShopID || 0), Name: String(info.sName || ''), Items: Array.isArray(info.items) ? info.items : [] } : null,
+      }
+    }
+    if (op === 'buy_item') {
+      try {
+        await this._executeBuyItem(client, {
+          shop_id: Number(body.shopId || 0),
+          item_id: Number(body.itemId || 0),
+          shop_item_id: Number(body.shopItemId || -1),
+          item: '',
+          qty: Number(body.quantity || 1),
+          check_owned: false,
+        })
+        return { ok: true }
+      } catch (err) {
+        return { ok: false, reason: err.message }
+      }
+    }
+    if (op === 'sell_item') {
+      if (!this.allowSell) return { ok: false, reason: 'Penjualan item (allowSell) dimatikan oleh Operator.' }
+      const waitSell = this._waitFor(this.sellWaiters, 5000)
+      client.sendXt('sellItem', this.roomId, String(body.itemId || 0), String(body.quantity || 1), String(body.charItemId || 0))
+      const res = await waitSell
+      return { ok: Boolean(res?.bSuccess || res?.iSel) }
+    }
+    if (op === 'send_packet') {
+      const raw = String(body.packet || '')
+      if (/%(buyItem|sellItem)%/i.test(raw)) {
+        return { ok: false, reason: 'Packet mentah buyItem/sellItem diblokir demi keamanan AC.' }
+      }
+      if (raw.startsWith('%xt%')) client.sendRaw(raw)
+      return { ok: true }
+    }
+    if (op === 'goto') {
+      client.sendXt('cmd', this.roomId, 'goto', String(body.username || ''))
+      return { ok: true }
+    }
+    return { ok: true }
+  }
+
+  async _executeSkuaScript(client) {
+    const bridgeToken = randomUUID()
+    const readJson = (req) => new Promise((resolve) => {
+      let buf = ''
+      req.on('data', (c) => { buf += c })
+      req.on('end', () => {
+        try { resolve(buf ? JSON.parse(buf) : {}) } catch { resolve({}) }
+      })
+    })
+
+    const server = http.createServer(async (req, res) => {
+      const auth = String(req.headers.authorization || '')
+      const tok = auth.startsWith('Bearer ') ? auth.slice(7) : ''
+      if (tok.length !== bridgeToken.length || !timingSafeEqual(Buffer.from(tok), Buffer.from(bridgeToken))) {
+        res.statusCode = 401
+        res.end('{"ok":false}')
+        return
+      }
+      res.setHeader('Content-Type', 'application/json')
+      if (req.method === 'GET' && req.url === '/state') {
+        res.end(JSON.stringify({ stop: this.stopping || !client.connected, state: this._buildSkuaHostState() }))
+        return
+      }
+      const body = await readJson(req)
+      if (req.url === '/log') {
+        this.log(`[skua] ${String(body.message || '')}`)
+        this._touchProgress()
+        res.end('{"ok":true}')
+        return
+      }
+      if (req.url === '/stage') {
+        this.summary.stage = String(body.stage || this.summary.stage)
+        this._touchProgress()
+        res.end('{"ok":true}')
+        return
+      }
+      if (req.url === '/stop') {
+        res.end('{"ok":true}')
+        if (!this.stopping) void this.stop(String(body.reason || 'Script Skua selesai'))
+        return
+      }
+      if (req.url === '/action') {
+        const result = await this._handleSkuaAction(client, body)
+        res.end(JSON.stringify(result))
+        return
+      }
+      res.statusCode = 404
+      res.end('{"ok":false}')
+    })
+
+    this.skuaBridgeServer = server
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const addr = server.address()
+    const hostUrl = `http://127.0.0.1:${addr.port}`
+    this.summary.stage = `Menjalankan Skua C#: ${this.scriptName}`
+    this.log(`[skua] memulai ${this.scriptName}.cs via Roslyn host bridge (${hostUrl})...`)
+
+    const child = spawnSkuaProcess({
+      scriptName: `${this.scriptName || 'Script'}.cs`,
+      rawContent: this.skuaRawContent,
+      hostUrl,
+      token: bridgeToken,
+      optionsJson: JSON.stringify(this.skuaOptions || {}),
+    })
+    this.skuaChild = child
+    child.stderr.on('data', (chunk) => {
+      const txt = String(chunk || '').trim()
+      if (txt) this.log(`[skua-err] ${txt}`)
+    })
+
+    try {
+      await new Promise((resolve, reject) => {
+        const pollDisconnect = setInterval(() => {
+          if (this.stopping || !client.connected) {
+            clearInterval(pollDisconnect)
+            try { child.kill() } catch {}
+            resolve()
+          }
+        }, 500)
+        child.on('exit', (code) => {
+          clearInterval(pollDisconnect)
+          if (!this.stopping && code && code !== 0) reject(new Error(`SkuaRunner keluar dengan kode ${code}`))
+          else resolve()
+        })
+        child.on('error', (err) => {
+          clearInterval(pollDisconnect)
+          reject(err)
+        })
+      })
+    } finally {
+      try { child.kill() } catch {}
+      try { server.close() } catch {}
+      this.skuaChild = null
+      this.skuaBridgeServer = null
+    }
+
     if (!this.stopping && !client.connected) {
       throw new Error('Koneksi socket ditutup oleh server.')
     }

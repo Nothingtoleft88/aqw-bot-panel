@@ -6,10 +6,14 @@ data/*.db
 data/*.db-shm
 data/*.db-wal
 data/.secret.key
+data/skua-scripts/
 *.log
 .DS_Store
 Thumbs.db
 android/build/
 android/assets/
 android/dist/
+android/out/
 android/debug.keystore
+skua-runner/**/bin/
+skua-runner/**/obj/

@@ -12,6 +12,7 @@ import { encryptSecret, decryptSecret } from '../crypto.js'
 import { fetchAqwCharacterSnapshot } from '../../worker/fetch-classes.js'
 import { normalizeClassProgress, pickActiveClass } from '../../worker/condition-engine.js'
 import { parseGbot } from '../gbot.js'
+import { checkSkuaScript, isSkuaSource } from '../skua.js'
 import { requireAuth } from './auth.js'
 
 const router = Router()
@@ -98,7 +99,7 @@ router.get('/:id', async (req, res) => {
   const { servers: liveServers, live: serversLive } = await fetchLiveServers(false)
 
   const scripts = db
-    .prepare('SELECT id, name, category, description, source_format, command_count, commands_json, updated_at FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC')
+    .prepare('SELECT id, name, category, description, source_format, command_count, commands_json, skua_meta_json, updated_at FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC')
     .all(req.user.id)
     .map((s) => ({
       id: s.id,
@@ -108,6 +109,7 @@ router.get('/:id', async (req, res) => {
       source_format: s.source_format,
       command_count: s.command_count,
       commands: parseJsonSafe(s.commands_json, []),
+      skua_meta: parseJsonSafe(s.skua_meta_json, {}),
       updated_at: s.updated_at,
     }))
 
@@ -459,13 +461,27 @@ router.post('/:id/start', async (req, res) => {
 
   let inlineCommands = null
   let inlineScriptName = ''
+  let inlineSkuaRaw = ''
   if (req.body?.inline_raw_content) {
-    try {
-      const parsed = parseGbot(String(req.body.inline_raw_content))
-      inlineCommands = parsed.commands
-      inlineScriptName = String(req.body?.inline_filename || 'Uploaded.gbot').replace(/\.(gbot|json|txt)$/i, '')
-    } catch (err) {
-      return res.status(400).json({ error: err.message })
+    const rawInline = String(req.body.inline_raw_content)
+    const inlineFile = String(req.body?.inline_filename || 'Uploaded.gbot')
+    if (isSkuaSource(rawInline, inlineFile)) {
+      try {
+        const rep = checkSkuaScript(rawInline, inlineFile.endsWith('.cs') ? inlineFile : `${inlineFile}.cs`)
+        if (!rep.ok) return res.status(400).json({ error: rep.reason || 'Kompilasi C# Skua gagal.' })
+        inlineSkuaRaw = rawInline
+        inlineScriptName = inlineFile.replace(/\.cs$/i, '')
+      } catch (err) {
+        return res.status(400).json({ error: err.message })
+      }
+    } else {
+      try {
+        const parsed = parseGbot(rawInline)
+        inlineCommands = parsed.commands
+        inlineScriptName = inlineFile.replace(/\.(gbot|json|txt)$/i, '')
+      } catch (err) {
+        return res.status(400).json({ error: err.message })
+      }
     }
   }
 
@@ -497,9 +513,11 @@ router.post('/:id/start', async (req, res) => {
   try {
     const updated = await startBot(bot.id, {
       server: req.body?.server,
-      script_id: inlineCommands ? null : scriptId,
+      script_id: (inlineCommands || inlineSkuaRaw) ? null : scriptId,
       inline_commands: inlineCommands,
+      inline_skua_raw: inlineSkuaRaw,
       inline_script_name: inlineScriptName,
+      skua_options: req.body?.skua_options,
       character_id: characterId,
       direct_username: rawUser,
       direct_password: rawPass,
@@ -559,11 +577,20 @@ router.post('/:id/readiness', (req, res) => {
   const ch = charId ? db.prepare('SELECT * FROM characters WHERE id = ? AND user_id = ?').get(Number(charId), req.user.id) : null
   let commands = script ? parseJsonSafe(script.commands_json, []) : []
   let scriptName = script?.name || ''
+  let isSkua = script?.source_format === 'skua-cs'
   if (req.body?.inline_raw_content) {
-    try {
-      commands = parseGbot(String(req.body.inline_raw_content)).commands
-      scriptName = String(req.body?.inline_filename || 'Uploaded')
-    } catch {}
+    const rawInline = String(req.body.inline_raw_content)
+    const inlineFile = String(req.body?.inline_filename || 'Uploaded')
+    if (isSkuaSource(rawInline, inlineFile)) {
+      isSkua = true
+      commands = []
+      scriptName = inlineFile
+    } else {
+      try {
+        commands = parseGbot(rawInline).commands
+        scriptName = inlineFile
+      } catch {}
+    }
   }
   const state = {
     inventory: parseJsonSafe(ch?.inventory_json, []),
@@ -576,6 +603,9 @@ router.post('/:id/readiness', (req, res) => {
     stopQty: Number(req.body?.stop_qty ?? bot.stop_qty ?? 1),
   }
   const checks = buildPreStartReadiness(commands, scriptName, state)
+  if (isSkua) {
+    checks.unshift({ id: 'skua_cs', label: 'Skua C# (.cs)', status: 'ok', detail: 'Dieksekusi oleh SkuaRunner (Roslyn)' })
+  }
   res.json({ checks })
 })
 

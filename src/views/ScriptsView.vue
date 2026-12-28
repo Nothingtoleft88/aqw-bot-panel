@@ -22,9 +22,15 @@ const formName = ref('')
 const formCategory = ref('Custom')
 const formDesc = ref('')
 const formContent = ref('')
+const formSourceFormat = ref('')
 const editorMode = ref('code') // 'code' | 'visual'
 const saving = ref(false)
 const fileInput = ref(null)
+const skuaLibInput = ref(null)
+const showSkuaLib = ref(false)
+const skuaLibFiles = ref([])
+const loadingSkuaLib = ref(false)
+const skuaLibPath = ref('')
 
 // Daily / Weekly Checklist & Queue state
 const showDailies = ref(false)
@@ -201,6 +207,8 @@ async function selectScript(script) {
     formCategory.value = res.script.category || 'Custom'
     formDesc.value = res.script.description || ''
     formContent.value = res.script.raw_content || ''
+    formSourceFormat.value = res.script.source_format || ''
+    scriptAudit.value = null
   } catch (err) {
     error.value = err.message
   }
@@ -214,32 +222,109 @@ async function handleFileUpload(e) {
   const file = e.target.files?.[0]
   if (!file) return
   const text = await file.text()
+  const isCs = /\.cs$/i.test(file.name)
   editing.value = { id: null }
-  formName.value = file.name.replace(/\.(gbot|json|txt)$/i, '')
+  formName.value = file.name.replace(/\.(gbot|json|txt|cs)$/i, '')
   formCategory.value = activeCategory.value !== 'Semua' ? activeCategory.value : 'Custom'
   formDesc.value = `Diimport dari ${file.name}`
   formContent.value = text
+  formSourceFormat.value = isCs ? 'skua-cs' : ''
   e.target.value = ''
-  await inspectEditorScript()
+  await inspectEditorScript(isCs ? `${formName.value}.cs` : `${formName.value}.gbot`)
 }
 
-async function inspectEditorScript() {
+async function inspectEditorScript(overrideFilename = '') {
   if (!formContent.value.trim()) return
   auditing.value = true
   scriptAudit.value = null
+  const fn = overrideFilename || (formSourceFormat.value === 'skua-cs' || /\/\/cs_include|ScriptMain\s*\(\s*IScriptInterface/i.test(formContent.value)
+    ? `${formName.value || 'script'}.cs`
+    : `${formName.value || 'script'}.gbot`)
   try {
     const res = await fetch('/api/scripts/check', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename: `${formName.value || 'script'}.gbot`, raw_content: formContent.value }),
+      body: JSON.stringify({ filename: fn, raw_content: formContent.value }),
     })
     const data = await res.json().catch(() => ({}))
     scriptAudit.value = data
+    if (data.source_format === 'skua-cs') formSourceFormat.value = 'skua-cs'
   } catch (err) {
     scriptAudit.value = { ok: false, reason: err.message, unsupported: [], broken_jumps: [], warnings: [], suggestions: [] }
   } finally {
     auditing.value = false
+  }
+}
+
+async function toggleSkuaLibrary() {
+  showSkuaLib.value = !showSkuaLib.value
+  if (showSkuaLib.value) await loadSkuaLibrary()
+}
+
+async function loadSkuaLibrary() {
+  loadingSkuaLib.value = true
+  try {
+    const res = await apiFetch('/api/scripts/library')
+    skuaLibFiles.value = res.files || []
+  } catch (err) {
+    pushToast(err.message, 'error')
+  } finally {
+    loadingSkuaLib.value = false
+  }
+}
+
+async function handleSkuaLibUpload(e) {
+  const files = Array.from(e.target.files || [])
+  if (!files.length) return
+  try {
+    for (const f of files) {
+      const content = await f.text()
+      const rel = skuaLibPath.value.trim() && files.length === 1
+        ? skuaLibPath.value.trim()
+        : (f.webkitRelativePath ? f.webkitRelativePath.replace(/^[^/]+\//, '') : f.name)
+      await apiFetch('/api/scripts/library', {
+        method: 'POST',
+        body: JSON.stringify({ path: rel, content }),
+      })
+    }
+    skuaLibPath.value = ''
+    pushToast(`${files.length} file .cs ditambahkan ke Library Skua.`)
+    await loadSkuaLibrary()
+  } catch (err) {
+    pushToast(err.message, 'error')
+  } finally {
+    e.target.value = ''
+  }
+}
+
+async function importFromSkuaLib(fileEntry) {
+  try {
+    const res = await apiFetch('/api/scripts/library/import', {
+      method: 'POST',
+      body: JSON.stringify({ path: fileEntry.rel_path }),
+    })
+    editing.value = { id: null }
+    formName.value = res.name
+    formCategory.value = fileEntry.rel_path.toLowerCase().includes('legion') ? 'Class' : 'Custom'
+    formDesc.value = `Skua C# (${fileEntry.path})`
+    formContent.value = res.content
+    formSourceFormat.value = 'skua-cs'
+    scriptAudit.value = res.check || null
+    showSkuaLib.value = false
+    pushToast(`${fileEntry.path} dimuat ke editor.`)
+  } catch (err) {
+    pushToast(err.message, 'error')
+  }
+}
+
+async function deleteFromSkuaLib(fileEntry) {
+  if (!window.confirm(`Hapus ${fileEntry.path} dari Library C#?`)) return
+  try {
+    await apiFetch(`/api/scripts/library?path=${encodeURIComponent(fileEntry.rel_path)}`, { method: 'DELETE' })
+    await loadSkuaLibrary()
+  } catch (err) {
+    pushToast(err.message, 'error')
   }
 }
 
@@ -287,6 +372,7 @@ async function saveScript() {
       category: formCategory.value,
       description: formDesc.value.trim(),
       raw_content: formContent.value,
+      ...(formSourceFormat.value ? { source_format: formSourceFormat.value } : {}),
     }
     if (editing.value?.id) {
       const res = await apiFetch(`/api/scripts/${editing.value.id}`, {
@@ -380,7 +466,7 @@ async function createDailyQueueScript() {
 </script>
 
 <template>
-  <AppShell title="Script .gbot" subtitle="Pengelompokan Story, Class, Reputation, Farming, Endgame, Daily & Custom">
+  <AppShell title="Script .gbot & Skua .cs" subtitle="Pengelompokan Story, Class, Reputation, Farming, Endgame, Daily &amp; Custom (.gbot / .cs)">
     <div class="flex flex-col gap-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm text-[#b8aa97]">
@@ -390,10 +476,22 @@ async function createDailyQueueScript() {
           <input
             ref="fileInput"
             type="file"
-            accept=".gbot,.json,.txt"
+            accept=".gbot,.json,.txt,.cs"
             class="hidden"
             @change="handleFileUpload"
           />
+          <input
+            ref="skuaLibInput"
+            type="file"
+            accept=".cs"
+            multiple
+            class="hidden"
+            @change="handleSkuaLibUpload"
+          />
+          <button type="button" class="btn-outline px-3 py-2 text-xs" @click="toggleSkuaLibrary">
+            <FileCode class="h-3.5 w-3.5 text-emerald-300" />
+            <span>Library Skua (.cs)</span>
+          </button>
           <button type="button" class="btn-outline px-3 py-2 text-xs" @click="toggleClassRoutes">
             <Compass class="h-3.5 w-3.5 text-purple-300" />
             <span>Rute Unlock Class</span>
@@ -408,7 +506,7 @@ async function createDailyQueueScript() {
           </button>
           <button type="button" class="btn-outline px-3 py-2 text-xs" @click="triggerUpload">
             <Upload class="h-3.5 w-3.5" />
-            <span>Import .gbot</span>
+            <span>Import .gbot / .cs</span>
           </button>
           <button type="button" class="btn-battle px-4 py-2 text-xs" @click="startNew">
             <Plus class="h-4 w-4" />
@@ -416,6 +514,41 @@ async function createDailyQueueScript() {
           </button>
         </div>
       </div>
+
+      <!-- Skua C# Library & Include Manager -->
+      <section v-if="showSkuaLib" class="panel p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="plaque">Library C# Skua (<code>//cs_include Scripts/...</code>)</h2>
+          <button type="button" class="text-[#b8aa97] hover:text-[#f1eadb] cursor-pointer" @click="showSkuaLib = false">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+        <p class="text-xs text-[#b8aa97]">
+          Semua script <code>.cs</code> dan file dependensi (mis. <code>CoreBots.cs</code>, <code>CoreLR.cs</code>) disimpan lokal untuk compiler Roslyn di PC dan APK Android.
+        </p>
+        <div class="flex flex-col sm:flex-row gap-2 text-xs">
+          <input v-model="skuaLibPath" type="text" class="field-input py-1.5 text-xs sm:flex-1" placeholder="Path opsional (mis. Custom/CoreCustom.cs) jika upload 1 file" />
+          <button type="button" class="btn-battle px-3 py-1.5 text-xs" @click="skuaLibInput?.click()">
+            <Upload class="h-3.5 w-3.5" />
+            <span>Upload Helper .cs</span>
+          </button>
+        </div>
+        <p v-if="loadingSkuaLib" class="text-xs text-[#b8aa97]">Memuat daftar file .cs...</p>
+        <div v-else class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 max-h-64 overflow-auto pr-1">
+          <div v-for="f in skuaLibFiles" :key="f.path" class="flex items-center justify-between gap-2 rounded border border-[#5d4c32]/70 bg-black/40 p-2 text-xs">
+            <div class="min-w-0">
+              <div class="font-mono text-[#f1eadb] truncate">{{ f.path }}</div>
+              <div class="text-[10px] text-[#b8aa97]">{{ Math.max(1, Math.round((f.size || 0) / 1024)) }} KB</div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" class="btn-outline px-2 py-1 text-[10px]" @click="importFromSkuaLib(f)">Pakai</button>
+              <button type="button" class="text-red-400 hover:text-red-300 px-1" title="Hapus file" @click="deleteFromSkuaLib(f)">
+                <Trash2 class="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <!-- Class Unlock Routes Planner (#4 + Legion Revenant Stages) -->
       <section v-if="showClassRoutes" class="panel p-4 space-y-3">
@@ -769,8 +902,17 @@ async function createDailyQueueScript() {
 
             <div v-if="scriptAudit" class="rounded border p-3 text-xs space-y-2" :class="scriptAudit.ok ? 'border-emerald-700/70 bg-emerald-950/30' : 'border-red-700/70 bg-red-950/40'">
               <div class="font-semibold" :class="scriptAudit.ok ? 'text-emerald-300' : 'text-red-300'">
-                {{ scriptAudit.ok ? `Lolos Pemeriksaan (${scriptAudit.format} • ${scriptAudit.command_count} step)` : (scriptAudit.reason || 'Script memiliki masalah:') }}
+                {{ scriptAudit.ok
+                  ? (scriptAudit.source_format === 'skua-cs'
+                    ? `Compile Sukses (Skua C# • Main: ${scriptAudit.mainType || 'ScriptMain'} • ${scriptAudit.includes?.length || 0} include • ${scriptAudit.options?.length || 0} opsi)`
+                    : `Lolos Pemeriksaan (${scriptAudit.format} • ${scriptAudit.command_count} step)`)
+                  : (scriptAudit.reason || 'Script memiliki masalah:') }}
               </div>
+              <ul v-if="scriptAudit.diagnostics?.length && !scriptAudit.ok" class="space-y-1 text-red-200 font-mono text-[11px]">
+                <li v-for="(d, i) in scriptAudit.diagnostics.filter((x) => x.severity === 'error').slice(0, 8)" :key="'d-' + i">
+                  • {{ d.id }} ({{ d.line }}:{{ d.column }}): {{ d.message }}
+                </li>
+              </ul>
               <ul v-if="scriptAudit.unsupported?.length" class="space-y-1 text-red-200">
                 <li v-for="(u, i) in scriptAudit.unsupported" :key="'u-' + i">
                   <strong>Step #{{ u.index }} ({{ u.command }}):</strong> {{ u.reason }} — <span class="text-amber-300">{{ u.fix_hint }}</span>
@@ -782,8 +924,11 @@ async function createDailyQueueScript() {
                 </li>
               </ul>
               <ul v-if="scriptAudit.warnings?.length" class="space-y-1 text-amber-200">
-                <li v-for="(w, i) in scriptAudit.warnings" :key="'w-' + i">• {{ w.message }}</li>
+                <li v-for="(w, i) in scriptAudit.warnings" :key="'w-' + i">• {{ typeof w === 'string' ? w : w.message }}</li>
               </ul>
+              <div v-if="scriptAudit.includes?.length" class="text-[11px] text-[#b8aa97]">
+                Includes: <span class="font-mono text-[#f1eadb]">{{ scriptAudit.includes.join(', ') }}</span>
+              </div>
             </div>
 
             <div v-if="editing.commands?.length" class="pt-2 border-t border-[#5d4c32]/60">

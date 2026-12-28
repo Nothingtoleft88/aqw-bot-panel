@@ -173,6 +173,9 @@ export function initDatabase() {
   if (!scriptCols.has('category')) {
     db.exec("ALTER TABLE scripts ADD COLUMN category TEXT NOT NULL DEFAULT 'Custom';")
   }
+  if (!scriptCols.has('skua_meta_json')) {
+    db.exec("ALTER TABLE scripts ADD COLUMN skua_meta_json TEXT NOT NULL DEFAULT '{}';")
+  }
 
   const botCols = new Set(db.prepare('PRAGMA table_info(bots)').all().map((c) => c.name))
   if (!botCols.has('allow_sell')) db.exec('ALTER TABLE bots ADD COLUMN allow_sell INTEGER NOT NULL DEFAULT 0;')
@@ -212,6 +215,7 @@ export function initDatabase() {
   if (!botCols.has('stop_on_target_level')) db.exec('ALTER TABLE bots ADD COLUMN stop_on_target_level INTEGER NOT NULL DEFAULT 0;')
   if (!botCols.has('resume_from_checkpoint')) db.exec('ALTER TABLE bots ADD COLUMN resume_from_checkpoint INTEGER NOT NULL DEFAULT 1;')
   if (!botCols.has('task_queue_json')) db.exec("ALTER TABLE bots ADD COLUMN task_queue_json TEXT NOT NULL DEFAULT '[]';")
+  if (!botCols.has('skua_options_json')) db.exec("ALTER TABLE bots ADD COLUMN skua_options_json TEXT NOT NULL DEFAULT '{}';")
 
   const userCount = db.prepare('SELECT COUNT(*) AS c FROM users').get().c
   if (userCount === 0) {

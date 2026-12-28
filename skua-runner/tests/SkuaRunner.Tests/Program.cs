@@ -1,0 +1,258 @@
+using Skua.Core.Models.Factions;
+using Skua.Core.Models.Items;
+using Skua.Core.Models.Monsters;
+using Skua.Core.Models.Quests;
+using Skua.Core.Models.Shops;
+using SkuaRunner.Core.Bridge;
+using SkuaRunner.Core.Compile;
+using SkuaRunner.Core.Runtime;
+
+namespace SkuaRunner.Tests;
+
+internal sealed class MockHostBridge : IHostBridge
+{
+    public readonly HostGameState State = new()
+    {
+        Connected = true,
+        Loaded = true,
+        LoggedIn = true,
+        Username = "TestOperator",
+        PlayerId = 1001,
+        Level = 100,
+        Gold = 5_000_000,
+        Acs = 2000,
+        MapName = "battleon",
+        FullMapName = "battleon-99999",
+        Cell = "Enter",
+        Pad = "Spawn",
+        Inventory =
+        {
+            new InventoryItem { ID = 10, CharItemID = 101, Name = "Legion Token", Quantity = 50, MaxStack = 50000, CategoryString = "Resource" },
+            new InventoryItem { ID = 20, CharItemID = 102, Name = "Legion Revenant", Quantity = 1, MaxStack = 1, CategoryString = "Class", Equipped = true },
+        },
+        Bank =
+        {
+            new InventoryItem { ID = 30, CharItemID = 103, Name = "Dark Token", Quantity = 100, MaxStack = 600, CategoryString = "Resource" },
+        },
+        Factions =
+        {
+            new Faction { Name = "Evil", Rank = 10, Rep = 0 },
+            new Faction { Name = "DoomWood", Rank = 10, Rep = 0 },
+        },
+        QuestSlotValues = new List<int> { 5, 5, 5, 5, 5 },
+        Monsters =
+        {
+            new Monster { ID = 900, MapID = 1, Name = "Skeletal Viking", Cell = "r2", HP = 500, MaxHP = 500, State = 1 },
+        },
+    };
+
+    public readonly List<string> Logs = new();
+    public readonly List<string> Actions = new();
+    public bool ShouldExit { get; set; }
+
+    public HostGameState GetState(CancellationToken ct = default) => State;
+    public void Log(string line) => Logs.Add(line);
+    public void ReportStage(string stage) => Actions.Add($"stage:{stage}");
+    public void RequestStop(string reason = "Script stopped") { ShouldExit = true; Actions.Add($"stop:{reason}"); }
+    public bool JoinMap(string map, string cell = "Enter", string pad = "Spawn")
+    {
+        Actions.Add($"join:{map}:{cell}:{pad}");
+        State.MapName = map.Split('-')[0].ToLowerInvariant();
+        State.FullMapName = map;
+        State.Cell = cell;
+        State.Pad = pad;
+        return true;
+    }
+    public bool JumpCell(string cell, string pad = "Spawn")
+    {
+        Actions.Add($"jump:{cell}:{pad}");
+        State.Cell = cell;
+        State.Pad = pad;
+        return true;
+    }
+    public void AttackMonster(int monMapId)
+    {
+        Actions.Add($"attack_id:{monMapId}");
+        var m = State.Monsters.FirstOrDefault(x => x.MapID == monMapId);
+        if (m != null) { m.HP = 0; m.State = 0; }
+    }
+    public void AttackMonsterByName(string name)
+    {
+        Actions.Add($"attack_name:{name}");
+        var m = State.Monsters.FirstOrDefault(x => name == "*" || x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (m != null) { m.HP = 0; m.State = 0; }
+    }
+    public void CancelTarget() => Actions.Add("cancel_target");
+    public bool CastSkill(int index) { Actions.Add($"skill:{index}"); return true; }
+    public void Rest(bool full = false) => Actions.Add($"rest:{full}");
+    public void GetMapItem(int itemId) => Actions.Add($"map_item:{itemId}");
+    public void EquipItem(int itemId) => Actions.Add($"equip:{itemId}");
+    public void EquipUsableItem(int itemId) => Actions.Add($"equip_usable:{itemId}");
+    public void PickupDrop(string itemName) => Actions.Add($"pickup:{itemName}");
+    public void RejectDrop(string itemName) => Actions.Add($"reject:{itemName}");
+    public void LoadQuests(int[] questIds)
+    {
+        foreach (int id in questIds)
+        {
+            if (State.QuestTree.All(q => q.ID != id))
+                State.QuestTree.Add(new Quest { ID = id, Name = $"Quest {id}", Slot = 0, Value = 1, Status = null });
+        }
+    }
+    public bool AcceptQuest(int questId)
+    {
+        Actions.Add($"accept:{questId}");
+        LoadQuests(new[] { questId });
+        var q = State.QuestTree.First(x => x.ID == questId);
+        q.Status = "p";
+        return true;
+    }
+    public bool CompleteQuest(int questId, int rewardItemId = -1, bool special = false)
+    {
+        Actions.Add($"complete:{questId}:{rewardItemId}");
+        var q = State.QuestTree.FirstOrDefault(x => x.ID == questId);
+        if (q != null) q.Status = null;
+        return true;
+    }
+    public void UpdateQuestClient(int value, int slot) => Actions.Add($"update_quest:{slot}={value}");
+    public void LoadBank() { State.BankLoaded = true; Actions.Add("load_bank"); }
+    public bool ToBank(int itemId, int charItemId) => true;
+    public bool ToInventory(int itemId, int charItemId)
+    {
+        var item = State.Bank.FirstOrDefault(x => x.ID == itemId);
+        if (item == null) return false;
+        State.Bank.Remove(item);
+        State.Inventory.Add(item);
+        Actions.Add($"to_inv:{item.Name}");
+        return true;
+    }
+    public bool HouseToBank(int itemId, int charItemId) => true;
+    public ShopInfo? LoadShop(int shopId) => new(shopId, "MockShop", new() { new ShopItem { ID = 99, ShopItemID = 999, Name = "Test Armor", Cost = 1200, Coins = true } });
+    public (bool Ok, string? Reason) BuyItem(int shopId, int itemId, int shopItemId, int quantity)
+    {
+        Actions.Add($"buy:{shopId}:{itemId}");
+        return (false, "Membutuhkan persetujuan Operator untuk pembelian AC.");
+    }
+    public (bool Ok, string? Reason) SellItem(int itemId, int charItemId, int quantity) => (false, "Penjualan item ditolak oleh konfigurasi bot.");
+    public void SendRawPacket(string packet, string type = "String") => Actions.Add($"raw:{packet}");
+    public bool Relogin(string? serverName = null) => true;
+    public void Logout() => Actions.Add("logout");
+    public void GotoPlayer(string username) => Actions.Add($"goto:{username}");
+}
+
+internal static class Program
+{
+    private static int Main()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".."));
+        string scriptsRoot = Path.Combine(repoRoot, "docs", "vibeskua-reference", "Scripts");
+        if (!Directory.Exists(scriptsRoot))
+        {
+            Console.Error.WriteLine($"Scripts root missing: {scriptsRoot}");
+            return 1;
+        }
+
+        string[] csFiles = Directory.GetFiles(scriptsRoot, "*.cs", SearchOption.AllDirectories)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        Console.WriteLine($"Found {csFiles.Length} reference Skua .cs scripts under {scriptsRoot}");
+
+        IncludeResolver resolver = new(scriptsRoot);
+        ScriptCompiler compiler = new();
+        int failed = 0;
+
+        foreach (string file in csFiles)
+        {
+            ResolvedScript resolved = resolver.ResolveFile(file);
+            CompileResult res = compiler.Compile(resolved, extractOptions: true);
+            string rel = Path.GetRelativePath(scriptsRoot, file);
+            if (!res.Success || string.IsNullOrEmpty(res.MainTypeName))
+            {
+                failed++;
+                Console.Error.WriteLine($"[FAIL] {rel}:");
+                foreach (var err in res.Errors)
+                    Console.Error.WriteLine($"  {err.File}({err.Line},{err.Column}): {err.Id} {err.Message}");
+            }
+            else
+            {
+                Console.WriteLine($"[PASS] {rel} -> {res.MainTypeName} (includes={resolved.Includes.Count}, options={res.Options.Count})");
+            }
+        }
+
+        if (failed > 0)
+        {
+            Console.Error.WriteLine($"Compile sweep failed on {failed}/{csFiles.Length} scripts.");
+            return 1;
+        }
+
+        // Now test runtime execution with Options + Bank + Quest + Monster kill + AC Shop Guard
+        string sampleCode = """
+            //cs_include Scripts/Legion/Revenant/CoreLR.cs
+            using Skua.Core.Interfaces;
+            using Skua.Core.Options;
+
+            public class SampleRunScript
+            {
+                public string OptionsStorage = "SampleRun";
+                public List<IOption> Options = new()
+                {
+                    new Option<bool>("pickDarkToken", "Ambil Dark Token", "Tarik dari bank dulu", true),
+                    new Option<string>("targetMonster", "Target Monster", "Monster target", "Skeletal Viking"),
+                };
+
+                public void ScriptMain(IScriptInterface bot)
+                {
+                    bool pickBank = bot.Config!.Get<bool>("pickDarkToken");
+                    string mobName = bot.Config!.Get<string>("targetMonster") ?? "*";
+                    bot.Log($"Starting SampleRun pickBank={pickBank} mob={mobName}");
+                    if (pickBank) bot.InvHelper.Check("Dark Token", 50, moveToInventory: true);
+                    bot.Map.Join("battleon-99999");
+                    bot.Quests.EnsureAccept(2857);
+                    bot.Hunt.Monster(mobName);
+                    bot.Quests.EnsureComplete(2857);
+                    bot.Shops.Load(100);
+                    bot.Shops.BuyItem(99, 999, 1);
+                    bot.Log("Done SampleRun");
+                }
+            }
+            """;
+
+        ResolvedScript sampleResolved = resolver.ResolveText("SampleRunScript.cs", sampleCode);
+        CompileResult sampleCompiled = compiler.Compile(sampleResolved, extractOptions: true);
+        if (!sampleCompiled.Success || sampleCompiled.Options.Count != 2)
+        {
+            Console.Error.WriteLine($"Sample compile/options failed: success={sampleCompiled.Success}, opts={sampleCompiled.Options.Count}");
+            foreach (var e in sampleCompiled.Errors) Console.Error.WriteLine(e);
+            return 1;
+        }
+
+        MockHostBridge bridge = new();
+        using SkuaBot skuaBot = new(
+            bridge,
+            sampleResolved.Main.Path,
+            sampleResolved.Main.Text,
+            "",
+            new Dictionary<string, string> { ["pickDarkToken"] = "true", ["targetMonster"] = "Skeletal Viking" });
+
+        var (runOk, runErr) = skuaBot.ExecuteCompiled(sampleCompiled);
+        if (!runOk)
+        {
+            Console.Error.WriteLine($"Sample execution failed: {runErr}");
+            return 1;
+        }
+
+        bool movedFromBank = bridge.Actions.Contains("to_inv:Dark Token");
+        bool jumpedAndAttacked = bridge.Actions.Any(a => a.StartsWith("attack_id:1"));
+        bool completedQuest = bridge.Actions.Any(a => a.StartsWith("complete:2857"));
+        bool blockedAcLogged = bridge.Logs.Any(l => l.Contains("persetujuan Operator"));
+        if (!movedFromBank || !jumpedAndAttacked || !completedQuest || !blockedAcLogged)
+        {
+            Console.Error.WriteLine($"Missing expected mock assertions: bank={movedFromBank}, atk={jumpedAndAttacked}, quest={completedQuest}, acLog={blockedAcLogged}");
+            Console.Error.WriteLine("Actions: " + string.Join(", ", bridge.Actions));
+            Console.Error.WriteLine("Logs: " + string.Join(" | ", bridge.Logs));
+            return 1;
+        }
+
+        Console.WriteLine("SKUA_RUNNER_TESTS_PASSED");
+        return 0;
+    }
+}

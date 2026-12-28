@@ -28,6 +28,7 @@ public final class BotSession {
     private static final int[] RANK_TABLE = {0, 900, 3600, 10000, 22500, 44100, 78400, 129600, 202500, 302500};
 
     private static final class Mob {
+        String monId = "0";
         String monMapId;
         String name;
         String frame;
@@ -60,6 +61,14 @@ public final class BotSession {
     private final String scriptName;
     private final String scriptCategory;
     private final JSONArray commands;
+    private final String sourceFormat;
+    private final String skuaRawContent;
+    private final String skuaOptionsJson;
+    private final String skuaSessionId;
+    private final String skuaBridgeToken;
+    private final boolean allowSell;
+    private volatile JSONObject lastShopInfo = null;
+    private final java.util.concurrent.CountDownLatch skuaFinishedSignal = new java.util.concurrent.CountDownLatch(1);
     private final boolean isRepScript;
     private final boolean isClassScript;
     private final String targetFaction;
@@ -239,6 +248,12 @@ public final class BotSession {
         this.scriptName = scriptName == null ? "Script" : scriptName;
         this.scriptCategory = scriptCategory == null ? "" : scriptCategory;
         this.commands = commands == null ? new JSONArray() : commands;
+        this.sourceFormat = botCfg.optString("source_format", "json");
+        this.skuaRawContent = botCfg.optString("skua_raw_content", "");
+        this.skuaOptionsJson = botCfg.optString("skua_options_json", "{}");
+        this.allowSell = botCfg.optBoolean("allow_sell", false);
+        this.skuaSessionId = botId + "-" + runId;
+        this.skuaBridgeToken = CryptoUtil.createSessionToken();
         this.onFinished = onFinished;
         this.onPurchaseChanged = onPurchaseChanged;
 
@@ -351,6 +366,7 @@ public final class BotSession {
             stopping = true;
         }
         resolvePurchaseDecision("", false);
+        if (isSkuaScript()) SkuaNativeBridge.stopScript(skuaSessionId);
         AqwApi.LoginRequest auth = loginRequest;
         if (auth != null) auth.cancel();
         SmartFoxClient active = client;
@@ -657,7 +673,7 @@ public final class BotSession {
         String error = null;
         String reason = "Script selesai (mode non-loop)";
         try {
-            GbotParser.validate(commands);
+            if (!isSkuaScript()) GbotParser.validate(commands);
             while (!stopping) {
                 try {
                     connectAndExecute();
@@ -857,7 +873,11 @@ public final class BotSession {
             if (!stopping) c.sendXtChecked("loadHouseInventory", roomId);
             if (!stopping) ensureActiveBoosts(c, null, null);
 
-            executeCommands(c);
+            if (isSkuaScript()) {
+                executeSkuaScript(c);
+            } else {
+                executeCommands(c);
+            }
         } finally {
             c.destroy();
             synchronized (this) {
@@ -1278,6 +1298,7 @@ public final class BotSession {
         }
         if ("loadShop".equals(cmd) && obj.optJSONObject("shopinfo") != null) {
             JSONObject info = obj.optJSONObject("shopinfo");
+            this.lastShopInfo = info;
             CompletableFuture<JSONObject> awaiting = shopRequest.get();
             if (awaiting != null && client.frameAfter(shopAfterBatch) && info.optInt("ShopID", 0) == requestedShop && info.optJSONArray("items") != null) awaiting.complete(info);
             return;
@@ -1334,6 +1355,7 @@ public final class BotSession {
                         JSONObject mm = monmap.optJSONObject(i);
                         if (mm == null) continue;
                         Mob m = new Mob();
+                        m.monId = mm.optString("MonID", "0");
                         m.monMapId = mm.optString("MonMapID");
                         m.name = defs.getOrDefault(mm.optString("MonID"), "Monster #" + m.monMapId);
                         JSONObject br = branch.get(m.monMapId);
@@ -1873,8 +1895,21 @@ public final class BotSession {
         JSONArray sItems = shopInfo == null ? null : shopInfo.optJSONArray("items");
         if (sItems == null) throw new ScriptControlError("Shop #" + shopId + " gagal dimuat dari server untuk membeli \"" + itemName + "\".");
 
-        JSONObject shopItem = findShopItem(sItems, itemName);
-        if (shopItem == null) throw new ScriptControlError("Item \"" + itemName + "\" tidak ditemukan di Shop #" + shopId + ".");
+        JSONObject shopItem = null;
+        if (cmd.has("item_id") && cmd.optInt("item_id", 0) > 0 && sItems != null) {
+            String targetIid = String.valueOf(cmd.optInt("item_id"));
+            String targetSid = cmd.optInt("shop_item_id", -1) > 0 ? String.valueOf(cmd.optInt("shop_item_id")) : "";
+            for (int i = 0; i < sItems.length(); i++) {
+                JSONObject it = sItems.optJSONObject(i);
+                if (it != null && targetIid.equals(it.optString("ItemID"))
+                        && (targetSid.isEmpty() || targetSid.equals(it.optString("ShopItemID")))) {
+                    shopItem = it;
+                    break;
+                }
+            }
+        }
+        if (shopItem == null && !itemName.isEmpty()) shopItem = findShopItem(sItems, itemName);
+        if (shopItem == null) throw new ScriptControlError("Item \"" + (itemName.isEmpty() ? cmd.optString("item_id") : itemName) + "\" tidak ditemukan di Shop #" + shopId + ".");
 
         long price = shopItem.optLong("iCost", 0);
         boolean isAc = shopItem.optInt("bCoins", 0) != 0;
@@ -2572,6 +2607,354 @@ public final class BotSession {
     }
 
     private void log(String text) { db.appendLog(runId, botId, text); }
+    public boolean isSkuaScript() { return "skua-cs".equals(sourceFormat) || (skuaRawContent != null && !skuaRawContent.isEmpty()); }
+    public String getSkuaSessionId() { return skuaSessionId; }
+    public String getSkuaBridgeToken() { return skuaBridgeToken; }
+    public void logFromSkua(String msg) { log("[skua] " + msg); lastProgressAt = SystemClock.elapsedRealtime(); }
+    public void stageFromSkua(String stage) { lastProgressAt = SystemClock.elapsedRealtime(); updateSummary(summary.optInt("step", 1), stage, "running"); }
+    public void notifySkuaFinished() { skuaFinishedSignal.countDown(); }
+
+    public synchronized JSONObject buildSkuaHostState() {
+        JSONObject state = new JSONObject();
+        try {
+            SmartFoxClient active = client;
+            state.put("Connected", active != null && active.isConnected());
+            state.put("Loaded", sessionReady && !currentArea.isEmpty());
+            state.put("LoggedIn", active != null && active.isConnected() && sessionReady);
+            state.put("Username", username == null ? "" : username);
+            state.put("PlayerId", parseLong(userIdAqw));
+            state.put("ServerName", activeServerName == null ? "" : activeServerName);
+            state.put("IsMember", false);
+            state.put("Level", Math.max(1, playerLevel));
+            state.put("Gold", gold);
+            state.put("Acs", acs);
+            state.put("Health", playerHp > 0 ? playerHp : 100);
+            state.put("MaxHealth", Math.max(1, playerMaxHp));
+            state.put("Mana", playerMp > 0 ? playerMp : 100);
+            state.put("MaxMana", Math.max(1, playerMaxMp));
+            state.put("State", playerDead ? 0 : (inCombat ? 2 : 1));
+            state.put("MapName", currentMap.isEmpty() ? "battleon" : currentMap);
+            state.put("FullMapName", currentArea.isEmpty() ? "battleon-1" : currentArea);
+            state.put("RoomId", roomId);
+            state.put("Cell", currentCell);
+            state.put("Pad", "Spawn");
+            JSONArray cells = new JSONArray().put("Enter");
+            JSONArray mobs = new JSONArray();
+            synchronized (roomMonsters) {
+                for (Mob m : roomMonsters) {
+                    if (m.frame != null && !m.frame.isEmpty()) cells.put(m.frame);
+                    mobs.put(new JSONObject()
+                        .put("MonID", parseLong(m.monId))
+                        .put("MonMapID", parseLong(m.monMapId))
+                        .put("strMonName", m.name)
+                        .put("strFrame", m.frame)
+                        .put("intHP", m.hp)
+                        .put("intHPMax", Math.max(1, m.hpMax))
+                        .put("intState", m.state));
+                }
+            }
+            state.put("Cells", cells);
+            state.put("Monsters", mobs);
+            JSONArray pNames = new JSONArray().put(username == null ? "" : username);
+            synchronized (roomPlayers) { for (String p : roomPlayers) pNames.put(p); }
+            state.put("PlayerNames", pNames);
+            state.put("Inventory", mapArrayToSkua(inventory));
+            state.put("BagSlots", bagSlots);
+            state.put("Bank", mapArrayToSkua(bank));
+            state.put("BankSlots", bankSlots);
+            state.put("BankLoaded", bankLoaded);
+            state.put("House", mapArrayToSkua(house));
+            state.put("HouseSlots", houseSlots);
+            JSONArray tArr = new JSONArray();
+            for (Map.Entry<String, Integer> e : tempInventory.entrySet()) {
+                tArr.put(new JSONObject().put("ItemID", 0).put("sName", e.getKey()).put("iQty", e.getValue()).put("bTemp", true));
+            }
+            state.put("TempInv", tArr);
+            JSONArray fArr = new JSONArray();
+            for (int i = 0; i < reputation.length(); i++) {
+                JSONObject f = reputation.optJSONObject(i);
+                if (f != null) {
+                    fArr.put(new JSONObject()
+                        .put("sName", f.optString("name"))
+                        .put("iRank", f.optInt("rank", 1))
+                        .put("iSpillRep", f.optLong("current_xp", 0))
+                        .put("iRepToRank", f.optLong("required_xp", 900)));
+                }
+            }
+            state.put("Factions", fArr);
+            JSONArray qTree = new JSONArray();
+            for (Map.Entry<String, JSONObject> e : questMeta.entrySet()) {
+                JSONObject q = e.getValue();
+                if (q != null) qTree.put(q);
+            }
+            state.put("QuestTree", qTree);
+            JSONArray dArr = new JSONArray();
+            for (Map.Entry<String, PendingDrop> e : pendingDrops.entrySet()) {
+                JSONObject off = e.getValue().offer;
+                if (off != null) {
+                    dArr.put(new JSONObject()
+                        .put("ItemID", parseLong(e.getKey()))
+                        .put("sName", off.optString("sName"))
+                        .put("bCoins", off.optInt("bCoins", 0) != 0)
+                        .put("iQty", off.optInt("iQty", 1)));
+                }
+            }
+            state.put("Drops", dArr);
+            if (lastShopInfo != null) {
+                state.put("CurrentShop", new JSONObject()
+                    .put("ID", lastShopInfo.optInt("ShopID", 0))
+                    .put("Name", lastShopInfo.optString("sName", ""))
+                    .put("Items", lastShopInfo.optJSONArray("items") != null ? lastShopInfo.optJSONArray("items") : new JSONArray()));
+            }
+            JSONArray slotVals = new JSONArray();
+            java.util.List<String> keys = new java.util.ArrayList<>(questStrings.keySet());
+            keys.sort((a, b) -> {
+                long na = parseLong(a.replace("strQuests", "").isEmpty() ? "0" : a.replace("strQuests", ""));
+                long nb = parseLong(b.replace("strQuests", "").isEmpty() ? "0" : b.replace("strQuests", ""));
+                return Long.compare(na, nb);
+            });
+            for (String k : keys) {
+                String s = questStrings.get(k);
+                if (s == null) continue;
+                for (int i = 0; i < s.length(); i++) {
+                    int val = Character.digit(s.charAt(i), 36);
+                    slotVals.put(val >= 0 ? val : 0);
+                }
+            }
+            state.put("QuestSlotValues", slotVals);
+            JSONObject ach = new JSONObject();
+            for (Map.Entry<String, Long> e : achievements.entrySet()) ach.put(e.getKey(), e.getValue());
+            state.put("Achievements", ach);
+        } catch (Exception ignored) {}
+        return state;
+    }
+
+    private static JSONArray mapArrayToSkua(JSONArray src) throws Exception {
+        JSONArray out = new JSONArray();
+        if (src == null) return out;
+        for (int i = 0; i < src.length(); i++) {
+            JSONObject it = src.optJSONObject(i);
+            if (it == null) continue;
+            out.put(new JSONObject()
+                .put("ItemID", parseLong(it.optString("item_id")))
+                .put("CharItemID", parseLong(it.optString("char_item_id")))
+                .put("sName", it.optString("name"))
+                .put("sType", it.optString("type", "Item"))
+                .put("sES", it.optString("slot", ""))
+                .put("bCoins", it.optBoolean("ac", false))
+                .put("bEquip", it.optBoolean("equipped", false))
+                .put("bUpg", it.optBoolean("member", false))
+                .put("iLvl", it.optInt("level", 1))
+                .put("iQty", it.optInt("quantity", 1))
+                .put("iStk", it.optInt("max_stack", 1))
+                .put("sMeta", it.optString("meta", "")));
+        }
+        return out;
+    }
+
+    public JSONObject handleSkuaAction(JSONObject body) {
+        JSONObject out = new JSONObject();
+        try {
+            SmartFoxClient c = client;
+            if (stopping || c == null || !c.isConnected()) return out.put("ok", false).put("reason", "Bot tidak tersambung.");
+            while (paused && !stopping && c.isConnected()) {
+                lastProgressAt = SystemClock.elapsedRealtime();
+                sleepSafe(400);
+            }
+            if (stopping || !c.isConnected()) return out.put("ok", false).put("reason", "Bot berhenti.");
+            lastProgressAt = SystemClock.elapsedRealtime();
+            String op = body.optString("op", "");
+            switch (op) {
+                case "join": {
+                    String cleanMap = resolveJoinMap(body.optString("map", "battleon-99999"));
+                    if (!matchesArea(currentArea, cleanMap)) {
+                        if (inCombat || !"Enter".equals(currentCell)) {
+                            c.sendXt("moveToCell", roomId, "Enter", "Spawn");
+                            currentCell = "Enter"; inCombat = false; sleepSafe(650);
+                        }
+                        long since = SystemClock.elapsedRealtime() - lastTferAt;
+                        if (since < 2600) sleepSafe(2600 - since);
+                        lastTferAt = SystemClock.elapsedRealtime();
+                        CompletableFuture<Void> awaiting = new CompletableFuture<>();
+                        requestedMap = cleanMap;
+                        moveAfterBatch = c.receivedBatch();
+                        moveRequest = awaiting;
+                        try {
+                            if (c.sendXtChecked("cmd", roomId, "tfer", username, cleanMap)) {
+                                SmartFoxClient.await(awaiting, 7, "map " + cleanMap);
+                            }
+                        } finally { moveRequest = null; }
+                    }
+                    String cell = body.optString("cell", "Enter");
+                    if (!cell.equals(currentCell) && c.sendXtChecked("moveToCell", roomId, cell, body.optString("pad", "Spawn"))) {
+                        currentCell = cell;
+                        sleepSafe(300);
+                    }
+                    return out.put("ok", true);
+                }
+                case "jump": {
+                    String cell = body.optString("cell", "Enter");
+                    if (!cell.equals(currentCell) && c.sendXtChecked("moveToCell", roomId, cell, body.optString("pad", "Spawn"))) {
+                        currentCell = cell;
+                        sleepSafe(250);
+                    }
+                    return out.put("ok", true);
+                }
+                case "attack_id":
+                case "attack_name": {
+                    Mob target = null;
+                    if ("attack_id".equals(op)) {
+                        String mid = String.valueOf(body.optInt("monMapId", 0));
+                        synchronized (roomMonsters) {
+                            for (Mob m : roomMonsters) if (m.monMapId.equals(mid)) { target = m; break; }
+                        }
+                    } else {
+                        target = findMob(body.optString("name", "*"));
+                    }
+                    if (target == null) return out.put("ok", false);
+                    if (!target.frame.equals(currentCell)) {
+                        c.sendXt("moveToCell", roomId, target.frame, "Left");
+                        currentCell = target.frame;
+                        sleepSafe(250);
+                    }
+                    actionId++;
+                    c.sendXtChecked("gar", roomId, actionId, "aa>m:" + target.monMapId, "wvz");
+                    return out.put("ok", true);
+                }
+                case "skill": {
+                    Mob m = findMob("*");
+                    if (m == null) return out.put("ok", false);
+                    actionId++;
+                    int idx = body.optInt("index", 0);
+                    String sk = idx <= 0 ? "aa" : (idx >= 5 ? "i1" : ("a" + idx));
+                    return out.put("ok", c.sendXtChecked("gar", roomId, actionId, sk + ">m:" + m.monMapId, "wvz"));
+                }
+                case "rest":
+                    c.sendXt("restPlayer", roomId);
+                    return out.put("ok", true);
+                case "get_map_item":
+                    c.sendXt("getMapItem", roomId, String.valueOf(body.optInt("itemId", 0)));
+                    sleepSafe(400);
+                    return out.put("ok", true);
+                case "equip":
+                    c.sendXt("equipItem", roomId, String.valueOf(body.optInt("itemId", 0)));
+                    sleepSafe(400);
+                    return out.put("ok", true);
+                case "pickup": {
+                    String want = ConditionEngine.itemKey(body.optString("item", ""));
+                    for (Map.Entry<String, PendingDrop> e : pendingDrops.entrySet()) {
+                        JSONObject off = e.getValue().offer;
+                        if (off != null && ConditionEngine.itemKey(off.optString("sName")).equals(want)) {
+                            requestDrop(e.getKey(), off);
+                            break;
+                        }
+                    }
+                    return out.put("ok", true);
+                }
+                case "load_quests": {
+                    JSONArray ids = body.optJSONArray("ids");
+                    if (ids != null && ids.length() > 0) {
+                        Object[] arr = new Object[ids.length()];
+                        for (int i = 0; i < ids.length(); i++) arr[i] = String.valueOf(ids.optInt(i));
+                        c.sendXt("getQuests", roomId, arr);
+                        sleepSafe(400);
+                    }
+                    return out.put("ok", true);
+                }
+                case "accept_quest":
+                    c.sendXt("acceptQuest", roomId, String.valueOf(body.optInt("questId", 0)));
+                    sleepSafe(350);
+                    return out.put("ok", true);
+                case "complete_quest": {
+                    String qid = String.valueOf(body.optInt("questId", 0));
+                    String rew = String.valueOf(body.optInt("rewardItemId", -1));
+                    activeTurnInQuestId = qid;
+                    CompletableFuture<JSONObject> ti = new CompletableFuture<>();
+                    turnInRequest.set(ti);
+                    try {
+                        c.sendXtChecked("tryQuestComplete", roomId, qid, rew, body.optBoolean("special", false), "wvz");
+                        JSONObject res = SmartFoxClient.await(ti, 5, "complete #" + qid);
+                        return out.put("ok", res != null && res.optBoolean("ok", false));
+                    } catch (Exception ignored) {
+                        return out.put("ok", false);
+                    } finally {
+                        turnInRequest.compareAndSet(ti, null);
+                        activeTurnInQuestId = null;
+                    }
+                }
+                case "load_bank":
+                    requestBankLoad();
+                    return out.put("ok", true);
+                case "to_bank":
+                    return out.put("ok", moveToBank(String.valueOf(body.optInt("itemId", 0)), String.valueOf(body.optInt("charItemId", 0))));
+                case "to_inv":
+                    return out.put("ok", moveToInv(String.valueOf(body.optInt("itemId", 0)), String.valueOf(body.optInt("charItemId", 0))));
+                case "house_to_bank":
+                    return out.put("ok", moveHouseToBank(String.valueOf(body.optInt("itemId", 0)), String.valueOf(body.optInt("charItemId", 0))));
+                case "load_shop": {
+                    JSONObject info = loadShopInfo(c, body.optInt("shopId", 0));
+                    if (info == null) return out.put("ok", false);
+                    return out.put("ok", true).put("shop", new JSONObject()
+                        .put("ID", info.optInt("ShopID", 0))
+                        .put("Name", info.optString("sName", ""))
+                        .put("Items", info.optJSONArray("items") != null ? info.optJSONArray("items") : new JSONArray()));
+                }
+                case "buy_item": {
+                    executeBuyItem(c, new JSONObject()
+                        .put("shop_id", body.optInt("shopId", 0))
+                        .put("item_id", body.optInt("itemId", 0))
+                        .put("shop_item_id", body.optInt("shopItemId", -1))
+                        .put("item", "")
+                        .put("qty", body.optInt("quantity", 1))
+                        .put("check_owned", false));
+                    return out.put("ok", true);
+                }
+                case "sell_item": {
+                    if (!allowSell) return out.put("ok", false).put("reason", "Penjualan item (allowSell) dimatikan oleh Operator.");
+                    boolean ok = c.sendXtChecked("sellItem", roomId, String.valueOf(body.optInt("itemId", 0)), String.valueOf(body.optInt("quantity", 1)), String.valueOf(body.optInt("charItemId", 0)));
+                    return out.put("ok", ok);
+                }
+                case "send_packet": {
+                    String pkt = body.optString("packet", "");
+                    if (pkt.toLowerCase(Locale.ROOT).contains("%buyitem%") || pkt.toLowerCase(Locale.ROOT).contains("%sellitem%")) {
+                        return out.put("ok", false).put("reason", "Packet mentah buyItem/sellItem diblokir demi keamanan AC.");
+                    }
+                    if (pkt.startsWith("%xt%")) c.sendRaw(pkt);
+                    return out.put("ok", true);
+                }
+                default:
+                    return out.put("ok", true);
+            }
+        } catch (Exception e) {
+            try { return out.put("ok", false).put("reason", e.getMessage()); } catch (Exception ignored) { return out; }
+        }
+    }
+
+    private void executeSkuaScript(SmartFoxClient c) throws Exception {
+        String hostUrl = "http://127.0.0.1:" + LocalHttpServer.PORT + "/internal/skua/" + skuaSessionId;
+        updateSummary(1, "Menjalankan Skua C#: " + scriptName, "running");
+        log("[skua] memulai " + scriptName + ".cs via CoreCLR Roslyn (" + hostUrl + ")...");
+        String err = SkuaNativeBridge.startScript(
+            skuaSessionId,
+            db.getSkuaScriptsDir().getAbsolutePath(),
+            scriptName + ".cs",
+            skuaRawContent,
+            hostUrl,
+            skuaBridgeToken,
+            skuaOptionsJson,
+            "",
+            db.getSkuaCacheDir().getAbsolutePath());
+        if (err != null && !err.isEmpty()) {
+            throw new ScriptControlError("Gagal menjalankan Skua C#: " + err);
+        }
+        try {
+            while (!stopping && c.isConnected()) {
+                if (skuaFinishedSignal.await(500, TimeUnit.MILLISECONDS)) break;
+            }
+        } finally {
+            SkuaNativeBridge.stopScript(skuaSessionId);
+        }
+    }
     private void sleepSafe(long ms) { if (stopping) return; try { Thread.sleep(ms); } catch (InterruptedException ignored) {} }
     private static String normalizeMap(String raw) {
         String map = ConditionEngine.itemKey(raw);

@@ -223,7 +223,7 @@ public final class BotForegroundService extends Service {
         PendingIntent rejectPi = PendingIntent.getService(this, 4, rejectIntent,
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification notification = new Notification.Builder(this, PURCHASE_CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(launcherIconId())
             .setContentTitle("Pembelian AC menunggu keputusan")
             .setContentText(pending.optString("item") + " · " + pending.optInt("price") + " AC")
             .setContentIntent(openPanel)
@@ -234,6 +234,11 @@ public final class BotForegroundService extends Service {
             .build();
         manager.notify(PURCHASE_NOTIFICATION, notification);
         notifiedPurchaseId = purchaseId;
+    }
+
+    private int launcherIconId() {
+        int id = getResources().getIdentifier("ic_launcher", "drawable", getPackageName());
+        return id != 0 ? id : android.R.drawable.stat_notify_sync;
     }
 
     private Notification buildNotification() {
@@ -265,7 +270,7 @@ public final class BotForegroundService extends Service {
         PendingIntent stopPi = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         Notification.Builder b = new Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(launcherIconId())
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)

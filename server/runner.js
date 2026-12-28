@@ -169,6 +169,7 @@ export function buildBotPayload(botRow) {
     stop_on_target_level: Boolean(botRow.stop_on_target_level),
     resume_from_checkpoint: botRow.resume_from_checkpoint !== undefined ? Boolean(botRow.resume_from_checkpoint) : true,
     task_queue: parseJsonSafe(botRow.task_queue_json, []),
+    skua_options: parseJsonSafe(botRow.skua_options_json, {}),
     gold: Number(character?.gold || 0),
     gold_cap: GOLD_CAP,
     acs: Number(character?.acs || 0),
@@ -608,6 +609,11 @@ async function startBotUnlocked(botId, options) {
   const commands = Array.isArray(options.inline_commands) && options.inline_commands.length > 0
     ? options.inline_commands
     : (script ? parseJsonSafe(script.commands_json, []) : [])
+  const skuaRawContent = String(options.inline_skua_raw || (script?.source_format === 'skua-cs' ? script.raw_content : '') || '')
+  const sourceFormat = skuaRawContent ? 'skua-cs' : (script?.source_format || 'json')
+  const skuaOptionsJson = options.skua_options !== undefined
+    ? JSON.stringify(options.skua_options && typeof options.skua_options === 'object' ? options.skua_options : {})
+    : (bot.skua_options_json || '{}')
   const scriptName = options.inline_script_name || script?.name || 'No Script'
   const serverPool = liveServers.length > 0 ? liveServers : SERVERS
   const serverObj = serverPool.find((s) => s.name === serverName) || serverPool[0]
@@ -633,7 +639,7 @@ async function startBotUnlocked(botId, options) {
           auto_potion = ?, potion_name = ?, potion_hp_percent = ?, potion_cooldown_sec = ?,
           reactive_combat = ?, heal_hp_percent = ?, pause_on_reflect = ?, combat_rules_json = ?, packet_sniffer = ?,
           room_mode = ?, private_room_number = ?, pacing_jitter_ms = ?, anti_afk = ?, safe_room_evade = ?, safe_room_threshold = ?,
-          target_level = ?, stop_on_target_level = ?, resume_from_checkpoint = ?,
+          target_level = ?, stop_on_target_level = ?, resume_from_checkpoint = ?, skua_options_json = ?,
           updated_at = ?
       WHERE id = ?
     `).run(
@@ -644,7 +650,7 @@ async function startBotUnlocked(botId, options) {
       autoPotion, potionName, potionHpPercent, potionCooldownSec,
       reactiveCombat, healHpPercent, pauseOnReflect, combatRulesJson, packetSniffer,
       roomMode, privateRoomNumber, pacingJitterMs, antiAfk, safeRoomEvade, safeRoomThreshold,
-      targetLevel, stopOnTargetLevel, resumeFromCheckpoint,
+      targetLevel, stopOnTargetLevel, resumeFromCheckpoint, skuaOptionsJson,
       now, botId,
     )
 
@@ -684,6 +690,9 @@ async function startBotUnlocked(botId, options) {
       server: serverObj,
       script_name: scriptName,
       script_category: script?.category || '',
+      source_format: sourceFormat,
+      skua_raw_content: skuaRawContent,
+      skua_options: parseJsonSafe(skuaOptionsJson, {}),
       commands,
       username,
       password,

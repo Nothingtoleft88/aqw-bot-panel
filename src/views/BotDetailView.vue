@@ -149,6 +149,7 @@ const uploadedFileRaw = ref('')
 const uploadedInfo = ref(null)
 const uploadError = ref('')
 const checkingFile = ref(false)
+const formSkuaOptions = ref({})
 
 // Class fetch state
 const fetchedClasses = ref(null)
@@ -513,6 +514,9 @@ function syncFormFromBot(b) {
     formTaskQueue.value = Array.isArray(tq) ? tq : []
   } catch {
     formTaskQueue.value = []
+  }
+  if (b.skua_options && typeof b.skua_options === 'object') {
+    formSkuaOptions.value = { ...b.skua_options }
   }
   if (!newQueueScriptId.value && scripts.value.length > 0) newQueueScriptId.value = scripts.value[0].id
   if (scripts.value.length === 0) scriptMode.value = 'file'
@@ -1071,6 +1075,23 @@ async function loadInventory(askWorker = false) {
   }
 }
 
+const activeSkuaOptionDefs = computed(() => {
+  if (scriptMode.value === 'file') {
+    return Array.isArray(uploadAudit.value?.options) ? uploadAudit.value.options : []
+  }
+  const sc = scripts.value.find((s) => s.id === formScriptId.value)
+  return Array.isArray(sc?.skua_meta?.options) ? sc.skua_meta.options : []
+})
+
+watch(activeSkuaOptionDefs, (defs) => {
+  for (const opt of defs || []) {
+    if (formSkuaOptions.value[opt.Name ?? opt.name] === undefined) {
+      const k = opt.Name ?? opt.name
+      if (k) formSkuaOptions.value[k] = opt.DefaultValue ?? opt.default ?? ''
+    }
+  }
+}, { immediate: true })
+
 async function handleSelectedFile(file) {
   const scope = page
   const request = ++uploadRequest
@@ -1082,12 +1103,12 @@ async function handleSelectedFile(file) {
   uploadedFileRaw.value = ''
   if (!file) return
 
-  if (!/\.(gbot|json|txt)$/i.test(file.name)) {
-    uploadError.value = 'Pilih file .gbot atau .json.'
+  if (!/\.(gbot|json|txt|cs)$/i.test(file.name)) {
+    uploadError.value = 'Pilih file .gbot, .json, atau .cs.'
     return
   }
-  if (file.size > 1024 * 1024) {
-    uploadError.value = 'Ukuran file maksimal 1 MB.'
+  if (file.size > 4 * 1024 * 1024) {
+    uploadError.value = 'Ukuran file maksimal 4 MB.'
     return
   }
 
@@ -1248,6 +1269,7 @@ async function start(options = {}) {
       resume_from_checkpoint: formResumeCheckpoint.value,
       resume_checkpoint_idx: Number(options?.resume_checkpoint_idx || 0),
       start_stage_label: options?.start_stage_label ?? formStartStageLabel.value,
+      skua_options: formSkuaOptions.value || {},
     }
     if (scriptMode.value === 'file') {
       body.inline_raw_content = uploadedFileRaw.value
@@ -1674,7 +1696,7 @@ onBeforeUnmount(closePage)
               <input
                 ref="fileInput"
                 type="file"
-                accept=".gbot,.json,.txt"
+                accept=".gbot,.json,.txt,.cs"
                 class="hidden"
                 @change="onFileInputChange"
               />
@@ -1693,7 +1715,7 @@ onBeforeUnmount(closePage)
                 <template v-else-if="uploadedInfo">
                   <div class="flex items-center gap-2 text-xs text-emerald-300 font-semibold">
                     <FileCode class="h-4 w-4" />
-                    <span>{{ uploadedFileName }} ({{ uploadedFileSize }} KB • {{ uploadedInfo.command_count }} command)</span>
+                    <span>{{ uploadedFileName }} ({{ uploadedFileSize }} KB • {{ uploadedInfo.source_format === 'skua-cs' ? 'Skua C#' : `${uploadedInfo.command_count} command` }})</span>
                   </div>
                   <button
                     type="button"
@@ -1705,7 +1727,7 @@ onBeforeUnmount(closePage)
                 </template>
                 <template v-else>
                   <p class="text-xs font-medium text-[#f1eadb]">Klik untuk pilih file, atau seret ke sini</p>
-                  <p class="text-[11px] text-[#b8aa97]">.gbot atau .json, maks. 1 MB.</p>
+                  <p class="text-[11px] text-[#b8aa97]">.gbot, .json, atau .cs (Skua), maks. 4 MB.</p>
                 </template>
               </div>
               <p v-if="uploadError" class="rounded border border-red-700/70 bg-red-950/60 px-3 py-2 text-xs text-red-200 space-y-1">
@@ -1716,7 +1738,43 @@ onBeforeUnmount(closePage)
                 <span v-for="(j, i) in uploadAudit?.broken_jumps || []" :key="'jmp-' + i" class="block">
                   • Step #{{ j.index }}: {{ j.reason }}
                 </span>
+                <span v-for="(d, i) in (uploadAudit?.diagnostics || []).filter((x) => x.severity === 'error').slice(0, 6)" :key="'cs-' + i" class="block font-mono">
+                  • {{ d.id }} ({{ d.line }}:{{ d.column }}): {{ d.message }}
+                </span>
               </p>
+            </div>
+
+            <!-- Dynamic Skua C# Script Options -->
+            <div v-if="activeSkuaOptionDefs.length > 0" class="mt-3 rounded border border-emerald-700/50 bg-emerald-950/20 p-3 space-y-2">
+              <div class="text-xs font-semibold text-emerald-300">Opsi Script Skua (.cs)</div>
+              <div class="grid gap-2 sm:grid-cols-2">
+                <div v-for="opt in activeSkuaOptionDefs" :key="(opt.Group || opt.group || 'Options') + ':' + (opt.Name || opt.name)" class="flex flex-col gap-1 text-xs">
+                  <label class="text-[#f1eadb] font-medium">{{ opt.DisplayName || opt.displayName || opt.Name || opt.name }}</label>
+                  <select
+                    v-if="(opt.Type || opt.type) === 'enum'"
+                    v-model="formSkuaOptions[opt.Name || opt.name]"
+                    class="field-input py-1 text-xs"
+                  >
+                    <option v-for="ev in (opt.EnumValues || opt.enumValues || [])" :key="ev" :value="ev">{{ ev }}</option>
+                  </select>
+                  <label v-else-if="(opt.Type || opt.type) === 'bool'" class="flex items-center gap-2 text-[#b8aa97]">
+                    <input
+                      type="checkbox"
+                      :checked="String(formSkuaOptions[opt.Name || opt.name]) === 'true' || formSkuaOptions[opt.Name || opt.name] === true"
+                      class="accent-[#e6b333]"
+                      @change="formSkuaOptions[opt.Name || opt.name] = $event.target.checked ? 'true' : 'false'"
+                    />
+                    <span>{{ opt.Description || opt.description || 'Aktifkan' }}</span>
+                  </label>
+                  <input
+                    v-else
+                    v-model="formSkuaOptions[opt.Name || opt.name]"
+                    :type="(opt.Type || opt.type) === 'int' ? 'number' : 'text'"
+                    class="field-input py-1 text-xs"
+                    :placeholder="opt.Description || opt.description || ''"
+                  />
+                </div>
+              </div>
             </div>
           </div>
 

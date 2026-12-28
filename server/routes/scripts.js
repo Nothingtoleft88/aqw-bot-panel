@@ -5,6 +5,16 @@ import { verifyQuestIdsLive } from '../../worker/verify-quests.js'
 import { DAILY_WEEKLY_CATALOG } from '../data/daily-weekly.js'
 import { CLASS_UNLOCK_ROUTES } from '../data/class-routes.js'
 import { analyzeGbotReport, inferScriptCategory, parseGbot, SCRIPT_CATEGORIES } from '../gbot.js'
+import {
+  checkSkuaScript,
+  deleteSkuaLibraryFile,
+  isSkuaSource,
+  listSkuaLibraryFiles,
+  saveSkuaLibraryFile,
+  getSkuaLibraryDir,
+} from '../skua.js'
+import fs from 'node:fs'
+import path from 'node:path'
 import { requireAuth } from './auth.js'
 
 const router = Router()
@@ -12,10 +22,17 @@ router.use(requireAuth)
 
 function formatScript(row, includeRaw = false) {
   let commands = []
+  let skuaMeta = {}
   try {
     commands = JSON.parse(row.commands_json)
+    if (!Array.isArray(commands)) commands = []
   } catch {
     commands = []
+  }
+  try {
+    skuaMeta = row.skua_meta_json ? JSON.parse(row.skua_meta_json) : {}
+  } catch {
+    skuaMeta = {}
   }
   const base = {
     id: row.id,
@@ -25,6 +42,7 @@ function formatScript(row, includeRaw = false) {
     source_format: row.source_format,
     command_count: row.command_count,
     commands,
+    skua_meta: skuaMeta,
     created_at: row.created_at,
     updated_at: row.updated_at,
   }
@@ -190,14 +208,80 @@ router.post('/verify-quests', async (req, res) => {
   }
 })
 
+router.get('/library', (_req, res) => {
+  res.json({ files: listSkuaLibraryFiles() })
+})
+
+router.post('/library', (req, res) => {
+  const relPath = String(req.body?.path || req.body?.filename || '').trim()
+  const content = String(req.body?.content || '')
+  if (!relPath) return res.status(400).json({ error: 'Path file library .cs wajib diisi.' })
+  if (content.length > 4 * 1024 * 1024) return res.status(400).json({ error: 'Ukuran file maksimal 4 MB.' })
+  try {
+    const saved = saveSkuaLibraryFile(relPath, content)
+    res.status(201).json({ ok: true, file: saved })
+  } catch (err) {
+    res.status(400).json({ error: err.message })
+  }
+})
+
+router.delete('/library', (req, res) => {
+  try {
+    const ok = deleteSkuaLibraryFile(String(req.query?.path || req.body?.path || ''))
+    res.json({ ok })
+  } catch (err) {
+    res.status(400).json({ error: err.message })
+  }
+})
+
+router.post('/library/import', (req, res) => {
+  try {
+    const relPath = String(req.body?.path || '').replace(/^scripts\//i, '')
+    const root = getSkuaLibraryDir()
+    const target = path.resolve(root, relPath)
+    if (!target.startsWith(path.resolve(root) + path.sep) || !fs.existsSync(target)) {
+      return res.status(404).json({ error: 'File .cs tidak ditemukan di library.' })
+    }
+    const content = fs.readFileSync(target, 'utf8')
+    const baseName = path.basename(target, '.cs')
+    const check = checkSkuaScript(content, path.basename(target))
+    res.json({ filename: path.basename(target), name: baseName, content, check })
+  } catch (err) {
+    res.status(400).json({ error: err.message })
+  }
+})
+
 router.post('/check', (req, res) => {
   const rawContent = String(req.body?.raw_content || '')
   const filename = String(req.body?.filename || 'script.gbot')
-  if (rawContent.length > 1024 * 1024) {
-    return res.status(400).json({ ok: false, rejected: true, reason: 'Ukuran file maksimal 1 MB.' })
+  if (rawContent.length > 4 * 1024 * 1024) {
+    return res.status(400).json({ ok: false, rejected: true, reason: 'Ukuran file maksimal 4 MB.' })
   }
-  if (!/\.(gbot|json|txt)$/i.test(filename)) {
-    return res.status(400).json({ ok: false, rejected: true, reason: 'Pilih file .gbot, .json, atau .txt.' })
+  if (!/\.(gbot|json|txt|cs)$/i.test(filename)) {
+    return res.status(400).json({ ok: false, rejected: true, reason: 'Pilih file .gbot, .json, .txt, atau .cs.' })
+  }
+  if (isSkuaSource(rawContent, filename)) {
+    try {
+      const report = checkSkuaScript(rawContent, filename.endsWith('.cs') ? filename : `${filename}.cs`)
+      return res.status(report.ok ? 200 : 422).json({
+        ...report,
+        rejected: !report.ok,
+        filename,
+      })
+    } catch (err) {
+      return res.status(422).json({
+        ok: false,
+        rejected: true,
+        source_format: 'skua-cs',
+        reason: err.message,
+        unsupported: [],
+        broken_jumps: [],
+        warnings: [],
+        suggestions: [],
+        diagnostics: [{ severity: 'error', id: 'SKUA999', file: filename, line: 1, column: 1, message: err.message }],
+        filename,
+      })
+    }
   }
   const report = analyzeGbotReport(rawContent)
   res.status(report.ok ? 200 : 422).json({
@@ -222,30 +306,56 @@ router.post('/', (req, res) => {
     ? req.body.category
     : inferScriptCategory(name, description)
   const rawContent = String(req.body?.raw_content || '')
+  const filename = String(req.body?.filename || '')
   if (!name) return res.status(400).json({ error: 'Nama script wajib diisi.' })
 
-  let parsed
-  try {
-    parsed = parseGbot(rawContent)
-  } catch (err) {
-    return res.status(400).json({ error: err.message })
+  let sourceFormat = 'simple-json'
+  let commandsJson = '[]'
+  let commandCount = 0
+  let skuaMetaJson = '{}'
+
+  if (req.body?.source_format === 'skua-cs' || isSkuaSource(rawContent, filename || `${name}.gbot`)) {
+    try {
+      const rep = checkSkuaScript(rawContent, filename || `${name}.cs`)
+      if (!rep.ok) return res.status(400).json({ error: rep.reason || 'Kompilasi C# Skua gagal.' })
+      sourceFormat = 'skua-cs'
+      commandCount = 1
+      skuaMetaJson = JSON.stringify({
+        mainType: rep.mainType,
+        includes: rep.includes,
+        options: rep.options,
+        dontPreconfigure: rep.dontPreconfigure,
+      })
+    } catch (err) {
+      return res.status(400).json({ error: err.message })
+    }
+  } else {
+    try {
+      const parsed = parseGbot(rawContent)
+      sourceFormat = parsed.meta.format
+      commandsJson = JSON.stringify(parsed.commands)
+      commandCount = parsed.commands.length
+    } catch (err) {
+      return res.status(400).json({ error: err.message })
+    }
   }
 
   const now = new Date().toISOString()
   const info = db
     .prepare(`
-      INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, skua_meta_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     .run(
       req.user.id,
       name,
       category,
       description,
-      parsed.meta.format,
+      sourceFormat,
       rawContent,
-      JSON.stringify(parsed.commands),
-      parsed.commands.length,
+      commandsJson,
+      commandCount,
+      skuaMetaJson,
       now,
       now,
     )
@@ -269,25 +379,54 @@ router.patch('/:id', (req, res) => {
 
   if (!name) return res.status(400).json({ error: 'Nama script wajib diisi.' })
 
-  let parsed
-  try {
-    parsed = parseGbot(rawContent)
-  } catch (err) {
-    return res.status(400).json({ error: err.message })
+  let sourceFormat = row.source_format
+  let commandsJson = row.commands_json
+  let commandCount = row.command_count
+  let skuaMetaJson = row.skua_meta_json || '{}'
+
+  if (req.body?.raw_content !== undefined || req.body?.source_format === 'skua-cs') {
+    if (req.body?.source_format === 'skua-cs' || row.source_format === 'skua-cs' || isSkuaSource(rawContent, `${name}.gbot`)) {
+      try {
+        const rep = checkSkuaScript(rawContent, `${name}.cs`)
+        if (!rep.ok) return res.status(400).json({ error: rep.reason || 'Kompilasi C# Skua gagal.' })
+        sourceFormat = 'skua-cs'
+        commandsJson = '[]'
+        commandCount = 1
+        skuaMetaJson = JSON.stringify({
+          mainType: rep.mainType,
+          includes: rep.includes,
+          options: rep.options,
+          dontPreconfigure: rep.dontPreconfigure,
+        })
+      } catch (err) {
+        return res.status(400).json({ error: err.message })
+      }
+    } else {
+      try {
+        const parsed = parseGbot(rawContent)
+        sourceFormat = parsed.meta.format
+        commandsJson = JSON.stringify(parsed.commands)
+        commandCount = parsed.commands.length
+        skuaMetaJson = '{}'
+      } catch (err) {
+        return res.status(400).json({ error: err.message })
+      }
+    }
   }
 
   db.prepare(`
     UPDATE scripts
-    SET name = ?, category = ?, description = ?, source_format = ?, raw_content = ?, commands_json = ?, command_count = ?, updated_at = ?
+    SET name = ?, category = ?, description = ?, source_format = ?, raw_content = ?, commands_json = ?, command_count = ?, skua_meta_json = ?, updated_at = ?
     WHERE id = ?
   `).run(
     name,
     category,
     description,
-    parsed.meta.format,
+    sourceFormat,
     rawContent,
-    JSON.stringify(parsed.commands),
-    parsed.commands.length,
+    commandsJson,
+    commandCount,
+    skuaMetaJson,
     new Date().toISOString(),
     row.id,
   )
