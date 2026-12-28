@@ -156,6 +156,34 @@ async function removeBot(bot) {
         {{ error }}
       </p>
 
+      <div v-if="bots.some((b) => b.latest_run && b.status !== 'running')" class="panel p-4 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="plaque text-xs">Ringkasan Sesi Terakhir / Farming Semalaman</h2>
+          <span class="text-[11px] text-[#b8aa97]">
+            {{ bots.filter((b) => b.latest_run && b.status !== 'running').length }} bot selesai / berhenti
+          </span>
+        </div>
+        <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div
+            v-for="b in bots.filter((x) => x.latest_run && x.status !== 'running')"
+            :key="'ov-' + b.id"
+            class="rounded border border-[#5d4c32]/70 bg-black/40 p-2.5 text-xs space-y-1 cursor-pointer hover:border-[#e6b333]"
+            @click="router.push(`/bots/${b.id}`)"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <strong class="text-[#f9db85] truncate">{{ b.label }}</strong>
+              <span class="text-[10px] text-[#b8aa97]">{{ formatDuration(b.latest_run.summary?.duration_seconds) }}</span>
+            </div>
+            <div class="text-[11px] text-[#f1eadb]">
+              Gold +{{ formatNumber(b.latest_run.summary?.gold) }} · EXP +{{ formatNumber(b.latest_run.summary?.exp) }} · Kill {{ formatNumber(b.latest_run.summary?.kills) }} · Reconnect {{ b.latest_run.summary?.reconnects || 0 }}
+            </div>
+            <div class="text-[11px] truncate" :class="b.latest_run.error ? 'text-red-300' : 'text-emerald-300'">
+              {{ b.latest_run.summary?.diagnosis?.title || b.latest_run.error || b.latest_run.stop_reason || 'Berhenti' }}
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div v-if="loading" class="panel p-8 text-center text-sm text-[#b8aa97]">
         Memuat daftar bot...
       </div>

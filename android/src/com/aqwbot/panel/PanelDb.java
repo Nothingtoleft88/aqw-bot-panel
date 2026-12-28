@@ -20,7 +20,7 @@ import org.json.JSONObject;
 
 public final class PanelDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "panel.db";
-    private static final int DB_VERSION = 3;
+    private static final int DB_VERSION = 5;
     private static final String BOOTSTRAP_PREFS = "panel_bootstrap";
     private static final String BOOTSTRAP_PASSWORD = "initial_password";
     private static final String BOOTSTRAP_USER = "initial_user";
@@ -28,6 +28,8 @@ public final class PanelDb extends SQLiteOpenHelper {
     public final JSONArray defaultServers;
     public final JSONArray defaultFactions;
     public final JSONArray defaultCategories;
+    public final JSONArray defaultDailyWeekly;
+    public final JSONArray defaultClassRoutes;
 
     public PanelDb(Context ctx) {
         super(ctx.getApplicationContext(), DB_NAME, null, DB_VERSION);
@@ -35,6 +37,8 @@ public final class PanelDb extends SQLiteOpenHelper {
         this.defaultServers = readAssetJsonArray("seed/servers.json");
         this.defaultFactions = readAssetJsonArray("seed/factions.json");
         this.defaultCategories = readAssetJsonArray("seed/categories.json");
+        this.defaultDailyWeekly = readAssetJsonArray("seed/daily-weekly.json");
+        this.defaultClassRoutes = readAssetJsonArray("seed/class-routes.json");
         ensureSeeded();
     }
 
@@ -96,6 +100,7 @@ public final class PanelDb extends SQLiteOpenHelper {
             + "acs INTEGER NOT NULL DEFAULT 0, level INTEGER, exp INTEGER, exp_to_level INTEGER, "
             + "inventory_json TEXT NOT NULL DEFAULT '[]', reputation_json TEXT NOT NULL DEFAULT '[]', "
             + "bank_json TEXT NOT NULL DEFAULT '[]', temp_inventory_json TEXT NOT NULL DEFAULT '[]', "
+            + "house_json TEXT NOT NULL DEFAULT '[]', house_slots INTEGER NOT NULL DEFAULT 100, sold_items_json TEXT NOT NULL DEFAULT '[]', "
             + "bag_slots INTEGER NOT NULL DEFAULT 60, bank_slots INTEGER NOT NULL DEFAULT 100, "
             + "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
         db.execSQL("CREATE TABLE IF NOT EXISTS scripts ("
@@ -115,6 +120,18 @@ public final class PanelDb extends SQLiteOpenHelper {
             + "drop_mode TEXT NOT NULL DEFAULT 'all', drop_whitelist TEXT NOT NULL DEFAULT '', "
             + "drop_blacklist TEXT NOT NULL DEFAULT '', auto_bank_ac INTEGER NOT NULL DEFAULT 0, "
             + "watchdog_timeout_sec INTEGER NOT NULL DEFAULT 180, auto_server_hop INTEGER NOT NULL DEFAULT 1, "
+            + "auto_boost_xp INTEGER NOT NULL DEFAULT 0, auto_boost_gold INTEGER NOT NULL DEFAULT 0, "
+            + "auto_boost_rep INTEGER NOT NULL DEFAULT 0, auto_boost_cp INTEGER NOT NULL DEFAULT 0, "
+            + "pull_boost_from_bank INTEGER NOT NULL DEFAULT 1, auto_potion INTEGER NOT NULL DEFAULT 0, "
+            + "potion_name TEXT NOT NULL DEFAULT 'Potent Revitalize Elixir', potion_hp_percent INTEGER NOT NULL DEFAULT 55, "
+            + "potion_cooldown_sec INTEGER NOT NULL DEFAULT 15, reactive_combat INTEGER NOT NULL DEFAULT 1, "
+            + "heal_hp_percent INTEGER NOT NULL DEFAULT 60, pause_on_reflect INTEGER NOT NULL DEFAULT 1, "
+            + "combat_rules_json TEXT NOT NULL DEFAULT '[]', packet_sniffer INTEGER NOT NULL DEFAULT 0, "
+            + "room_mode TEXT NOT NULL DEFAULT 'private', private_room_number INTEGER NOT NULL DEFAULT 99999, "
+            + "pacing_jitter_ms INTEGER NOT NULL DEFAULT 0, anti_afk INTEGER NOT NULL DEFAULT 1, "
+            + "safe_room_evade INTEGER NOT NULL DEFAULT 0, safe_room_threshold INTEGER NOT NULL DEFAULT 1, "
+            + "target_level INTEGER NOT NULL DEFAULT 0, stop_on_target_level INTEGER NOT NULL DEFAULT 0, "
+            + "resume_from_checkpoint INTEGER NOT NULL DEFAULT 1, task_queue_json TEXT NOT NULL DEFAULT '[]', "
             + "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
         db.execSQL("CREATE TABLE IF NOT EXISTS bot_runs ("
             + "id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER NOT NULL, script_name TEXT NOT NULL, "
@@ -154,6 +171,50 @@ public final class PanelDb extends SQLiteOpenHelper {
             if (!cols.contains("level")) db.execSQL("ALTER TABLE characters ADD COLUMN level INTEGER");
             if (!cols.contains("exp")) db.execSQL("ALTER TABLE characters ADD COLUMN exp INTEGER");
             if (!cols.contains("exp_to_level")) db.execSQL("ALTER TABLE characters ADD COLUMN exp_to_level INTEGER");
+        }
+        if (oldVersion < 4) {
+            java.util.Set<String> ccols = new java.util.HashSet<>();
+            try (Cursor tc = db.rawQuery("PRAGMA table_info(characters)", null)) {
+                while (tc.moveToNext()) ccols.add(tc.getString(1));
+            }
+            if (!ccols.contains("house_json")) db.execSQL("ALTER TABLE characters ADD COLUMN house_json TEXT NOT NULL DEFAULT '[]'");
+            if (!ccols.contains("house_slots")) db.execSQL("ALTER TABLE characters ADD COLUMN house_slots INTEGER NOT NULL DEFAULT 100");
+            if (!ccols.contains("sold_items_json")) db.execSQL("ALTER TABLE characters ADD COLUMN sold_items_json TEXT NOT NULL DEFAULT '[]'");
+
+            java.util.Set<String> bcols = new java.util.HashSet<>();
+            try (Cursor bc = db.rawQuery("PRAGMA table_info(bots)", null)) {
+                while (bc.moveToNext()) bcols.add(bc.getString(1));
+            }
+            if (!bcols.contains("auto_boost_xp")) db.execSQL("ALTER TABLE bots ADD COLUMN auto_boost_xp INTEGER NOT NULL DEFAULT 0");
+            if (!bcols.contains("auto_boost_gold")) db.execSQL("ALTER TABLE bots ADD COLUMN auto_boost_gold INTEGER NOT NULL DEFAULT 0");
+            if (!bcols.contains("auto_boost_rep")) db.execSQL("ALTER TABLE bots ADD COLUMN auto_boost_rep INTEGER NOT NULL DEFAULT 0");
+            if (!bcols.contains("auto_boost_cp")) db.execSQL("ALTER TABLE bots ADD COLUMN auto_boost_cp INTEGER NOT NULL DEFAULT 0");
+            if (!bcols.contains("pull_boost_from_bank")) db.execSQL("ALTER TABLE bots ADD COLUMN pull_boost_from_bank INTEGER NOT NULL DEFAULT 1");
+            if (!bcols.contains("auto_potion")) db.execSQL("ALTER TABLE bots ADD COLUMN auto_potion INTEGER NOT NULL DEFAULT 0");
+            if (!bcols.contains("potion_name")) db.execSQL("ALTER TABLE bots ADD COLUMN potion_name TEXT NOT NULL DEFAULT 'Potent Revitalize Elixir'");
+            if (!bcols.contains("potion_hp_percent")) db.execSQL("ALTER TABLE bots ADD COLUMN potion_hp_percent INTEGER NOT NULL DEFAULT 55");
+            if (!bcols.contains("potion_cooldown_sec")) db.execSQL("ALTER TABLE bots ADD COLUMN potion_cooldown_sec INTEGER NOT NULL DEFAULT 15");
+            if (!bcols.contains("reactive_combat")) db.execSQL("ALTER TABLE bots ADD COLUMN reactive_combat INTEGER NOT NULL DEFAULT 1");
+            if (!bcols.contains("heal_hp_percent")) db.execSQL("ALTER TABLE bots ADD COLUMN heal_hp_percent INTEGER NOT NULL DEFAULT 60");
+            if (!bcols.contains("pause_on_reflect")) db.execSQL("ALTER TABLE bots ADD COLUMN pause_on_reflect INTEGER NOT NULL DEFAULT 1");
+            if (!bcols.contains("combat_rules_json")) db.execSQL("ALTER TABLE bots ADD COLUMN combat_rules_json TEXT NOT NULL DEFAULT '[]'");
+            if (!bcols.contains("packet_sniffer")) db.execSQL("ALTER TABLE bots ADD COLUMN packet_sniffer INTEGER NOT NULL DEFAULT 0");
+            if (!bcols.contains("room_mode")) db.execSQL("ALTER TABLE bots ADD COLUMN room_mode TEXT NOT NULL DEFAULT 'private'");
+            if (!bcols.contains("private_room_number")) db.execSQL("ALTER TABLE bots ADD COLUMN private_room_number INTEGER NOT NULL DEFAULT 99999");
+            if (!bcols.contains("pacing_jitter_ms")) db.execSQL("ALTER TABLE bots ADD COLUMN pacing_jitter_ms INTEGER NOT NULL DEFAULT 0");
+            if (!bcols.contains("anti_afk")) db.execSQL("ALTER TABLE bots ADD COLUMN anti_afk INTEGER NOT NULL DEFAULT 1");
+            if (!bcols.contains("safe_room_evade")) db.execSQL("ALTER TABLE bots ADD COLUMN safe_room_evade INTEGER NOT NULL DEFAULT 0");
+            if (!bcols.contains("safe_room_threshold")) db.execSQL("ALTER TABLE bots ADD COLUMN safe_room_threshold INTEGER NOT NULL DEFAULT 1");
+        }
+        if (oldVersion < 5) {
+            java.util.Set<String> bcols = new java.util.HashSet<>();
+            try (Cursor bc = db.rawQuery("PRAGMA table_info(bots)", null)) {
+                while (bc.moveToNext()) bcols.add(bc.getString(1));
+            }
+            if (!bcols.contains("target_level")) db.execSQL("ALTER TABLE bots ADD COLUMN target_level INTEGER NOT NULL DEFAULT 0");
+            if (!bcols.contains("stop_on_target_level")) db.execSQL("ALTER TABLE bots ADD COLUMN stop_on_target_level INTEGER NOT NULL DEFAULT 0");
+            if (!bcols.contains("resume_from_checkpoint")) db.execSQL("ALTER TABLE bots ADD COLUMN resume_from_checkpoint INTEGER NOT NULL DEFAULT 1");
+            if (!bcols.contains("task_queue_json")) db.execSQL("ALTER TABLE bots ADD COLUMN task_queue_json TEXT NOT NULL DEFAULT '[]'");
         }
     }
 
@@ -366,12 +427,12 @@ public final class PanelDb extends SQLiteOpenHelper {
             }
             String aqwUser = "-";
             long gold = 0, acs = 0;
-            int bagSlots = 60, bankSlots = 100, bagCount = 0, bankCount = 0;
+            int bagSlots = 60, bankSlots = 100, houseSlots = 100, bagCount = 0, bankCount = 0, houseCount = 0;
             Integer charLevel = null;
             Long charExp = null, charExpToLevel = null;
             JSONObject fallbackActiveClass = null;
             if (charId != null) {
-                try (Cursor cc = getReadableDatabase().rawQuery("SELECT username, gold, acs, bag_slots, bank_slots, inventory_json, bank_json, level, exp, exp_to_level FROM characters WHERE id = ?", new String[]{String.valueOf(charId)})) {
+                try (Cursor cc = getReadableDatabase().rawQuery("SELECT username, gold, acs, bag_slots, bank_slots, inventory_json, bank_json, level, exp, exp_to_level, house_slots, house_json FROM characters WHERE id = ?", new String[]{String.valueOf(charId)})) {
                     if (cc.moveToFirst()) {
                         aqwUser = cc.getString(0);
                         gold = cc.getLong(1);
@@ -387,6 +448,8 @@ public final class PanelDb extends SQLiteOpenHelper {
                         if (!cc.isNull(7)) charLevel = cc.getInt(7);
                         if (!cc.isNull(8)) charExp = cc.getLong(8);
                         if (!cc.isNull(9)) charExpToLevel = cc.getLong(9);
+                        if (!cc.isNull(10)) houseSlots = cc.getInt(10);
+                        try { if (!cc.isNull(11)) houseCount = new JSONArray(cc.getString(11)).length(); } catch (Exception ignored) {}
                     }
                 }
             }
@@ -427,6 +490,30 @@ public final class PanelDb extends SQLiteOpenHelper {
             o.put("auto_bank_ac", c.getInt(c.getColumnIndexOrThrow("auto_bank_ac")) != 0);
             o.put("watchdog_timeout_sec", c.getInt(c.getColumnIndexOrThrow("watchdog_timeout_sec")));
             o.put("auto_server_hop", c.getInt(c.getColumnIndexOrThrow("auto_server_hop")) != 0);
+            o.put("auto_boost_xp", c.getInt(c.getColumnIndexOrThrow("auto_boost_xp")) != 0);
+            o.put("auto_boost_gold", c.getInt(c.getColumnIndexOrThrow("auto_boost_gold")) != 0);
+            o.put("auto_boost_rep", c.getInt(c.getColumnIndexOrThrow("auto_boost_rep")) != 0);
+            o.put("auto_boost_cp", c.getInt(c.getColumnIndexOrThrow("auto_boost_cp")) != 0);
+            o.put("pull_boost_from_bank", c.getInt(c.getColumnIndexOrThrow("pull_boost_from_bank")) != 0);
+            o.put("auto_potion", c.getInt(c.getColumnIndexOrThrow("auto_potion")) != 0);
+            o.put("potion_name", c.getString(c.getColumnIndexOrThrow("potion_name")));
+            o.put("potion_hp_percent", c.getInt(c.getColumnIndexOrThrow("potion_hp_percent")));
+            o.put("potion_cooldown_sec", c.getInt(c.getColumnIndexOrThrow("potion_cooldown_sec")));
+            o.put("reactive_combat", c.getInt(c.getColumnIndexOrThrow("reactive_combat")) != 0);
+            o.put("heal_hp_percent", c.getInt(c.getColumnIndexOrThrow("heal_hp_percent")));
+            o.put("pause_on_reflect", c.getInt(c.getColumnIndexOrThrow("pause_on_reflect")) != 0);
+            try { o.put("combat_rules", new JSONArray(c.getString(c.getColumnIndexOrThrow("combat_rules_json")))); } catch (Exception e) { o.put("combat_rules", new JSONArray()); }
+            o.put("packet_sniffer", c.getInt(c.getColumnIndexOrThrow("packet_sniffer")) != 0);
+            o.put("room_mode", c.getString(c.getColumnIndexOrThrow("room_mode")));
+            o.put("private_room_number", c.getInt(c.getColumnIndexOrThrow("private_room_number")));
+            o.put("pacing_jitter_ms", c.getInt(c.getColumnIndexOrThrow("pacing_jitter_ms")));
+            o.put("anti_afk", c.getInt(c.getColumnIndexOrThrow("anti_afk")) != 0);
+            o.put("safe_room_evade", c.getInt(c.getColumnIndexOrThrow("safe_room_evade")) != 0);
+            o.put("safe_room_threshold", c.getInt(c.getColumnIndexOrThrow("safe_room_threshold")));
+            o.put("target_level", c.getInt(c.getColumnIndexOrThrow("target_level")));
+            o.put("stop_on_target_level", c.getInt(c.getColumnIndexOrThrow("stop_on_target_level")) != 0);
+            o.put("resume_from_checkpoint", c.getInt(c.getColumnIndexOrThrow("resume_from_checkpoint")) != 0);
+            try { o.put("task_queue", new JSONArray(c.getString(c.getColumnIndexOrThrow("task_queue_json")))); } catch (Exception e) { o.put("task_queue", new JSONArray()); }
             o.put("gold", gold);
             o.put("gold_cap", ConditionEngine.GOLD_CAP);
             o.put("acs", acs);
@@ -434,6 +521,8 @@ public final class PanelDb extends SQLiteOpenHelper {
             o.put("bag_slots", bagSlots);
             o.put("bank_count", bankCount);
             o.put("bank_slots", bankSlots);
+            o.put("house_count", houseCount);
+            o.put("house_slots", houseSlots);
             o.put("player_level", runLvl == null ? JSONObject.NULL : runLvl);
             o.put("player_exp", runExp == null ? JSONObject.NULL : runExp);
             o.put("player_exp_to_level", runExpNext == null ? JSONObject.NULL : runExpNext);

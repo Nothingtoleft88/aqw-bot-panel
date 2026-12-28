@@ -316,6 +316,58 @@ public final class AqwApi {
         }
     }
 
+    public static JSONObject fetchShopSnapshot(String username, String password, String preferredServer, int shopId) throws Exception {
+        if (shopId <= 0) throw new IllegalArgumentException("Shop ID tidak valid.");
+        AuthResult auth = login(username, password);
+        ServerInfo chosen = null;
+        if (preferredServer != null && !preferredServer.isEmpty()) {
+            for (ServerInfo s : auth.servers) {
+                if (s.name.equalsIgnoreCase(preferredServer)) { chosen = s; break; }
+            }
+        }
+        if (chosen == null) {
+            for (ServerInfo s : auth.servers) { if (s.online) { chosen = s; break; } }
+        }
+        if (chosen == null) chosen = new ServerInfo("Artix", "sock7.aq.com", 5588, 0, 1500, true);
+
+        final CompletableFuture<JSONObject> shopFut = new CompletableFuture<>();
+        final AtomicLong afterBatch = new AtomicLong(0L);
+        final SmartFoxClient[] active = new SmartFoxClient[1];
+        SmartFoxClient client = new SmartFoxClient(chosen.ip, chosen.port, new SmartFoxClient.Listener() {
+            @Override public void onApiOk() {}
+            @Override public void onRndK() {}
+            @Override public void onApiKo() {}
+            @Override public void onJoinOk(int roomId) {}
+            @Override public void onXt(String cmd, String roomId, String[] args, String raw) {}
+            @Override public void onJson(JSONObject json) {
+                JSONObject obj = SmartFoxClient.payload(json);
+                if (obj != null && "loadShop".equals(obj.optString("cmd")) && obj.optJSONObject("shopinfo") != null) {
+                    if (active[0].frameAfter(afterBatch.get())) {
+                        JSONObject info = obj.optJSONObject("shopinfo");
+                        if (info.optInt("ShopID", 0) == shopId || info.optJSONArray("items") != null) {
+                            shopFut.complete(info);
+                        }
+                    }
+                }
+            }
+            @Override public void onError(Exception e) { shopFut.completeExceptionally(e); }
+            @Override public void onClose(boolean byCaller) {
+                shopFut.completeExceptionally(new java.io.IOException("Socket terputus saat memuat shop."));
+            }
+        });
+        active[0] = client;
+        try {
+            client.connect();
+            client.authenticate(auth.username, auth.token, auth.userId);
+            int room = client.firstJoin();
+            afterBatch.set(client.receivedBatch());
+            if (!client.sendXtChecked("loadShop", room, shopId)) throw new java.io.IOException("Gagal mengirim loadShop.");
+            return SmartFoxClient.await(shopFut, 10, "shop #" + shopId + " dari " + chosen.name);
+        } finally {
+            client.destroy();
+        }
+    }
+
     static boolean isInventorySnapshot(JSONObject obj, String userId) {
         if (obj == null) return false;
         String cmd = obj.optString("cmd");

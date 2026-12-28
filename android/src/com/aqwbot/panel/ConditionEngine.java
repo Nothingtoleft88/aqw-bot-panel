@@ -17,6 +17,144 @@ public final class ConditionEngine {
     public static final int[] RANK_TABLE = {0, 900, 3600, 10000, 22500, 44100, 78400, 129600, 202500, 302500};
     public static final int CLASS_MAX_CP = 302500;
 
+    public static JSONObject findBoostItem(JSONArray list, String kind, String preferredName) {
+        if (list == null) return null;
+        String k = kind == null ? "xp" : kind.toLowerCase(Locale.ROOT);
+        String[] ids;
+        String pat;
+        switch (k) {
+            case "gold": ids = new String[]{"27554", "22450", "19763"}; pat = "(?i).*\\bgold\\s*boost\\b.*"; break;
+            case "rep": ids = new String[]{"27553", "22449", "19762"}; pat = "(?i).*\\b(rep|reputation)\\s*boost\\b.*"; break;
+            case "cp": ids = new String[]{"27555", "22447", "19761"}; pat = "(?i).*\\b(cp|class(\\s*points?)?)\\s*boost\\b.*"; break;
+            default: ids = new String[]{"27552", "22448", "19189"}; pat = "(?i).*\\b(xp|exp|experience)\\s*boost\\b.*"; break;
+        }
+        String pref = itemKey(preferredName);
+        if (!pref.isEmpty()) {
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject it = list.optJSONObject(i);
+                if (it != null && pref.equals(itemKey(it.optString("name")))) return it;
+            }
+        }
+        for (String id : ids) {
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject it = list.optJSONObject(i);
+                if (it != null && id.equals(it.optString("item_id"))) return it;
+            }
+        }
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject it = list.optJSONObject(i);
+            if (it != null && it.optString("name", "").matches(pat)) return it;
+        }
+        return null;
+    }
+
+    public static JSONObject parseGearBoosts(JSONArray inv) {
+        JSONObject out = new JSONObject();
+        int exp = 0, gold = 0, rep = 0, cp = 0, dmgAll = 0;
+        if (inv != null) {
+            for (int i = 0; i < inv.length(); i++) {
+                JSONObject it = inv.optJSONObject(i);
+                if (it == null || !it.optBoolean("equipped", false)) continue;
+                String meta = it.optString("meta", "");
+                if (meta.isEmpty()) continue;
+                for (String part : meta.split(",")) {
+                    String[] kv = part.split(":", 2);
+                    if (kv.length < 2) continue;
+                    String k = kv[0].trim().toLowerCase(Locale.ROOT);
+                    double v;
+                    try { v = Double.parseDouble(kv[1].trim()); } catch (Exception e) { continue; }
+                    if (v <= 0) continue;
+                    int pct = (v > 1.0 && v <= 5.0) ? (int) Math.round((v - 1.0) * 100.0) : (int) Math.round(v);
+                    if ("exp".equals(k)) exp = Math.max(exp, pct);
+                    else if ("gold".equals(k)) gold = Math.max(gold, pct);
+                    else if ("rep".equals(k)) rep = Math.max(rep, pct);
+                    else if ("cp".equals(k)) cp = Math.max(cp, pct);
+                    else if ("dmgall".equals(k)) dmgAll = Math.max(dmgAll, pct);
+                }
+            }
+        }
+        try {
+            out.put("exp", exp).put("gold", gold).put("rep", rep).put("cp", cp).put("dmgAll", dmgAll);
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public static Boolean checkAchievementBit(Map<String, Long> achievements, String field, int index) {
+        if (achievements == null || field == null || field.isEmpty() || index < 0 || index > 31) return null;
+        Long val = achievements.get(field);
+        if (val == null) return null;
+        return ((val & (1L << index)) != 0L) ? Boolean.TRUE : Boolean.FALSE;
+    }
+
+    public static long estimateRemainingExpToLevel(int curLevel, Long curExp, Long curToLevel, int targetLevel) {
+        int lvl = Math.max(1, curLevel);
+        int tgt = Math.min(100, Math.max(0, targetLevel));
+        if (tgt <= lvl) return 0L;
+        long total = 0L;
+        if (curExp != null && curToLevel != null && curToLevel > 0L) {
+            total += Math.max(0L, curToLevel - curExp);
+        } else {
+            total += Math.round(1000.0 * Math.pow(lvl, 2.35));
+        }
+        for (int l = lvl + 1; l < tgt; l++) {
+            total += Math.round(1000.0 * Math.pow(l, 2.35));
+        }
+        return total;
+    }
+
+    public static JSONObject computeFarmingRates(JSONObject summary) {
+        return computeFarmingRates(summary, summary != null ? summary.optInt("target_level", 0) : 0);
+    }
+
+    public static JSONObject computeFarmingRates(JSONObject summary, int targetLevel) {
+        JSONObject out = new JSONObject();
+        long elapsedSec = Math.max(0L, summary != null ? summary.optLong("duration_seconds", 0L) : 0L);
+        double hours = elapsedSec > 0 ? elapsedSec / 3600.0 : 0.0;
+        long gold = summary != null ? summary.optLong("gold", 0L) : 0L;
+        long exp = summary != null ? summary.optLong("exp", 0L) : 0L;
+        long kills = summary != null ? summary.optLong("kills", 0L) : 0L;
+        long quests = summary != null ? summary.optLong("quests_completed", 0L) : 0L;
+        JSONObject cls = summary != null ? summary.optJSONObject("active_class") : null;
+        long cpGained = cls != null ? cls.optLong("gained", 0L) : 0L;
+        long expPerHr = (elapsedSec >= 3 && exp > 0) ? Math.round(exp / hours) : 0L;
+        long cpPerHr = (elapsedSec >= 3 && cpGained > 0) ? Math.round(cpGained / hours) : 0L;
+        int curLvl = summary != null ? summary.optInt("player_level", 0) : 0;
+        int tgtLvl = Math.min(100, Math.max(0, targetLevel));
+        try {
+            out.put("elapsed_seconds", elapsedSec)
+                .put("gold_per_hour", (elapsedSec >= 3 && gold > 0) ? Math.round(gold / hours) : 0L)
+                .put("exp_per_hour", expPerHr)
+                .put("cp_per_hour", cpPerHr)
+                .put("kills_per_hour", (elapsedSec >= 3 && kills > 0) ? Math.round(kills / hours) : 0L)
+                .put("quests_per_hour", (elapsedSec >= 3 && quests > 0) ? Math.round(quests / hours) : 0L)
+                .put("target_level", tgtLvl);
+            if (expPerHr > 0 && summary != null && !summary.isNull("player_exp") && !summary.isNull("player_exp_to_level") && curLvl < 100) {
+                long rem = Math.max(0L, summary.optLong("player_exp_to_level") - summary.optLong("player_exp"));
+                out.put("eta_level_sec", Math.round((rem / (double) expPerHr) * 3600.0));
+            } else {
+                out.put("eta_level_sec", JSONObject.NULL);
+            }
+            if (expPerHr > 0 && tgtLvl > curLvl && curLvl > 0) {
+                Long curExpObj = (summary != null && !summary.isNull("player_exp")) ? summary.optLong("player_exp") : null;
+                Long curToObj = (summary != null && !summary.isNull("player_exp_to_level")) ? summary.optLong("player_exp_to_level") : null;
+                long remTgt = estimateRemainingExpToLevel(curLvl, curExpObj, curToObj, tgtLvl);
+                out.put("eta_target_level_sec", Math.round((remTgt / (double) expPerHr) * 3600.0));
+            } else {
+                out.put("eta_target_level_sec", JSONObject.NULL);
+            }
+            if (cpPerHr > 0 && cls != null && !cls.optBoolean("maxed", false)) {
+                long remNext = Math.max(0L, cls.optLong("remaining_cp", 0L));
+                long remMax = Math.max(0L, CLASS_MAX_CP - cls.optLong("cp", 0L));
+                out.put("eta_class_next_sec", Math.round((remNext / (double) cpPerHr) * 3600.0));
+                out.put("eta_class_rank10_sec", Math.round((remMax / (double) cpPerHr) * 3600.0));
+            } else {
+                out.put("eta_class_next_sec", JSONObject.NULL);
+                out.put("eta_class_rank10_sec", JSONObject.NULL);
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
     public static JSONObject normalizeClassProgress(String name, long rawCp, boolean equipped, long gained) {
         long cp = Math.max(0L, Math.min(CLASS_MAX_CP, rawCp));
         int rank = 1;
@@ -294,14 +432,38 @@ public final class ConditionEngine {
     }
 
     public static QuestProgress evaluateQuestProgress(JSONObject cmd, Map<String, String> questStrings, Map<String, JSONObject> questMeta) {
+        return evaluateQuestProgress(cmd, questStrings, questMeta, null);
+    }
+
+    public static QuestProgress evaluateQuestProgress(JSONObject cmd, Map<String, String> questStrings, Map<String, JSONObject> questMeta, Map<String, Long> achievements) {
         String qid = cmd == null ? "" : cmd.optString("quest_id", "").trim();
         JSONObject meta = (questMeta != null && !qid.isEmpty()) ? questMeta.get(qid) : null;
         int slot = (cmd != null && cmd.has("slot") && !cmd.isNull("slot")) ? cmd.optInt("slot", -1)
             : (meta != null ? meta.optInt("slot", -1) : -1);
         int required = (cmd != null && cmd.has("value") && !cmd.isNull("value")) ? cmd.optInt("value", 0)
             : (meta != null ? meta.optInt("value", 0) : 0);
+        String field = (cmd != null && !cmd.optString("field", "").trim().isEmpty()) ? cmd.optString("field").trim()
+            : (meta != null ? meta.optString("field", "").trim() : "");
+        int bitIndex = (cmd != null && cmd.has("index") && !cmd.isNull("index")) ? cmd.optInt("index", -1)
+            : (meta != null ? meta.optInt("index", -1) : -1);
+
+        if (!field.isEmpty() && bitIndex >= 0) {
+            Boolean bitDone = checkAchievementBit(achievements, field, bitIndex);
+            if (bitDone != null && (slot < 0 || required <= 0 || bitDone)) {
+                int reqCount = Math.max(1, required);
+                return new QuestProgress(bitDone ? "completed" : "incomplete", qid, slot, reqCount, bitDone ? reqCount : 0,
+                    "Daily/Weekly #" + (qid.isEmpty() ? "?" : qid) + (bitDone ? " (Selesai)" : " (Belum)"),
+                    bitDone ? "completed" : "incomplete");
+            }
+        }
+
         String qLabel = "Quest #" + (qid.isEmpty() ? "?" : qid) + " (slot=" + (slot >= 0 ? slot : "?") + ")";
         if (slot < 0 || required <= 0) {
+            if (!field.isEmpty() && bitIndex >= 0) {
+                return new QuestProgress("unknown", qid, slot, 1, null,
+                    "Daily/Weekly #" + (qid.isEmpty() ? "?" : qid) + " (" + field + ":" + bitIndex + ")",
+                    "Status bit harian/mingguan " + field + "[" + bitIndex + "] belum diterima dari server (initUserData).");
+            }
             return new QuestProgress("unknown", qid, slot, required, null, qLabel,
                 "Metadata progres Quest #" + (qid.isEmpty() ? "?" : qid) + " (iSlot/iValue) belum tersedia dari server.");
         }
@@ -320,7 +482,7 @@ public final class ConditionEngine {
         JSONObject cmd, JSONArray inv, JSONArray bank, Map<String, Integer> temp,
         Map<String, Integer> sessionItems, JSONArray rep, long gold, String currentMap
     ) {
-        return evaluate(cmd, inv, bank, temp, sessionItems, rep, gold, currentMap, 0, null, null);
+        return evaluate(cmd, inv, bank, temp, sessionItems, rep, gold, currentMap, 0, null, null, null);
     }
 
     public static EvalResult evaluate(
@@ -328,10 +490,19 @@ public final class ConditionEngine {
         Map<String, Integer> sessionItems, JSONArray rep, long gold, String currentMap,
         int playerLevel, Map<String, String> questStrings, Map<String, JSONObject> questMeta
     ) {
+        return evaluate(cmd, inv, bank, temp, sessionItems, rep, gold, currentMap, playerLevel, questStrings, questMeta, null);
+    }
+
+    public static EvalResult evaluate(
+        JSONObject cmd, JSONArray inv, JSONArray bank, Map<String, Integer> temp,
+        Map<String, Integer> sessionItems, JSONArray rep, long gold, String currentMap,
+        int playerLevel, Map<String, String> questStrings, Map<String, JSONObject> questMeta,
+        Map<String, Long> achievements
+    ) {
         String type = cmd.optString("type", "").toLowerCase(Locale.ROOT);
         String op = cmd.optString("op", ">=");
         if ("if_quest".equals(type)) {
-            QuestProgress p = evaluateQuestProgress(cmd, questStrings, questMeta);
+            QuestProgress p = evaluateQuestProgress(cmd, questStrings, questMeta, achievements);
             if ("unknown".equals(p.status)) {
                 return new EvalResult(false, p.label, true, p.reason);
             }
@@ -489,6 +660,58 @@ public final class ConditionEngine {
             addReq(out, seen, "stop-" + stopItem.toLowerCase(Locale.ROOT), "stop_item", stopItem, "Stop Item: " + stopItem, cur, req, cur >= req);
         }
 
+        return out;
+    }
+
+    public static JSONArray buildPreStartReadiness(
+        JSONArray commands, String scriptName, JSONArray inv, JSONArray bank,
+        Map<String, Integer> temp, JSONArray rep, long gold, String stopItem, int stopQty, int playerLevel
+    ) {
+        JSONArray reqs = buildRequirements(commands, scriptName, inv, bank, temp, null, rep, gold, stopItem, stopQty, playerLevel, null, null);
+        JSONArray out = new JSONArray();
+        Set<String> seenMaps = new HashSet<>();
+        for (int i = 0; i < reqs.length(); i++) {
+            JSONObject r = reqs.optJSONObject(i);
+            if (r == null) continue;
+            try {
+                String t = r.optString("type");
+                String status = r.optBoolean("done") ? "ready" : "missing";
+                String detail = r.optLong("current", 0) + "/" + r.optLong("required", 1);
+                if ("quest".equals(t) && r.optBoolean("unknown", true)) {
+                    status = "unverified";
+                    detail = "Progres quest diverifikasi saat login AQW";
+                } else if ("level".equals(t) && r.optLong("current", 0) <= 0) {
+                    status = "unverified";
+                    detail = "Perlu Level " + r.optLong("required") + " (cek saat login)";
+                }
+                String cat = "rep".equals(t) ? "Reputation" : "level".equals(t) ? "Level" : "quest".equals(t) ? "Quest" : "class".equals(t) ? "Class" : "Item";
+                out.put(new JSONObject().put("category", cat).put("label", r.optString("label")).put("status", status).put("detail", detail));
+            } catch (Exception ignored) {}
+        }
+        if (commands != null) {
+            for (int i = 0; i < commands.length(); i++) {
+                JSONObject c = commands.optJSONObject(i);
+                if (c == null) continue;
+                try {
+                    String t = c.optString("type");
+                    if ("join".equals(t) && !c.optString("map").isEmpty()) {
+                        String base = c.optString("map").split("-")[0].toLowerCase(Locale.ROOT);
+                        if (seenMaps.add(base)) {
+                            String hint = null;
+                            if ("seraphicwardage".equals(base)) hint = "Butuh Story Seraphic War (#6245)";
+                            else if ("revenant".equals(base) || "judgement".equals(base)) hint = "Akses Undead Legion (#793 & Undead Champion)";
+                            else if ("icestormarena".equals(base)) hint = "Disarankan Lv. 75+";
+                            else if ("tercessuinotlim".equals(base)) hint = "Siapkan item akses / Bone Dust";
+                            if (hint != null) {
+                                out.put(new JSONObject().put("category", "Map Access").put("label", "Akses /join " + base).put("status", "unverified").put("detail", hint));
+                            }
+                        }
+                    } else if ("buy_item".equals(t) && c.optInt("shop_id", 0) == 215) {
+                        out.put(new JSONObject().put("category", "AC Approval").put("label", "Persetujuan AC: " + c.optString("item")).put("status", "unverified").put("detail", "Bot otomatis jeda meminta persetujuan AC."));
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
         return out;
     }
 

@@ -5,6 +5,8 @@ import { STARTER_SCRIPTS, parseGbot, inferScriptCategory } from '../server/gbot.
 import { SERVERS } from '../server/data/servers.js'
 import { buildInitialReputation } from '../server/data/factions.js'
 import { INVENTORY_CATEGORIES } from '../server/data/items.js'
+import { DAILY_WEEKLY_CATALOG } from '../server/data/daily-weekly.js'
+import { CLASS_UNLOCK_ROUTES } from '../server/data/class-routes.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -39,5 +41,7 @@ fs.writeFileSync(path.join(seedDir, 'scripts.json'), JSON.stringify(scripts))
 fs.writeFileSync(path.join(seedDir, 'servers.json'), JSON.stringify(SERVERS))
 fs.writeFileSync(path.join(seedDir, 'factions.json'), JSON.stringify(buildInitialReputation()))
 fs.writeFileSync(path.join(seedDir, 'categories.json'), JSON.stringify(INVENTORY_CATEGORIES))
+fs.writeFileSync(path.join(seedDir, 'daily-weekly.json'), JSON.stringify(DAILY_WEEKLY_CATALOG))
+fs.writeFileSync(path.join(seedDir, 'class-routes.json'), JSON.stringify(CLASS_UNLOCK_ROUTES))
 
 console.log(`SEED_EXPORTED: www=${wwwDir} scripts=${scripts.length} servers=${SERVERS.length}`)

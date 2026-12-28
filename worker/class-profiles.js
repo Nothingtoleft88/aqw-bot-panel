@@ -67,17 +67,17 @@ const PROFILES = [
     label: 'Legion Revenant',
     enhance: 'Wizard',
     farm: [
-      { key: 'a3', cd: 6000 },
+      { key: 'a3', cd: 6000, role: 'buff' },
       { key: 'a1', cd: 3000 },
-      { key: 'a2', cd: 4000 },
-      { key: 'a4', cd: 8000 },
+      { key: 'a2', cd: 4000, role: 'heal' },
+      { key: 'a4', cd: 8000, role: 'buff' },
       { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a3', cd: 6000 },
-      { key: 'a2', cd: 4000 },
+      { key: 'a3', cd: 6000, role: 'buff' },
+      { key: 'a2', cd: 4000, role: 'heal' },
       { key: 'a1', cd: 3000 },
-      { key: 'a4', cd: 8000 },
+      { key: 'a4', cd: 8000, role: 'buff' },
       { key: 'aa', cd: 950 },
     ],
   },
@@ -87,15 +87,15 @@ const PROFILES = [
     label: 'Void Highlord',
     enhance: 'Lucky',
     farm: [
-      { key: 'a2', cd: 4500 },
-      { key: 'a3', cd: 5500 },
+      { key: 'a2', cd: 4500, role: 'heal' },
+      { key: 'a3', cd: 5500, role: 'def' },
       { key: 'a1', cd: 3500 },
       { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a3', cd: 5500 },
-      { key: 'a4', cd: 15000 },
-      { key: 'a2', cd: 4500 },
+      { key: 'a3', cd: 5500, role: 'def' },
+      { key: 'a4', cd: 15000, role: 'nuke' },
+      { key: 'a2', cd: 4500, role: 'heal' },
       { key: 'a1', cd: 3500 },
       { key: 'aa', cd: 950 },
     ],
@@ -107,15 +107,15 @@ const PROFILES = [
     enhance: 'Lucky',
     farm: [
       { key: 'a1', cd: 4000 },
-      { key: 'a3', cd: 6000 },
-      { key: 'a2', cd: 6000 },
+      { key: 'a3', cd: 6000, role: 'def' },
+      { key: 'a2', cd: 6000, role: 'heal' },
       { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a3', cd: 6000 },
+      { key: 'a3', cd: 6000, role: 'def' },
       { key: 'a1', cd: 4000 },
-      { key: 'a2', cd: 6000 },
-      { key: 'a4', cd: 20000 },
+      { key: 'a2', cd: 6000, role: 'heal' },
+      { key: 'a4', cd: 20000, role: 'nuke' },
       { key: 'aa', cd: 950 },
     ],
   },
@@ -126,16 +126,16 @@ const PROFILES = [
     enhance: 'Wizard',
     farm: [
       { key: 'a1', cd: 4000 },
-      { key: 'a2', cd: 6000 },
-      { key: 'a3', cd: 6000 },
-      { key: 'a4', cd: 12000 },
+      { key: 'a2', cd: 6000, role: 'heal' },
+      { key: 'a3', cd: 6000, role: 'buff' },
+      { key: 'a4', cd: 12000, role: 'buff' },
       { key: 'aa', cd: 950 },
     ],
     boss: [
-      { key: 'a2', cd: 6000 },
-      { key: 'a3', cd: 6000 },
+      { key: 'a2', cd: 6000, role: 'heal' },
+      { key: 'a3', cd: 6000, role: 'buff' },
       { key: 'a1', cd: 4000 },
-      { key: 'a4', cd: 12000 },
+      { key: 'a4', cd: 12000, role: 'buff' },
       { key: 'aa', cd: 950 },
     ],
   },
@@ -313,8 +313,91 @@ export function resolveCombatMode(preferredMode = 'auto', mob = null, scriptName
   return 'farm'
 }
 
-export function pickNextSkill(profile, mode, lastUsedMap, now = Date.now()) {
+const REFLECT_AURA_RE = /(counter\s*attack|damage\s*reflect|reflect|thorns|retaliat|shield\s*reflect|skill\s*locked)/i
+
+export function hasAuraNamed(auraMap, needle) {
+  if (!auraMap || !needle) return false
+  const target = String(needle).trim().toLowerCase()
+  const now = Date.now()
+  if (auraMap instanceof Map) {
+    for (const [key, entry] of auraMap.entries()) {
+      if (entry?.expiresAt && entry.expiresAt <= now) continue
+      if (key.includes(target) || String(entry?.name || '').toLowerCase().includes(target)) return true
+    }
+    return false
+  }
+  return Array.isArray(auraMap) && auraMap.some((a) => String(a?.name || a || '').toLowerCase().includes(target))
+}
+
+export function findDangerousAura(targetAuras, selfAuras) {
+  const now = Date.now()
+  for (const map of [targetAuras, selfAuras]) {
+    if (!map) continue
+    if (map instanceof Map) {
+      for (const entry of map.values()) {
+        if (entry?.expiresAt && entry.expiresAt <= now) continue
+        if (REFLECT_AURA_RE.test(String(entry?.name || ''))) return entry.name
+      }
+    } else if (Array.isArray(map)) {
+      for (const entry of map) {
+        const nm = String(entry?.name || entry || '')
+        if (REFLECT_AURA_RE.test(nm)) return nm
+      }
+    }
+  }
+  return null
+}
+
+export function pickNextSkill(profile, mode, lastUsedMap, now = Date.now(), ctx = {}) {
   const list = mode === 'boss' ? profile.boss : profile.farm
+
+  // 1. Hold attack if dangerous reflect/counter aura is up
+  if (ctx.pauseOnReflect) {
+    const danger = findDangerousAura(ctx.targetAuras, ctx.selfAuras)
+    if (danger) return { key: null, holdReason: danger }
+  }
+
+  // 2. Evaluate user custom combat rules
+  const hpPct = ctx.playerMaxHp > 0 ? Math.round((Number(ctx.playerHp || 0) / Number(ctx.playerMaxHp)) * 100) : 100
+  const mobHpPct = ctx.mobHpMax > 0 ? Math.round((Number(ctx.mobHp || 0) / Number(ctx.mobHpMax)) * 100) : 100
+  if (Array.isArray(ctx.rules)) {
+    for (const rule of ctx.rules) {
+      if (!rule || !rule.condition) continue
+      let hit = false
+      if (rule.condition === 'self_hp_lt') hit = hpPct < Number(rule.value || 60)
+      else if (rule.condition === 'target_hp_gt') hit = mobHpPct > Number(rule.value || 50)
+      else if (rule.condition === 'self_aura') hit = hasAuraNamed(ctx.selfAuras, rule.value)
+      else if (rule.condition === 'target_aura') hit = hasAuraNamed(ctx.targetAuras, rule.value)
+      if (!hit) continue
+      if (rule.action === 'hold') return { key: null, holdReason: rule.value || rule.condition }
+      if (rule.action === 'use_potion') return { key: null, usePotion: true, reason: rule.condition }
+      if (rule.action === 'use_skill' && rule.skill_key) {
+        const slot = list.find((s) => s.key === rule.skill_key) || { key: rule.skill_key, cd: 3500 }
+        const last = lastUsedMap.get(slot.key) || 0
+        if (now - last >= slot.cd) {
+          lastUsedMap.set(slot.key, now)
+          return slot.key
+        }
+      }
+      if (rule.action === 'heal') {
+        const healSlot = list.find((s) => s.role === 'heal' || s.role === 'def')
+        if (healSlot && now - (lastUsedMap.get(healSlot.key) || 0) >= healSlot.cd) {
+          lastUsedMap.set(healSlot.key, now)
+          return healSlot.key
+        }
+      }
+    }
+  }
+
+  // 3. Built-in reactive low-HP heal/defensive priority
+  if (ctx.reactiveCombat && hpPct <= Number(ctx.healHpPercent || 60)) {
+    const healSlot = list.find((s) => s.role === 'heal') || list.find((s) => s.role === 'def')
+    if (healSlot && now - (lastUsedMap.get(healSlot.key) || 0) >= healSlot.cd) {
+      lastUsedMap.set(healSlot.key, now)
+      return healSlot.key
+    }
+  }
+
   for (const s of list) {
     const last = lastUsedMap.get(s.key) || 0
     if (now - last >= s.cd) {

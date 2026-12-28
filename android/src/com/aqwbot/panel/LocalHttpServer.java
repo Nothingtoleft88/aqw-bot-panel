@@ -16,8 +16,12 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -68,6 +72,53 @@ public final class LocalHttpServer {
     }
 
     public int activeBotCount() { return sessions.size(); }
+
+    public int pausedBotCount() {
+        int n = 0;
+        for (BotSession s : sessions.values()) if (s.isPaused()) n++;
+        return n;
+    }
+
+    public void togglePauseAll() {
+        boolean anyRunningUnpaused = false;
+        for (BotSession s : sessions.values()) {
+            if (!s.isPaused()) { anyRunningUnpaused = true; break; }
+        }
+        for (BotSession s : sessions.values()) {
+            if (anyRunningUnpaused) s.pause();
+            else s.resume();
+        }
+        if (onSessionCountChanged != null) onSessionCountChanged.run();
+    }
+
+    public JSONObject notificationSummary() {
+        JSONObject out = new JSONObject();
+        try {
+            out.put("active", sessions.size()).put("paused", pausedBotCount());
+            for (BotSession s : sessions.values()) {
+                JSONObject sum = s.getSummarySnapshot();
+                out.put("bot_label", s.getBotLabel())
+                    .put("step", sum.optInt("step", 1))
+                    .put("steps", sum.optInt("steps", 1))
+                    .put("stage", sum.optString("stage", ""))
+                    .put("exp", sum.optLong("exp", 0))
+                    .put("is_paused", s.isPaused());
+                break;
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public void resolvePurchaseDecisionFromNotification(long botId, String purchaseId, boolean approve) {
+        BotSession s = sessions.get(botId);
+        if (s == null && purchaseId != null && !purchaseId.isEmpty()) {
+            for (BotSession candidate : sessions.values()) {
+                JSONObject p = candidate.getPendingPurchase();
+                if (p != null && purchaseId.equals(p.optString("purchase_id"))) { s = candidate; break; }
+            }
+        }
+        if (s != null) s.resolvePurchaseDecision(purchaseId == null ? "" : purchaseId, approve);
+    }
 
     JSONObject pendingPurchase() {
         for (BotSession session : sessions.values()) {
@@ -370,6 +421,51 @@ public final class LocalHttpServer {
                     if (b.has("auto_bank_ac")) cv.put("auto_bank_ac", b.optBoolean("auto_bank_ac") ? 1 : 0);
                     if (b.has("watchdog_timeout_sec")) cv.put("watchdog_timeout_sec", Math.max(30, b.optInt("watchdog_timeout_sec", 180)));
                     if (b.has("auto_server_hop")) cv.put("auto_server_hop", b.optBoolean("auto_server_hop") ? 1 : 0);
+                    if (b.has("auto_boost_xp")) cv.put("auto_boost_xp", b.optBoolean("auto_boost_xp") ? 1 : 0);
+                    if (b.has("auto_boost_gold")) cv.put("auto_boost_gold", b.optBoolean("auto_boost_gold") ? 1 : 0);
+                    if (b.has("auto_boost_rep")) cv.put("auto_boost_rep", b.optBoolean("auto_boost_rep") ? 1 : 0);
+                    if (b.has("auto_boost_cp")) cv.put("auto_boost_cp", b.optBoolean("auto_boost_cp") ? 1 : 0);
+                    if (b.has("pull_boost_from_bank")) cv.put("pull_boost_from_bank", b.optBoolean("pull_boost_from_bank") ? 1 : 0);
+                    if (b.has("auto_potion")) cv.put("auto_potion", b.optBoolean("auto_potion") ? 1 : 0);
+                    if (b.has("potion_name")) cv.put("potion_name", b.optString("potion_name", ""));
+                    if (b.has("potion_hp_percent")) cv.put("potion_hp_percent", Math.max(10, Math.min(95, b.optInt("potion_hp_percent", 55))));
+                    if (b.has("potion_cooldown_sec")) cv.put("potion_cooldown_sec", Math.max(3, Math.min(120, b.optInt("potion_cooldown_sec", 15))));
+                    if (b.has("reactive_combat")) cv.put("reactive_combat", b.optBoolean("reactive_combat") ? 1 : 0);
+                    if (b.has("heal_hp_percent")) cv.put("heal_hp_percent", Math.max(10, Math.min(95, b.optInt("heal_hp_percent", 60))));
+                    if (b.has("pause_on_reflect")) cv.put("pause_on_reflect", b.optBoolean("pause_on_reflect") ? 1 : 0);
+                    if (b.has("combat_rules_json")) {
+                        Object rawRules = b.opt("combat_rules_json");
+                        cv.put("combat_rules_json", rawRules instanceof JSONArray ? rawRules.toString() : b.optString("combat_rules_json", "[]"));
+                    } else if (b.has("combat_rules") && b.optJSONArray("combat_rules") != null) {
+                        cv.put("combat_rules_json", b.optJSONArray("combat_rules").toString());
+                    }
+                    if (b.has("packet_sniffer")) {
+                        boolean sn = b.optBoolean("packet_sniffer");
+                        cv.put("packet_sniffer", sn ? 1 : 0);
+                        BotSession live = sessions.get(botId);
+                        if (live != null) live.setSniffer(sn);
+                    }
+                    if (b.has("room_mode")) {
+                        String rm = b.optString("room_mode", "private").toLowerCase(Locale.ROOT);
+                        cv.put("room_mode", ("public".equals(rm) || "auto".equals(rm)) ? rm : "private");
+                    }
+                    if (b.has("private_room_number")) {
+                        String rn = b.optString("private_room_number", "99999").replaceAll("[^0-9]", "");
+                        cv.put("private_room_number", rn.isEmpty() ? "99999" : rn);
+                    }
+                    if (b.has("pacing_jitter_ms")) cv.put("pacing_jitter_ms", Math.max(0, Math.min(2500, b.optInt("pacing_jitter_ms", 0))));
+                    if (b.has("anti_afk")) cv.put("anti_afk", b.optBoolean("anti_afk") ? 1 : 0);
+                    if (b.has("safe_room_evade")) cv.put("safe_room_evade", b.optBoolean("safe_room_evade") ? 1 : 0);
+                    if (b.has("safe_room_threshold")) cv.put("safe_room_threshold", Math.max(1, b.optInt("safe_room_threshold", 3)));
+                    if (b.has("target_level")) cv.put("target_level", Math.min(100, Math.max(0, b.optInt("target_level", 0))));
+                    if (b.has("stop_on_target_level")) cv.put("stop_on_target_level", b.optBoolean("stop_on_target_level") ? 1 : 0);
+                    if (b.has("resume_from_checkpoint")) cv.put("resume_from_checkpoint", b.optBoolean("resume_from_checkpoint") ? 1 : 0);
+                    if (b.has("task_queue_json")) {
+                        Object tq = b.opt("task_queue_json");
+                        cv.put("task_queue_json", tq instanceof JSONArray ? tq.toString() : b.optString("task_queue_json", "[]"));
+                    } else if (b.has("task_queue") && b.optJSONArray("task_queue") != null) {
+                        cv.put("task_queue_json", b.optJSONArray("task_queue").toString());
+                    }
                     cv.put("updated_at", PanelDb.nowIso());
                     db.getWritableDatabase().update("bots", cv, "id = ? AND user_id = ?", new String[]{String.valueOf(botId), String.valueOf(userId)});
                     sendJson(out, 200, new JSONObject().put("bot", db.buildBotPayload(botId)));
@@ -519,24 +615,302 @@ public final class LocalHttpServer {
                 boolean confirmed;
                 switch (action) {
                     case "load_bank": confirmed = bs.requestBankLoad(); break;
+                    case "load_house": confirmed = bs.requestHouseLoad(); break;
                     case "to_bank": confirmed = bs.moveToBank(b.optString("item_id"), b.optString("char_item_id")); break;
                     case "to_inv": confirmed = bs.moveToInv(b.optString("item_id"), b.optString("char_item_id")); break;
+                    case "house_to_bank": confirmed = bs.moveHouseToBank(b.optString("item_id"), b.optString("char_item_id")); break;
+                    case "bank_to_house": confirmed = bs.moveBankToHouse(b.optString("item_id"), b.optString("char_item_id")); break;
                     case "auto_bank_ac":
                         sendJson(out, 200, new JSONObject().put("ok", true).put("moved", bs.autoBankAcItems()).put("live", true));
                         return;
-                    default: throw new PanelHttpRequest.Invalid(400, "Aksi bank tidak dikenal.");
+                    default: throw new PanelHttpRequest.Invalid(400, "Aksi bank/house tidak dikenal.");
                 }
-                if (!confirmed) throw new PanelHttpRequest.Invalid(409, "Operasi bank belum dikonfirmasi AQW.");
+                if (!confirmed) throw new PanelHttpRequest.Invalid(409, "Operasi bank/house belum dikonfirmasi AQW.");
                 sendJson(out, 200, new JSONObject().put("ok", true).put("live", true));
-            } else if ("load_bank".equals(action)) {
-                sendJson(out, 200, new JSONObject().put("ok", true).put("live", false).put("message", "Menampilkan cache Bank lokal."));
+            } else if ("load_bank".equals(action) || "load_house".equals(action)) {
+                sendJson(out, 200, new JSONObject().put("ok", true).put("live", false).put("message", "Menampilkan cache lokal."));
             } else {
                 throw new PanelHttpRequest.Invalid(409, "Nyalakan bot untuk memindahkan item di AQW.");
             }
             return;
         }
+        if (p.matches("/api/bots/\\d+/sniffer") && "POST".equals(m)) {
+            long botId = Long.parseLong(p.split("/")[3]);
+            requireOwnedBot(userId, botId);
+            boolean enabled = parseJson(req.body).optBoolean("enabled", false);
+            ContentValues cv = new ContentValues();
+            cv.put("packet_sniffer", enabled ? 1 : 0);
+            cv.put("updated_at", PanelDb.nowIso());
+            db.getWritableDatabase().update("bots", cv, "id = ? AND user_id = ?", new String[]{String.valueOf(botId), String.valueOf(userId)});
+            BotSession bs = sessions.get(botId);
+            if (bs != null) bs.setSniffer(enabled);
+            sendJson(out, 200, new JSONObject().put("ok", true).put("packet_sniffer", enabled));
+            return;
+        }
+        if (p.matches("/api/bots/\\d+/shop") && "POST".equals(m)) {
+            long botId = Long.parseLong(p.split("/")[3]);
+            JSONObject bot = db.buildBotPayload(botId);
+            if (bot == null || bot.optLong("user_id") != userId) { sendJson(out, 404, new JSONObject().put("error", "Bot tidak ditemukan.")); return; }
+            int shopId = parseJson(req.body).optInt("shop_id", 0);
+            if (shopId <= 0) throw new PanelHttpRequest.Invalid(400, "Shop ID tidak valid.");
+            Long charId = positiveId(bot, "character_id");
+            if (charId == null) throw new PanelHttpRequest.Invalid(400, "Hubungkan bot ke karakter AQW lebih dulu.");
+            BotSession bs = sessions.get(botId);
+            JSONObject shopinfo;
+            if (bs != null) {
+                shopinfo = bs.loadShopLive(shopId);
+            } else {
+                String[] creds = gameCredentials(userId, new JSONObject().put("character_id", charId));
+                if (creds[0].isEmpty() || creds[1].isEmpty()) throw new PanelHttpRequest.Invalid(400, "Password karakter tidak tersedia untuk memuat shop offline.");
+                shopinfo = AqwApi.fetchShopSnapshot(creds[0], creds[1], bot.optString("server", ""), shopId);
+            }
+            if (shopinfo == null) throw new PanelHttpRequest.Invalid(502, "Gagal memuat Shop #" + shopId);
+            JSONObject chJson = getBankJson(userId, charId);
+            JSONArray inv = chJson.optJSONArray("items");
+            JSONArray bank = chJson.optJSONArray("bank");
+            JSONArray tempArr = chJson.optJSONArray("temp_inventory");
+            Map<String, Integer> tempMap = new HashMap<>();
+            if (tempArr != null) {
+                for (int i = 0; i < tempArr.length(); i++) {
+                    JSONObject te = tempArr.optJSONObject(i);
+                    if (te != null) tempMap.put(ConditionEngine.itemKey(te.optString("name")), te.optInt("quantity", 0));
+                }
+            }
+            long gold = chJson.optLong("gold", 0);
+            long acs = chJson.optLong("acs", 0);
+            JSONArray rawItems = shopinfo.optJSONArray("items");
+            JSONArray normItems = new JSONArray();
+            if (rawItems != null) {
+                for (int i = 0; i < rawItems.length(); i++) {
+                    JSONObject it = rawItems.optJSONObject(i);
+                    if (it == null) continue;
+                    JSONArray rawTurnin = it.optJSONArray("turnin");
+                    JSONArray turnin = new JSONArray();
+                    JSONArray missing = new JSONArray();
+                    if (rawTurnin != null) {
+                        for (int j = 0; j < rawTurnin.length(); j++) {
+                            JSONObject t = rawTurnin.optJSONObject(j);
+                            if (t == null) continue;
+                            String tName = t.optString("sName", t.optString("name", "")).trim();
+                            long need = Math.max(1L, t.optLong("iQty", t.optLong("qty", 1L)));
+                            long haveInv = ConditionEngine.getScopedQty(inv, bank, tempMap, null, tName, "available");
+                            long haveTotal = ConditionEngine.getScopedQty(inv, bank, tempMap, null, tName, "total");
+                            long shortfall = Math.max(0L, need - haveInv);
+                            JSONObject tj = new JSONObject().put("item_id", t.optString("ItemID", t.optString("item_id", "")))
+                                .put("name", tName).put("need", need).put("have_inv", haveInv).put("have_total", haveTotal).put("shortfall", shortfall);
+                            turnin.put(tj);
+                            if (shortfall > 0) missing.put(tj);
+                        }
+                    }
+                    long cost = Math.max(0L, it.optLong("iCost", it.optLong("cost", 0L)));
+                    boolean isAc = it.optInt("bCoins", it.optInt("ac", 0)) != 0;
+                    boolean affordable = isAc ? acs >= cost : gold >= cost;
+                    normItems.put(new JSONObject()
+                        .put("item_id", it.optString("ItemID", it.optString("item_id", "")))
+                        .put("shop_item_id", it.optString("ShopItemID", it.optString("shop_item_id", "")))
+                        .put("name", it.optString("sName", it.optString("name", "Unknown")))
+                        .put("type", it.optString("sType", it.optString("type", "Item")))
+                        .put("cost", cost).put("ac", isAc)
+                        .put("upgrade", it.optInt("bUpg", 0) != 0)
+                        .put("qty", Math.max(1, it.optInt("iQty", 1)))
+                        .put("turnin", turnin).put("missing", missing)
+                        .put("can_craft", missing.length() == 0 && affordable)
+                        .put("affordable", affordable));
+                }
+            }
+            sendJson(out, 200, new JSONObject().put("shop", new JSONObject()
+                .put("shop_id", shopinfo.optInt("ShopID", shopId))
+                .put("name", shopinfo.optString("sName", "Shop #" + shopId))
+                .put("items", normItems)));
+            return;
+        }
+        if (p.matches("/api/bots/\\d+/pause") && "POST".equals(m)) {
+            long botId = Long.parseLong(p.split("/")[3]);
+            requireOwnedBot(userId, botId);
+            BotSession bs = sessions.get(botId);
+            if (bs == null || bs.isStopping()) throw new PanelHttpRequest.Invalid(409, "Bot tidak sedang berjalan.");
+            boolean ok = bs.pause();
+            sendJson(out, 200, new JSONObject().put("ok", ok).put("paused", bs.isPaused()));
+            return;
+        }
+        if (p.matches("/api/bots/\\d+/resume") && "POST".equals(m)) {
+            long botId = Long.parseLong(p.split("/")[3]);
+            requireOwnedBot(userId, botId);
+            BotSession bs = sessions.get(botId);
+            if (bs == null || bs.isStopping()) throw new PanelHttpRequest.Invalid(409, "Bot tidak sedang berjalan.");
+            boolean ok = bs.resume();
+            sendJson(out, 200, new JSONObject().put("ok", ok).put("paused", bs.isPaused()));
+            return;
+        }
+        if (p.matches("/api/bots/\\d+/readiness") && "POST".equals(m)) {
+            long botId = Long.parseLong(p.split("/")[3]);
+            JSONObject bot = requireOwnedBot(userId, botId);
+            JSONObject b = parseJson(req.body);
+            Long sid = b.has("script_id") ? positiveId(b, "script_id") : positiveId(bot, "script_id");
+            Long cid = b.has("character_id") ? positiveId(b, "character_id") : positiveId(bot, "character_id");
+            JSONArray cmds = new JSONArray();
+            String sName = "";
+            if (!b.optString("inline_raw_content", "").isEmpty()) {
+                try {
+                    cmds = GbotParser.parse(b.optString("inline_raw_content")).commands;
+                    sName = b.optString("inline_filename", "Uploaded");
+                } catch (Exception ignored) {}
+            } else if (sid != null) {
+                JSONObject sc = getScriptById(userId, sid);
+                if (sc != null) { cmds = sc.optJSONArray("commands"); sName = sc.optString("name"); }
+            }
+            JSONObject invSnap = getBankJson(userId, cid);
+            Map<String, Integer> tempMap = new HashMap<>();
+            JSONArray tempArr = invSnap.optJSONArray("temp_inventory");
+            if (tempArr != null) {
+                for (int i = 0; i < tempArr.length(); i++) {
+                    JSONObject te = tempArr.optJSONObject(i);
+                    if (te != null) tempMap.put(ConditionEngine.itemKey(te.optString("name")), te.optInt("quantity", 0));
+                }
+            }
+            int lvl = 0;
+            if (cid != null) {
+                try (Cursor c = db.getReadableDatabase().rawQuery("SELECT level FROM characters WHERE id = ? AND user_id = ?", new String[]{String.valueOf(cid), String.valueOf(userId)})) {
+                    if (c.moveToFirst() && !c.isNull(0)) lvl = c.getInt(0);
+                }
+            }
+            JSONArray checks = ConditionEngine.buildPreStartReadiness(
+                cmds, sName, invSnap.optJSONArray("items"), invSnap.optJSONArray("bank"),
+                tempMap, invSnap.optJSONArray("reputation"), invSnap.optLong("gold", 0L),
+                b.optString("stop_item", bot.optString("stop_item", "")),
+                b.optInt("stop_qty", bot.optInt("stop_qty", 1)), lvl
+            );
+            sendJson(out, 200, new JSONObject().put("checks", checks));
+            return;
+        }
+        if (p.matches("/api/bots/\\d+/bag-move-batch") && "POST".equals(m)) {
+            long botId = Long.parseLong(p.split("/")[3]);
+            requireOwnedBot(userId, botId);
+            BotSession bs = sessions.get(botId);
+            if (bs == null || bs.isStopping()) throw new PanelHttpRequest.Invalid(409, "Nyalakan bot untuk memindahkan item di AQW.");
+            JSONArray itemsArr = parseJson(req.body).optJSONArray("items");
+            if (itemsArr == null || itemsArr.length() == 0) throw new PanelHttpRequest.Invalid(400, "Pilih minimal 1 item untuk dipindahkan.");
+            int moved = 0;
+            JSONArray failed = new JSONArray();
+            for (int i = 0; i < Math.min(25, itemsArr.length()); i++) {
+                JSONObject it = itemsArr.optJSONObject(i);
+                if (it == null) continue;
+                if (bs.moveToBank(it.optString("item_id"), it.optString("char_item_id"))) moved++;
+                else failed.put(new JSONObject().put("name", it.optString("name", it.optString("item_id"))));
+            }
+            sendJson(out, 200, new JSONObject().put("ok", moved > 0).put("moved", moved).put("failed", failed));
+            return;
+        }
+        if (p.matches("/api/bots/\\d+/craft") && "POST".equals(m)) {
+            long botId = Long.parseLong(p.split("/")[3]);
+            requireOwnedBot(userId, botId);
+            BotSession bs = sessions.get(botId);
+            if (bs == null || bs.isStopping()) throw new PanelHttpRequest.Invalid(409, "Nyalakan bot untuk menjalankan craft/beli langsung ke AQW.");
+            JSONObject b = parseJson(req.body);
+            JSONObject res = bs.craftOrBuyLive(b.optInt("shop_id", 0), b.optString("item", ""), b.optBoolean("approve_ac", false));
+            sendJson(out, res.optBoolean("ok", false) ? 200 : 409, res);
+            return;
+        }
 
         // === SCRIPTS ===
+        if ("GET".equals(m) && "/api/scripts/class-routes".equals(p)) {
+            sendJson(out, 200, new JSONObject().put("routes", db.defaultClassRoutes));
+            return;
+        }
+        if ("POST".equals(m) && "/api/scripts/class-route".equals(p)) {
+            JSONObject b = parseJson(req.body);
+            String rid = b.optString("route_id", "");
+            JSONObject foundRoute = null;
+            for (int i = 0; i < db.defaultClassRoutes.length(); i++) {
+                JSONObject rt = db.defaultClassRoutes.optJSONObject(i);
+                if (rt != null && rid.equals(rt.optString("id"))) { foundRoute = rt; break; }
+            }
+            if (foundRoute == null) throw new PanelHttpRequest.Invalid(404, "Rute class tidak ditemukan.");
+            JSONArray scriptsList = listScripts(userId);
+            JSONObject matched = null;
+            String wantName = foundRoute.optString("script_name", "");
+            for (int i = 0; i < scriptsList.length(); i++) {
+                JSONObject sc = scriptsList.optJSONObject(i);
+                if (sc != null && wantName.equals(sc.optString("name"))) { matched = getScriptById(userId, sc.optLong("id")); break; }
+            }
+            if (matched == null) throw new PanelHttpRequest.Invalid(404, "Script \"" + wantName + "\" belum ditemukan.");
+            sendJson(out, 200, new JSONObject().put("route", foundRoute).put("script", matched)
+                .put("start_stage_label", b.optString("start_stage_label", "")));
+            return;
+        }
+        if ("GET".equals(m) && "/api/scripts/dailies".equals(p)) {
+            JSONArray outList = new JSONArray();
+            for (int i = 0; i < db.defaultDailyWeekly.length(); i++) {
+                JSONObject d = db.defaultDailyWeekly.optJSONObject(i);
+                if (d == null) continue;
+                JSONObject copy = new JSONObject(d.toString());
+                copy.put("status", "unknown");
+                copy.put("step_count", d.optJSONArray("steps") != null ? d.optJSONArray("steps").length() : 0);
+                outList.put(copy);
+            }
+            sendJson(out, 200, new JSONObject().put("dailies", outList));
+            return;
+        }
+        if ("POST".equals(m) && "/api/scripts/daily-queue".equals(p)) {
+            JSONObject b = parseJson(req.body);
+            JSONArray ids = b.optJSONArray("ids");
+            Set<String> want = new HashSet<>();
+            if (ids != null) for (int i = 0; i < ids.length(); i++) want.add(ids.optString(i));
+            List<JSONObject> selected = new ArrayList<>();
+            for (int i = 0; i < db.defaultDailyWeekly.length(); i++) {
+                JSONObject d = db.defaultDailyWeekly.optJSONObject(i);
+                if (d != null && want.contains(d.optString("id"))) selected.add(d);
+            }
+            if (selected.isEmpty()) throw new PanelHttpRequest.Invalid(400, "Pilih minimal 1 misi Daily atau Weekly.");
+            JSONArray cmds = new JSONArray();
+            for (int i = 0; i < selected.size(); i++) {
+                JSONObject entry = selected.get(i);
+                String nextLabel = (i + 1 < selected.size()) ? ("daily_next_" + selected.get(i + 1).optString("id")) : "daily_end";
+                cmds.put(new JSONObject().put("type", "label").put("name", "daily_" + entry.optString("id")));
+                JSONObject guard = new JSONObject().put("type", "if_quest").put("match", "completed").put("goto", nextLabel);
+                if (!entry.optString("field", "").isEmpty() && entry.has("index") && !entry.isNull("index")) {
+                    guard.put("slot", -1).put("field", entry.optString("field")).put("index", entry.optInt("index"));
+                    cmds.put(guard);
+                } else if (entry.has("slot") && !entry.isNull("slot") && entry.optInt("slot", -1) >= 0) {
+                    guard.put("slot", entry.optInt("slot")).put("value", Math.max(1, entry.optInt("value", 1)));
+                    cmds.put(guard);
+                } else if (entry.optInt("quest_id", 0) > 0) {
+                    guard.put("quest_id", entry.optInt("quest_id"));
+                    cmds.put(guard);
+                }
+                JSONArray steps = entry.optJSONArray("steps");
+                if (steps != null) for (int s = 0; s < steps.length(); s++) cmds.put(steps.optJSONObject(s));
+                cmds.put(new JSONObject().put("type", "label").put("name", nextLabel));
+            }
+            String raw = cmds.toString(2);
+            GbotParser.ParsedScript ps = GbotParser.parse(raw);
+            String name = b.optString("name", "Daily & Weekly Queue (" + selected.size() + " misi)").trim();
+            String now = PanelDb.nowIso();
+            ContentValues cv = new ContentValues();
+            cv.put("user_id", userId);
+            cv.put("name", name);
+            cv.put("category", "Daily");
+            cv.put("description", "Antrean otomatis Daily & Weekly (" + selected.size() + " misi)");
+            cv.put("source_format", "json");
+            cv.put("raw_content", raw);
+            cv.put("commands_json", ps.commands.toString());
+            cv.put("command_count", ps.commands.length());
+            cv.put("updated_at", now);
+            long existingId = -1;
+            try (Cursor cur = db.getReadableDatabase().rawQuery("SELECT id FROM scripts WHERE user_id = ? AND name = ?", new String[]{String.valueOf(userId), name})) {
+                if (cur.moveToFirst()) existingId = cur.getLong(0);
+            }
+            long sid;
+            if (existingId > 0) {
+                db.getWritableDatabase().update("scripts", cv, "id = ?", new String[]{String.valueOf(existingId)});
+                sid = existingId;
+            } else {
+                cv.put("created_at", now);
+                sid = db.getWritableDatabase().insert("scripts", null, cv);
+            }
+            sendJson(out, 201, new JSONObject().put("script", getScriptById(userId, sid)));
+            return;
+        }
         if ("POST".equals(m) && "/api/scripts/verify-quests".equals(p)) {
             verifyQuests(userId, parseJson(req.body), out);
             return;
@@ -546,12 +920,10 @@ public final class LocalHttpServer {
             return;
         }
         if ("POST".equals(m) && ("/api/scripts/validate".equals(p) || "/api/scripts/check".equals(p))) {
-            try {
-                GbotParser.ParsedScript ps = GbotParser.parse(parseJson(req.body).optString("raw_content", ""));
-                sendJson(out, 200, new JSONObject().put("ok", true).put("format", ps.format).put("command_count", ps.commands.length()).put("commands", ps.commands).put("preview", ps.commands));
-            } catch (Exception e) {
-                sendJson(out, 400, new JSONObject().put("error", e.getMessage()));
-            }
+            JSONObject rep = GbotParser.analyze(parseJson(req.body).optString("raw_content", ""));
+            boolean ok = rep.optBoolean("ok", false);
+            rep.put("rejected", !ok);
+            sendJson(out, ok ? 200 : 422, rep);
             return;
         }
         if (p.matches("/api/scripts/\\d+")) {
@@ -841,6 +1213,9 @@ public final class LocalHttpServer {
         bv.put("auto_bank_ac", opts.optBoolean("auto_bank_ac", bot.optBoolean("auto_bank_ac", false)) ? 1 : 0);
         bv.put("watchdog_timeout_sec", Math.max(30, opts.optInt("watchdog_timeout_sec", bot.optInt("watchdog_timeout_sec", 180))));
         bv.put("auto_server_hop", opts.optBoolean("auto_server_hop", bot.optBoolean("auto_server_hop", true)) ? 1 : 0);
+        bv.put("target_level", Math.min(100, Math.max(0, opts.optInt("target_level", bot.optInt("target_level", 0)))));
+        bv.put("stop_on_target_level", opts.optBoolean("stop_on_target_level", bot.optBoolean("stop_on_target_level", false)) ? 1 : 0);
+        bv.put("resume_from_checkpoint", opts.optBoolean("resume_from_checkpoint", bot.optBoolean("resume_from_checkpoint", true)) ? 1 : 0);
         bv.put("updated_at", now);
         ContentValues rv = new ContentValues();
         rv.put("bot_id", botId); rv.put("script_name", scriptName);
@@ -857,10 +1232,13 @@ public final class LocalHttpServer {
         } finally { writable.endTransaction(); }
 
         JSONObject updatedBot = db.buildBotPayload(botId);
+        updatedBot.put("resume_checkpoint_idx", Math.max(0, opts.optInt("resume_checkpoint_idx", 0)));
+        updatedBot.put("start_stage_label", opts.optString("start_stage_label", ""));
         BotSession[] owner = new BotSession[1];
         BotSession session = new BotSession(db, updatedBot, runId, scriptName, scriptCat, commands, resolvedUser, resolvedPass, () -> {
             sessions.remove(botId, owner[0]);
             if (onSessionCountChanged != null) onSessionCountChanged.run();
+            advanceTaskQueueIfEligible(userId, botId, runId);
         }, onSessionCountChanged);
         owner[0] = session;
         sessions.put(botId, session);
@@ -868,6 +1246,56 @@ public final class LocalHttpServer {
         session.start();
         SseHub.emit(botId, "status", "{\"bot\":" + updatedBot.toString() + "}");
         return updatedBot;
+    }
+
+    private void advanceTaskQueueIfEligible(long userId, long botId, long runId) {
+        try {
+            JSONObject bot = db.buildBotPayload(botId);
+            if (bot == null || "running".equals(bot.optString("status"))) return;
+            JSONObject latest = db.getLatestRun(botId);
+            if (latest == null || latest.optLong("id") != runId) return;
+            if (!latest.isNull("error") && !latest.optString("error", "").isEmpty()) return;
+            String reason = latest.optString("stop_reason", "").toLowerCase(Locale.ROOT);
+            if (reason.isEmpty() || reason.matches(".*(dihentikan|restarted|app shutdown|bot dihapus|ditolak|gagal|dibatalkan|timeout|stuck).*")) return;
+            if (!reason.matches(".*(selesai|tercapai|rank 10|diperoleh).*")) return;
+
+            JSONArray queue = bot.optJSONArray("task_queue");
+            if (queue == null || queue.length() == 0) return;
+            int curIdx = -1;
+            int nextIdx = -1;
+            for (int i = 0; i < queue.length(); i++) {
+                JSONObject t = queue.optJSONObject(i);
+                if (t == null) continue;
+                String st = t.optString("status", "pending");
+                if ("running".equals(st) && curIdx < 0) curIdx = i;
+                else if ("pending".equals(st) && nextIdx < 0) nextIdx = i;
+            }
+            if (curIdx >= 0) queue.getJSONObject(curIdx).put("status", "done");
+            if (nextIdx < 0) {
+                ContentValues cv = new ContentValues();
+                cv.put("task_queue_json", queue.toString());
+                cv.put("updated_at", PanelDb.nowIso());
+                db.getWritableDatabase().update("bots", cv, "id = ?", new String[]{String.valueOf(botId)});
+                return;
+            }
+            JSONObject nextTask = queue.getJSONObject(nextIdx);
+            nextTask.put("status", "running");
+            ContentValues cv = new ContentValues();
+            cv.put("task_queue_json", queue.toString());
+            cv.put("updated_at", PanelDb.nowIso());
+            db.getWritableDatabase().update("bots", cv, "id = ?", new String[]{String.valueOf(botId)});
+            JSONObject startOpts = new JSONObject();
+            if (nextTask.has("script_id") && nextTask.optLong("script_id", 0) > 0) startOpts.put("script_id", nextTask.optLong("script_id"));
+            if (!nextTask.optString("stop_item", "").isEmpty()) startOpts.put("stop_item", nextTask.optString("stop_item"));
+            if (nextTask.optInt("stop_qty", 1) > 1) startOpts.put("stop_qty", nextTask.optInt("stop_qty", 1));
+            if (nextTask.optInt("target_level", 0) > 0) {
+                startOpts.put("target_level", nextTask.optInt("target_level"));
+                startOpts.put("stop_on_target_level", true);
+            }
+            startBotInternal(userId, botId, startOpts);
+        } catch (Exception e) {
+            Log.w("AqwPanel", "Task queue advance skipped: " + e.getMessage());
+        }
     }
 
     private void stopBotLocked(long botId, String reason) throws Exception {
@@ -1224,15 +1652,17 @@ public final class LocalHttpServer {
     }
 
     private JSONObject getBankJson(long userId, Long charId) throws Exception {
-        if (charId == null) return new JSONObject().put("gold", 0).put("gold_cap", ConditionEngine.GOLD_CAP).put("acs", 0).put("bag_slots", 60).put("bank_slots", 100).put("items", new JSONArray()).put("bank", new JSONArray()).put("temp_inventory", new JSONArray()).put("near_gold_cap", false).put("near_bag_full", false);
-        try (Cursor c = db.getReadableDatabase().rawQuery("SELECT username, gold, acs, bag_slots, bank_slots, inventory_json, bank_json, temp_inventory_json, reputation_json FROM characters WHERE id = ? AND user_id = ?", new String[]{String.valueOf(charId), String.valueOf(userId)})) {
-            if (!c.moveToFirst()) return new JSONObject().put("gold", 0).put("gold_cap", ConditionEngine.GOLD_CAP).put("items", new JSONArray()).put("bank", new JSONArray()).put("temp_inventory", new JSONArray());
-            JSONArray items = new JSONArray(c.getString(5));
+        if (charId == null) return new JSONObject().put("gold", 0).put("gold_cap", ConditionEngine.GOLD_CAP).put("acs", 0).put("bag_slots", 60).put("bank_slots", 100).put("house_slots", 20).put("items", new JSONArray()).put("bank", new JSONArray()).put("house", new JSONArray()).put("sold_items", new JSONArray()).put("temp_inventory", new JSONArray()).put("near_gold_cap", false).put("near_bag_full", false);
+        try (Cursor c = db.getReadableDatabase().rawQuery("SELECT username, gold, acs, bag_slots, bank_slots, house_slots, inventory_json, bank_json, house_json, sold_items_json, temp_inventory_json, reputation_json FROM characters WHERE id = ? AND user_id = ?", new String[]{String.valueOf(charId), String.valueOf(userId)})) {
+            if (!c.moveToFirst()) return new JSONObject().put("gold", 0).put("gold_cap", ConditionEngine.GOLD_CAP).put("items", new JSONArray()).put("bank", new JSONArray()).put("house", new JSONArray()).put("sold_items", new JSONArray()).put("temp_inventory", new JSONArray());
+            JSONArray items = new JSONArray(c.getString(6));
             int slots = c.getInt(3);
             long g = c.getLong(1);
             return new JSONObject().put("username", c.getString(0)).put("gold", g).put("gold_cap", ConditionEngine.GOLD_CAP)
-                .put("acs", c.getLong(2)).put("bag_slots", slots).put("bank_slots", c.getInt(4))
-                .put("items", items).put("bank", new JSONArray(c.getString(6))).put("temp_inventory", new JSONArray(c.getString(7))).put("reputation", new JSONArray(c.getString(8)))
+                .put("acs", c.getLong(2)).put("bag_slots", slots).put("bank_slots", c.getInt(4)).put("house_slots", c.getInt(5))
+                .put("items", items).put("bank", new JSONArray(c.getString(7))).put("house", new JSONArray(c.getString(8)))
+                .put("sold_items", new JSONArray(c.getString(9))).put("temp_inventory", new JSONArray(c.getString(10)))
+                .put("reputation", new JSONArray(c.getString(11)))
                 .put("near_gold_cap", ConditionEngine.isNearGoldCap(g)).put("near_bag_full", ConditionEngine.isBagNearFull(items.length(), slots));
         }
     }

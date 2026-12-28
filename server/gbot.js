@@ -49,9 +49,13 @@ export function validateGbotCommands(commands) {
       else if (type === 'if_level') checkNumber('level', 1)
       else if (type === 'if_quest') {
         const hasQuestId = typeof command.quest_id === 'string' && /^\d+$/.test(command.quest_id.trim()) && Number(command.quest_id) > 0
-        const hasSlot = command.slot != null
-        if (!hasQuestId && !hasSlot) {
-          throw new Error(`if_quest membutuhkan quest_id atau slot pada command ${index + 1}.`)
+        const hasField = typeof command.field === 'string' && /^i[dwmaq]\d+$/i.test(command.field.trim()) && command.index != null
+        const hasSlot = command.slot != null && !(hasField && command.slot === -1)
+        if (!hasQuestId && !hasSlot && !hasField) {
+          throw new Error(`if_quest membutuhkan quest_id, slot, atau field+index pada command ${index + 1}.`)
+        }
+        if (hasField) {
+          checkNumber('index', 0, 31)
         }
         if (hasSlot) {
           checkNumber('slot', 0)
@@ -70,6 +74,15 @@ export function validateGbotCommands(commands) {
     if (type === 'buy_item') {
       requireTarget('item')
       checkNumber('shop_id', 1)
+      if (command.qty != null) checkNumber('qty', 1)
+    }
+    if (type === 'use_boost') {
+      if (command.boost_type != null && !/^(xp|gold|rep|cp)$/i.test(String(command.boost_type))) {
+        throw new Error(`Jenis boost tidak valid pada command ${index + 1}.`)
+      }
+    }
+    if (type === 'sell_item') {
+      requireTarget('item')
       if (command.qty != null) checkNumber('qty', 1)
     }
     if (type === 'kill_for') { requireTarget('item'); checkNumber('qty', 1) }
@@ -226,6 +239,17 @@ function parsePlainScript(text) {
       if (!m) throw new Error(`Format buy_item tidak valid (gunakan: buy_item <shop_id> <nama_item>): ${line}`)
       return { id: idx + 1, type: 'buy_item', shop_id: Number(m[1]), item: m[2].trim(), qty: 1, label: `Buy ${m[2].trim()} (Shop #${m[1]})` }
     }
+    if (verb === 'boost' || verb === 'use_boost') {
+      const bType = /^(xp|gold|rep|cp)$/i.test(arg.trim()) ? arg.trim().toLowerCase() : 'xp'
+      const item = /^(xp|gold|rep|cp)$/i.test(arg.trim()) ? '' : arg.trim()
+      return { id: idx + 1, type: 'use_boost', boost_type: bType, ...(item ? { item } : {}), label: `Use Boost ${arg.trim() || bType}` }
+    }
+    if (verb === 'potion' || verb === 'use_potion') {
+      return { id: idx + 1, type: 'use_potion', ...(arg.trim() ? { item: arg.trim() } : {}), label: `Use Potion ${arg.trim() || 'Auto'}` }
+    }
+    if (verb === 'sell_item') {
+      return { id: idx + 1, type: 'sell_item', item: arg.trim(), qty: 1, label: `Sell ${arg.trim()}` }
+    }
     if (CONDITIONS.has(verb)) return parsePlainCondition(verb, arg, idx + 1)
     if (verb === 'require') {
       const m = arg.match(/^(\w+)\s+(.+?)(?:\s+(\d+))?$/i)
@@ -339,6 +363,8 @@ function normalizeCommand(cmd, idx) {
     const questId = String(cmd.QuestID ?? cmd.QuestId ?? cmd.quest_id ?? '')
     const slot = cmd.slot == null ? undefined : Number(cmd.slot)
     const value = cmd.value == null ? undefined : Number(cmd.value)
+    const field = typeof cmd.field === 'string' && cmd.field.trim() ? cmd.field.trim() : undefined
+    const index = cmd.index == null ? undefined : Number(cmd.index)
     const match = String(cmd.match || 'completed').toLowerCase()
     return {
       id: idx + 1,
@@ -346,6 +372,8 @@ function normalizeCommand(cmd, idx) {
       ...(questId ? { quest_id: questId } : {}),
       ...(slot !== undefined ? { slot } : {}),
       ...(value !== undefined ? { value } : {}),
+      ...(field !== undefined ? { field } : {}),
+      ...(index !== undefined ? { index } : {}),
       match,
       ...branchOptions(cmd),
       label: cmd.label || `If Quest #${questId || slot}`,
@@ -380,6 +408,22 @@ function normalizeCommand(cmd, idx) {
   if (lower === 'bank_out' || lower.includes('banktoinv')) {
     const item = String(cmd.ItemName || cmd.item || '')
     return { id: idx + 1, type: 'bank_out', item, label: cmd.label || `Bank Out ${item}` }
+  }
+  if (lower === 'use_boost' || lower === 'boost') {
+    const boostType = /^(xp|gold|rep|cp)$/i.test(String(cmd.boost_type || cmd.kind || ''))
+      ? String(cmd.boost_type || cmd.kind).toLowerCase()
+      : 'xp'
+    const item = String(cmd.item || cmd.ItemName || '').trim()
+    return { id: idx + 1, type: 'use_boost', boost_type: boostType, ...(item ? { item } : {}), label: cmd.label || `Use Boost ${item || boostType.toUpperCase()}` }
+  }
+  if (lower === 'use_potion' || lower === 'potion') {
+    const item = String(cmd.item || cmd.ItemName || '').trim()
+    return { id: idx + 1, type: 'use_potion', ...(item ? { item } : {}), label: cmd.label || `Use Potion ${item || 'Auto'}` }
+  }
+  if (lower === 'sell_item' || lower === 'sell') {
+    const item = String(cmd.item || cmd.ItemName || '').trim()
+    const qty = Number(cmd.qty ?? cmd.Quantity ?? 1)
+    return { id: idx + 1, type: 'sell_item', item, qty, label: cmd.label || `Sell ${item}` }
   }
   if (lower === 'require') {
     const kind = String(cmd.kind || 'item')
@@ -971,7 +1015,7 @@ export const STARTER_SCRIPTS = [
       { type: 'label', name: 'STEP_792' },
       { type: 'if_quest', quest_id: '792', slot: 31, value: 4, goto: 'STEP_793', label: 'Quest #792 selesai?' },
       { type: 'if_item', item: 'Combat Trophy', qty: 200, scope: 'available', goto: 'TURNIN_792', label: 'Combat Trophy >= 200?' },
-      { type: 'join', map: 'bludrutbrawl-999999', cell: 'Enter0', pad: 'Spawn' },
+      { type: 'join', map: 'bludrutbrawl-99999', cell: 'Enter0', pad: 'Spawn' },
       { type: 'kill_for', target: '*', item: 'Combat Trophy', qty: 200, scope: 'available' },
       { type: 'label', name: 'TURNIN_792' },
       { type: 'quest_accept', quest_id: '792' },
@@ -1878,3 +1922,122 @@ export const STARTER_SCRIPTS = [
   // === REPUTATION (41 Factions + Master Route) ===
   ...REPUTATION_SCRIPTS,
 ]
+
+const MAP_ACCESS_HINTS = {
+  seraphicwardage: 'Butuh menyelesaikan story Seraphic War (#6245).',
+  judgement: 'Bagian dari Legion Fealty / Story Underworld.',
+  revenant: 'Area farming Legion Fealty 1 (Undead Legion).',
+  tercessuinotlim: 'Siapkan Bone Dust / item masuk Tercessuinotlim bila perlu.',
+  icestormarena: 'Disarankan Level 75+ untuk room monster Lv. 99.',
+  battleunderb: 'Area farming Undead Champion & Spirit Orb.',
+}
+
+export function analyzeGbotReport(rawContent) {
+  const report = {
+    ok: false,
+    format: 'unknown',
+    command_count: 0,
+    unsupported: [],
+    broken_jumps: [],
+    warnings: [],
+    suggestions: [],
+    preview: [],
+    reason: '',
+  }
+  const text = rawContent == null ? '' : String(rawContent).trim()
+  if (!text) {
+    report.reason = 'Isi script kosong.'
+    return report
+  }
+
+  let rawList = null
+  let parsedObj = null
+  if (/^[\[{]/.test(text)) {
+    try {
+      parsedObj = JSON.parse(text)
+    } catch (err) {
+      report.reason = `JSON tidak valid: ${err.message}`
+      report.suggestions.push('Periksa tanda kurung kurawal atau koma berlebih di file JSON.')
+      return report
+    }
+    if (Array.isArray(parsedObj)) {
+      report.format = 'simple-json'
+      rawList = parsedObj
+    } else if (Array.isArray(parsedObj?.Commands?.$values)) {
+      report.format = 'grimoire-gbot'
+      rawList = parsedObj.Commands.$values
+    } else if (Array.isArray(parsedObj?.commands)) {
+      report.format = 'simple-json'
+      rawList = parsedObj.commands
+    } else if (Array.isArray(parsedObj?.Commands)) {
+      report.format = 'grimoire-gbot'
+      rawList = parsedObj.Commands
+    } else {
+      report.reason = 'Struktur JSON .gbot tidak dikenali (tidak ada Commands.$values / array commands).'
+      return report
+    }
+
+    const labels = new Map()
+    const jumpRefs = []
+    for (let i = 0; i < rawList.length; i += 1) {
+      const cmd = rawList[i]
+      const stepNum = i + 1
+      if (!cmd || typeof cmd !== 'object') {
+        report.unsupported.push({ index: stepNum, command: String(cmd), reason: 'Entry bukan objek command.', fix_hint: 'Hapus atau ganti baris rusak.' })
+        continue
+      }
+      const tag = typeof cmd.$type === 'string' ? cmd.$type.split(',')[0] : ''
+      const grimoireName = tag.split('.').pop()
+      if (tag && (tag.includes('.Statements.') || /^(CmdIndex|CmdPacket|CmdBuy\w*|CmdLoad|CmdSkillSet)$/i.test(grimoireName))) {
+        let fix = 'Konversi manual ke command panel (join / kill_for / if_quest / buy_item).'
+        if (/CmdPacket/i.test(grimoireName)) fix = 'Ganti paket mentah dengan quest_accept / quest_complete / get_map_item / use_boost.'
+        else if (/CmdIndex/i.test(grimoireName)) fix = 'Ganti lompatan index dengan label + goto atau if_item / if_quest.'
+        else if (/CmdBuy/i.test(grimoireName)) fix = 'Ganti dengan buy_item (shop_id & nama item).'
+        report.unsupported.push({ index: stepNum, command: grimoireName || tag, reason: 'Command Grimoire ini belum didukung langsung.', fix_hint: fix })
+      }
+      const t = String(cmd.type || '').toLowerCase()
+      if (t === 'label') {
+        const nm = String(cmd.name || '').trim()
+        if (!nm) report.broken_jumps.push({ index: stepNum, type: 'label', target: '', reason: 'Nama label kosong.' })
+        else if (labels.has(nm)) report.broken_jumps.push({ index: stepNum, type: 'label', target: nm, reason: `Label duplikat "${nm}" (sudah ada di step #${labels.get(nm)}).` })
+        else labels.set(nm, stepNum)
+      } else if (t === 'goto' && cmd.target) {
+        jumpRefs.push({ index: stepNum, type: 'goto', target: String(cmd.target).trim() })
+      } else if (t.startsWith('if_') && cmd.goto) {
+        jumpRefs.push({ index: stepNum, type: t, target: String(cmd.goto).trim() })
+      }
+      if (t === 'buy_item') {
+        report.warnings.push({ index: stepNum, type: t, message: `Langkah #${stepNum} membeli "${cmd.item || '?'}" di Shop #${cmd.shop_id || '?'}; jika memakai AC, bot akan jeda meminta persetujuan.` })
+      } else if (t === 'join' && cmd.map) {
+        const base = String(cmd.map).split('-')[0].toLowerCase()
+        if (MAP_ACCESS_HINTS[base]) {
+          report.warnings.push({ index: stepNum, type: 'join', message: `Map "${base}": ${MAP_ACCESS_HINTS[base]}` })
+        }
+      }
+    }
+    for (const ref of jumpRefs) {
+      if (ref.target && !labels.has(ref.target)) {
+        report.broken_jumps.push({ index: ref.index, type: ref.type, target: ref.target, reason: `Target label "${ref.target}" tidak ditemukan di script.` })
+      }
+    }
+  } else {
+    report.format = 'plain-dsl'
+  }
+
+  try {
+    const parsed = parseGbot(text)
+    report.ok = report.unsupported.length === 0 && report.broken_jumps.length === 0
+    report.format = parsed.meta.format
+    report.command_count = parsed.commands.length
+    report.preview = parsed.commands.slice(0, 30)
+  } catch (err) {
+    report.ok = false
+    report.reason = err.message
+  }
+  if (!report.ok && !report.reason) {
+    report.reason = `Ditemukan ${report.unsupported.length} command belum didukung & ${report.broken_jumps.length} lompatan rusak.`
+  }
+  if (report.unsupported.length > 0) report.suggestions.push('Perbaiki atau ganti command Grimoire yang ditandai sebelum mengimpor.')
+  if (report.broken_jumps.length > 0) report.suggestions.push('Tambahkan label tujuan yang hilang atau perbaiki nama target pada goto/kondisi.')
+  return report
+}

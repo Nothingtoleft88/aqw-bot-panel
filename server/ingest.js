@@ -1,7 +1,7 @@
 import { db, withTransaction } from './db.js'
 import { emitBotEvent } from './events.js'
 import { DEFAULT_NOTIFY_EVENTS, notifyEvent } from './notifier.js'
-import { acknowledgeWorkerTermination, buildBotPayload } from './runner.js'
+import { acknowledgeWorkerTermination, advanceTaskQueueIfEligible, buildBotPayload } from './runner.js'
 
 const integer = (value, min = 0) => Number.isSafeInteger(value) && value >= min
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -17,6 +17,9 @@ const snapshotFields = {
   inventory: ['inventory_json', (v) => Array.isArray(v) && v.every(object), JSON.stringify],
   reputation: ['reputation_json', (v) => Array.isArray(v) && v.every(object), JSON.stringify],
   bank: ['bank_json', (v) => Array.isArray(v) && v.every(object), JSON.stringify],
+  house: ['house_json', (v) => Array.isArray(v) && v.every(object), JSON.stringify],
+  house_slots: ['house_slots', (v) => integer(v, 1), (v) => v],
+  sold_items: ['sold_items_json', (v) => Array.isArray(v) && v.every(object), JSON.stringify],
   temp_inventory: ['temp_inventory_json', (v) => Array.isArray(v) && v.every(object), JSON.stringify],
 }
 
@@ -110,6 +113,7 @@ export function ingestWorkerBatch(botId, body) {
     acknowledgeWorkerTermination(botId, run.id)
     const row = db.prepare('SELECT * FROM bots WHERE id = ?').get(botId)
     emitBotEvent(botId, 'status', { bot: buildBotPayload(row) })
+    advanceTaskQueueIfEligible(botId, body.stop_reason, body.error)
   }
   for (const event of body.events || []) {
     if (!Object.hasOwn(DEFAULT_NOTIFY_EVENTS, event.type)) continue

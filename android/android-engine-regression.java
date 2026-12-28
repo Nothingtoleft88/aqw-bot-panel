@@ -76,6 +76,58 @@ final class AndroidEngineRegression {
             GbotParser.parse(script.getString("raw_content"));
         }
 
+        // Verify 9 new feature helpers on Android parity
+        JSONArray boostInv = new JSONArray()
+            .put(new JSONObject().put("item_id", "27552").put("name", "XP Boost! (1 hr)").put("equipped", false))
+            .put(new JSONObject().put("item_id", "5001").put("name", "Cape of Awe").put("equipped", true).put("meta", "exp:25,dmgAll:1.15"));
+        check("27552".equals(ConditionEngine.findBoostItem(boostInv, "xp", "").optString("item_id")), "Find XP boost item");
+        JSONObject gear = ConditionEngine.parseGearBoosts(boostInv);
+        check(gear.optInt("exp") == 25 && gear.optInt("dmgAll") == 15, "Parse gear sMeta boosts");
+
+        Map<String, Long> achs = new HashMap<>();
+        achs.put("id0", 1L << 6);
+        check(Boolean.TRUE.equals(ConditionEngine.checkAchievementBit(achs, "id0", 6)), "Achievement bit 6 set");
+        check(Boolean.FALSE.equals(ConditionEngine.checkAchievementBit(achs, "id0", 3)), "Achievement bit 3 unset");
+        check(ConditionEngine.checkAchievementBit(achs, "id1", 0) == null, "Missing achievement bit unknown");
+
+        JSONObject rateSummary = new JSONObject()
+            .put("duration_seconds", 1800)
+            .put("gold", 50000).put("exp", 10000).put("kills", 100).put("quests_completed", 10)
+            .put("player_level", 50).put("player_exp", 10000).put("player_exp_to_level", 30000)
+            .put("active_class", new JSONObject().put("gained", 5000).put("cp", 5000).put("remaining_cp", 5000).put("maxed", false));
+        JSONObject rates = ConditionEngine.computeFarmingRates(rateSummary);
+        check(rates.optLong("gold_per_hour") == 100000L && rates.optLong("eta_level_sec") == 3600L, "Compute farming rates & ETA");
+
+        ClassProfiles.Profile lc = ClassProfiles.getClassProfile("ArchPaladin");
+        Map<String, Long> targetAuras = new HashMap<>();
+        targetAuras.put("counter attack", System.currentTimeMillis() + 5000L);
+        ClassProfiles.SkillDecision hold = ClassProfiles.pickReactiveSkill(
+            lc, "boss", new HashMap<>(), System.currentTimeMillis(),
+            true, true, 60, 1000, 1000, 5000, 10000,
+            new HashMap<>(), targetAuras, new JSONArray()
+        );
+        check(hold.holdReason != null && !hold.holdReason.isEmpty(), "Reflect aura holds skills");
+
+        ClassProfiles.SkillDecision heal = ClassProfiles.pickReactiveSkill(
+            lc, "boss", new HashMap<>(), System.currentTimeMillis(),
+            true, true, 60, 300, 1000, 5000, 10000,
+            new HashMap<>(), new HashMap<>(), new JSONArray()
+        );
+        check("a2".equals(heal.key), "Low HP triggers heal priority");
+
+        JSONArray ext = GbotParser.parse("[{\"type\":\"use_boost\",\"boost_type\":\"cp\"},{\"type\":\"use_potion\",\"item\":\"Fate Tonic\"},{\"type\":\"sell_item\",\"item\":\"Junk\",\"qty\":1},{\"type\":\"if_quest\",\"slot\":-1,\"field\":\"id0\",\"index\":6,\"match\":\"completed\",\"goto\":\"END\"},{\"type\":\"label\",\"name\":\"END\"}]").commands;
+        check(ext.length() == 5, "Extended boost/potion/sell/if_quest field commands parsed");
+
+        JSONObject audit = GbotParser.analyze("[{\"$type\":\"Grimoire.Botting.Commands.Misc.CmdPacket, Grimoire\"},{\"type\":\"goto\",\"target\":\"NOWHERE\"}]");
+        check(!audit.optBoolean("ok") && audit.optJSONArray("unsupported").length() >= 1 && audit.optJSONArray("broken_jumps").length() >= 1,
+            "Analyze reports unsupported commands and broken jumps");
+
+        JSONArray readyChecks = ConditionEngine.buildPreStartReadiness(
+            new JSONArray().put(new JSONObject().put("type", "if_level").put("level", 80)).put(new JSONObject().put("type", "join").put("map", "seraphicwardage-99999")),
+            "Legion Revenant", new JSONArray(), new JSONArray(), new HashMap<>(), new JSONArray(), 0L, "", 1, 50
+        );
+        check(readyChecks.length() >= 2 && "missing".equals(readyChecks.getJSONObject(0).optString("status")), "Pre-start readiness flags missing level and special map");
+
         JSONArray inventory = new JSONArray().put(new JSONObject().put("name", "Dust").put("quantity", 3))
             .put(new JSONObject().put("name", "Star Dust").put("quantity", 100))
             .put(new JSONObject().put("name", "Dark Alpha").put("type", "Class"));

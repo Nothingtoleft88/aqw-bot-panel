@@ -4,8 +4,8 @@ import { db } from '../db.js'
 import { config } from '../config.js'
 import { SERVERS, fetchLiveServers } from '../data/servers.js'
 import { INVENTORY_CATEGORIES } from '../data/items.js'
-import { buildBotPayload, ownedBotReference, performBotBankAction, requestExternalInventoryRefresh, startBot, stopBot, stopBotUnlocked, submitPurchaseDecision, withBotOperation } from '../runner.js'
-import { GOLD_CAP, isBagNearFull, isNearGoldCap } from '../../worker/condition-engine.js'
+import { buildBotPayload, craftBotShopItem, loadBotShop, ownedBotReference, performBotBankAction, requestExternalInventoryRefresh, setBotSniffer, startBot, stopBot, stopBotUnlocked, submitPurchaseDecision, toggleBotPause, withBotOperation } from '../runner.js'
+import { GOLD_CAP, buildPreStartReadiness, isBagNearFull, isNearGoldCap } from '../../worker/condition-engine.js'
 import { openBotStream } from '../events.js'
 import { ingestWorkerBatch } from '../ingest.js'
 import { encryptSecret, decryptSecret } from '../crypto.js'
@@ -165,14 +165,68 @@ router.patch('/:id', async (req, res) => {
       const autoBankAc = req.body?.auto_bank_ac !== undefined ? (req.body.auto_bank_ac ? 1 : 0) : (bot.auto_bank_ac || 0)
       const watchdogTimeoutSec = req.body?.watchdog_timeout_sec !== undefined ? Math.max(30, Number(req.body.watchdog_timeout_sec) || 180) : Number(bot.watchdog_timeout_sec || 180)
       const autoServerHop = req.body?.auto_server_hop !== undefined ? (req.body.auto_server_hop ? 1 : 0) : (bot.auto_server_hop !== undefined ? bot.auto_server_hop : 1)
+      const autoBoostXp = req.body?.auto_boost_xp !== undefined ? (req.body.auto_boost_xp ? 1 : 0) : (bot.auto_boost_xp ? 1 : 0)
+      const autoBoostGold = req.body?.auto_boost_gold !== undefined ? (req.body.auto_boost_gold ? 1 : 0) : (bot.auto_boost_gold ? 1 : 0)
+      const autoBoostRep = req.body?.auto_boost_rep !== undefined ? (req.body.auto_boost_rep ? 1 : 0) : (bot.auto_boost_rep ? 1 : 0)
+      const autoBoostCp = req.body?.auto_boost_cp !== undefined ? (req.body.auto_boost_cp ? 1 : 0) : (bot.auto_boost_cp ? 1 : 0)
+      const pullBoostFromBank = req.body?.pull_boost_from_bank !== undefined ? (req.body.pull_boost_from_bank ? 1 : 0) : (bot.pull_boost_from_bank !== undefined ? (bot.pull_boost_from_bank ? 1 : 0) : 1)
+      const autoPotion = req.body?.auto_potion !== undefined ? (req.body.auto_potion ? 1 : 0) : (bot.auto_potion ? 1 : 0)
+      const potionName = req.body?.potion_name !== undefined ? String(req.body.potion_name || '') : (bot.potion_name || '')
+      const potionHpPercent = req.body?.potion_hp_percent !== undefined ? Math.max(10, Math.min(95, Number(req.body.potion_hp_percent) || 55)) : Number(bot.potion_hp_percent || 55)
+      const potionCooldownSec = req.body?.potion_cooldown_sec !== undefined ? Math.max(3, Math.min(120, Number(req.body.potion_cooldown_sec) || 15)) : Number(bot.potion_cooldown_sec || 15)
+      const reactiveCombat = req.body?.reactive_combat !== undefined ? (req.body.reactive_combat ? 1 : 0) : (bot.reactive_combat !== undefined ? (bot.reactive_combat ? 1 : 0) : 1)
+      const healHpPercent = req.body?.heal_hp_percent !== undefined ? Math.max(10, Math.min(95, Number(req.body.heal_hp_percent) || 60)) : Number(bot.heal_hp_percent || 60)
+      const pauseOnReflect = req.body?.pause_on_reflect !== undefined ? (req.body.pause_on_reflect ? 1 : 0) : (bot.pause_on_reflect !== undefined ? (bot.pause_on_reflect ? 1 : 0) : 1)
+      let combatRulesJson = bot.combat_rules_json || '[]'
+      if (req.body?.combat_rules_json !== undefined) {
+        combatRulesJson = typeof req.body.combat_rules_json === 'string' ? req.body.combat_rules_json : JSON.stringify(req.body.combat_rules_json || [])
+      } else if (Array.isArray(req.body?.combat_rules)) {
+        combatRulesJson = JSON.stringify(req.body.combat_rules)
+      }
+      const packetSniffer = req.body?.packet_sniffer !== undefined ? (req.body.packet_sniffer ? 1 : 0) : (bot.packet_sniffer ? 1 : 0)
+      const roomModeRaw = String(req.body?.room_mode ?? bot.room_mode ?? 'private').toLowerCase()
+      const roomMode = ['private', 'public', 'auto'].includes(roomModeRaw) ? roomModeRaw : 'private'
+      const privateRoomNumber = Number(String(req.body?.private_room_number ?? bot.private_room_number ?? '99999').replace(/[^0-9]/g, '') || 99999)
+      const pacingJitterMs = req.body?.pacing_jitter_ms !== undefined ? Math.max(0, Math.min(2500, Number(req.body.pacing_jitter_ms) || 0)) : Number(bot.pacing_jitter_ms || 0)
+      const antiAfk = req.body?.anti_afk !== undefined ? (req.body.anti_afk ? 1 : 0) : (bot.anti_afk !== undefined ? (bot.anti_afk ? 1 : 0) : 1)
+      const safeRoomEvade = req.body?.safe_room_evade !== undefined ? (req.body.safe_room_evade ? 1 : 0) : (bot.safe_room_evade ? 1 : 0)
+      const safeRoomThreshold = req.body?.safe_room_threshold !== undefined ? Math.max(1, Number(req.body.safe_room_threshold) || 3) : Number(bot.safe_room_threshold || 3)
+      const targetLevel = req.body?.target_level !== undefined ? Math.min(100, Math.max(0, Number(req.body.target_level) || 0)) : Number(bot.target_level || 0)
+      const stopOnTargetLevel = req.body?.stop_on_target_level !== undefined ? (req.body.stop_on_target_level ? 1 : 0) : (bot.stop_on_target_level ? 1 : 0)
+      const resumeFromCheckpoint = req.body?.resume_from_checkpoint !== undefined ? (req.body.resume_from_checkpoint ? 1 : 0) : (bot.resume_from_checkpoint !== undefined ? (bot.resume_from_checkpoint ? 1 : 0) : 1)
+      let taskQueueJson = bot.task_queue_json || '[]'
+      if (req.body?.task_queue_json !== undefined) {
+        taskQueueJson = typeof req.body.task_queue_json === 'string' ? req.body.task_queue_json : JSON.stringify(req.body.task_queue_json || [])
+      } else if (Array.isArray(req.body?.task_queue)) {
+        taskQueueJson = JSON.stringify(req.body.task_queue)
+      }
 
       if (!label) return res.status(400).json({ error: 'Nama bot wajib diisi.' })
       db.prepare(`
         UPDATE bots
         SET label = ?, server = ?, script_id = ?, character_id = ?, auto_reconnect = ?, loop_script = ?,
-            drop_mode = ?, drop_whitelist = ?, drop_blacklist = ?, auto_bank_ac = ?, watchdog_timeout_sec = ?, auto_server_hop = ?, updated_at = ?
+            drop_mode = ?, drop_whitelist = ?, drop_blacklist = ?, auto_bank_ac = ?, watchdog_timeout_sec = ?, auto_server_hop = ?,
+            auto_boost_xp = ?, auto_boost_gold = ?, auto_boost_rep = ?, auto_boost_cp = ?, pull_boost_from_bank = ?,
+            auto_potion = ?, potion_name = ?, potion_hp_percent = ?, potion_cooldown_sec = ?,
+            reactive_combat = ?, heal_hp_percent = ?, pause_on_reflect = ?, combat_rules_json = ?,
+            packet_sniffer = ?, room_mode = ?, private_room_number = ?, pacing_jitter_ms = ?,
+            anti_afk = ?, safe_room_evade = ?, safe_room_threshold = ?,
+            target_level = ?, stop_on_target_level = ?, resume_from_checkpoint = ?, task_queue_json = ?,
+            updated_at = ?
         WHERE id = ?
-      `).run(label, server, scriptId, characterId, autoReconnect, loopScript, dropMode, dropWhitelist, dropBlacklist, autoBankAc, watchdogTimeoutSec, autoServerHop, new Date().toISOString(), bot.id)
+      `).run(
+        label, server, scriptId, characterId, autoReconnect, loopScript, dropMode, dropWhitelist, dropBlacklist,
+        autoBankAc, watchdogTimeoutSec, autoServerHop,
+        autoBoostXp, autoBoostGold, autoBoostRep, autoBoostCp, pullBoostFromBank,
+        autoPotion, potionName, potionHpPercent, potionCooldownSec,
+        reactiveCombat, healHpPercent, pauseOnReflect, combatRulesJson,
+        packetSniffer, roomMode, privateRoomNumber, pacingJitterMs, antiAfk, safeRoomEvade, safeRoomThreshold,
+        targetLevel, stopOnTargetLevel, resumeFromCheckpoint, taskQueueJson,
+        new Date().toISOString(), bot.id,
+      )
+      if (req.body?.packet_sniffer !== undefined && bot.status === 'running') {
+        setBotSniffer(bot.id, Boolean(packetSniffer)).catch(() => {})
+      }
 
       res.json({ bot: buildBotPayload(db.prepare('SELECT * FROM bots WHERE id = ?').get(bot.id)) })
     })
@@ -464,11 +518,83 @@ router.post('/:id/start', async (req, res) => {
       auto_bank_ac: req.body?.auto_bank_ac,
       watchdog_timeout_sec: req.body?.watchdog_timeout_sec,
       auto_server_hop: req.body?.auto_server_hop,
+      target_level: req.body?.target_level,
+      stop_on_target_level: req.body?.stop_on_target_level,
+      resume_from_checkpoint: req.body?.resume_from_checkpoint,
+      resume_checkpoint_idx: req.body?.resume_checkpoint_idx,
+      start_stage_label: req.body?.start_stage_label,
     })
     res.json({ bot: updated })
   } catch (err) {
     res.status(err.status || 502).json({ error: err.message })
   }
+})
+
+router.post('/:id/pause', async (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  try {
+    res.json(await toggleBotPause(bot.id, true))
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message })
+  }
+})
+
+router.post('/:id/resume', async (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  try {
+    res.json(await toggleBotPause(bot.id, false))
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message })
+  }
+})
+
+router.post('/:id/readiness', (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  const scriptId = req.body?.script_id ?? bot.script_id
+  const charId = req.body?.character_id ?? bot.character_id
+  const script = scriptId ? db.prepare('SELECT * FROM scripts WHERE id = ? AND user_id = ?').get(Number(scriptId), req.user.id) : null
+  const ch = charId ? db.prepare('SELECT * FROM characters WHERE id = ? AND user_id = ?').get(Number(charId), req.user.id) : null
+  let commands = script ? parseJsonSafe(script.commands_json, []) : []
+  let scriptName = script?.name || ''
+  if (req.body?.inline_raw_content) {
+    try {
+      commands = parseGbot(String(req.body.inline_raw_content)).commands
+      scriptName = String(req.body?.inline_filename || 'Uploaded')
+    } catch {}
+  }
+  const state = {
+    inventory: parseJsonSafe(ch?.inventory_json, []),
+    bank: parseJsonSafe(ch?.bank_json, []),
+    tempInventory: parseJsonSafe(ch?.temp_inventory_json, []),
+    reputation: parseJsonSafe(ch?.reputation_json, []),
+    gold: Number(ch?.gold || 0),
+    playerLevel: Number(ch?.level || 0),
+    stopItem: String(req.body?.stop_item ?? bot.stop_item ?? '').trim(),
+    stopQty: Number(req.body?.stop_qty ?? bot.stop_qty ?? 1),
+  }
+  const checks = buildPreStartReadiness(commands, scriptName, state)
+  res.json({ checks })
+})
+
+router.post('/:id/bag-move-batch', async (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  const list = Array.isArray(req.body?.items) ? req.body.items : []
+  if (list.length === 0) return res.status(400).json({ error: 'Pilih minimal 1 item untuk dipindah ke Bank.' })
+  let moved = 0
+  const failed = []
+  for (const it of list.slice(0, 25)) {
+    try {
+      await performBotBankAction(bot.id, 'to_bank', { item_id: it.item_id, char_item_id: it.char_item_id })
+      moved += 1
+    } catch (err) {
+      failed.push({ name: it.name || it.item_id, error: err.message })
+    }
+  }
+  res.json({ ok: moved > 0, moved, failed })
 })
 
 router.post('/:id/stop', async (req, res) => {
@@ -557,7 +683,7 @@ router.get('/:id/bank', (req, res) => {
   if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
   const character = bot.character_id
     ? db
-        .prepare('SELECT id, username, gold, acs, bag_slots, bank_slots, inventory_json, reputation_json, bank_json, temp_inventory_json FROM characters WHERE id = ? AND user_id = ?')
+        .prepare('SELECT id, username, gold, acs, bag_slots, bank_slots, house_slots, inventory_json, reputation_json, bank_json, house_json, sold_items_json, temp_inventory_json FROM characters WHERE id = ? AND user_id = ?')
         .get(bot.character_id, req.user.id)
     : null
 
@@ -569,8 +695,11 @@ router.get('/:id/bank', (req, res) => {
       acs: 0,
       bag_slots: 60,
       bank_slots: 100,
+      house_slots: 20,
       items: [],
       bank: [],
+      house: [],
+      sold_items: [],
       temp_inventory: [],
       reputation: [],
       near_gold_cap: false,
@@ -580,9 +709,12 @@ router.get('/:id/bank', (req, res) => {
 
   const items = parseJsonSafe(character.inventory_json, [])
   const bank = parseJsonSafe(character.bank_json, [])
+  const house = parseJsonSafe(character.house_json, [])
+  const soldItems = parseJsonSafe(character.sold_items_json, [])
   const tempInventory = parseJsonSafe(character.temp_inventory_json, [])
   const bagSlots = Number(character.bag_slots || 60)
   const bankSlots = Number(character.bank_slots || 100)
+  const houseSlots = Number(character.house_slots || 20)
 
   res.json({
     username: character.username,
@@ -591,13 +723,54 @@ router.get('/:id/bank', (req, res) => {
     acs: Number(character.acs || 0),
     bag_slots: bagSlots,
     bank_slots: bankSlots,
+    house_slots: houseSlots,
     items,
     bank,
+    house,
+    sold_items: soldItems,
     temp_inventory: tempInventory,
     reputation: parseJsonSafe(character.reputation_json, []),
     near_gold_cap: isNearGoldCap(character.gold),
     near_bag_full: isBagNearFull(items.length, bagSlots),
   })
+})
+
+router.post('/:id/sniffer', async (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  try {
+    const result = await setBotSniffer(bot.id, Boolean(req.body?.enabled))
+    res.json(result)
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message })
+  }
+})
+
+router.post('/:id/shop', async (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  try {
+    const shop = await loadBotShop(bot.id, Number(req.body?.shop_id))
+    res.json({ shop })
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message })
+  }
+})
+
+router.post('/:id/craft', async (req, res) => {
+  const bot = getOwnedBot(req.user.id, req.params.id)
+  if (!bot) return res.status(404).json({ error: 'Bot tidak ditemukan.' })
+  try {
+    const result = await craftBotShopItem(bot.id, {
+      shop_id: Number(req.body?.shop_id),
+      item: req.body?.item,
+      qty: Number(req.body?.qty || 1),
+      approve_ac: Boolean(req.body?.approve_ac),
+    })
+    res.json(result)
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message })
+  }
 })
 
 router.post('/:id/purchase-decision', async (req, res) => {

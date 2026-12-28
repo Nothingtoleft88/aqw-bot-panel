@@ -153,14 +153,59 @@ app.post('/bank-action', verifyBearer, async (req, res, next) => {
   if (status) return res.status(status).json({ error })
   if (!session || session.stopping) return res.status(404).json({ error: 'Tidak ada sesi aktif untuk bot ini.' })
   const action = String(req.body?.action || '')
-  if (!['load', 'to_bank', 'to_inventory', 'auto_bank_ac'].includes(action)) {
-    return res.status(400).json({ error: 'Aksi Bank tidak dikenal.' })
+  if (!['load', 'load_house', 'to_bank', 'to_inventory', 'house_to_bank', 'bank_to_house', 'auto_bank_ac'].includes(action)) {
+    return res.status(400).json({ error: 'Aksi Bank/House tidak dikenal.' })
   }
   try {
     const result = await session.bankAction(action, req.body)
     return res.status(result.ok ? 200 : 409).json(result)
   } catch (error) {
     next(error)
+  }
+})
+
+app.post('/sniffer', verifyBearer, (req, res) => {
+  const { session, status, error } = findSession(req.body)
+  if (status) return res.status(status).json({ error })
+  if (!session || session.stopping) return res.status(404).json({ error: 'Tidak ada sesi aktif untuk bot ini.' })
+  res.json(session.setSniffer(Boolean(req.body?.enabled)))
+})
+
+app.post('/pause', verifyBearer, (req, res) => {
+  const { session, status, error } = findSession(req.body)
+  if (status) return res.status(status).json({ error })
+  if (!session || session.stopping) return res.status(404).json({ error: 'Tidak ada sesi aktif untuk bot ini.' })
+  const paused = Boolean(req.body?.paused)
+  const ok = paused ? session.pause() : session.resume()
+  res.json({ ok, paused: session.paused })
+})
+
+app.post('/shop', verifyBearer, async (req, res, next) => {
+  const { session, status, error } = findSession(req.body)
+  if (status) return res.status(status).json({ error })
+  if (!session || session.stopping) return res.status(404).json({ error: 'Tidak ada sesi aktif untuk bot ini.' })
+  try {
+    const info = await session.loadShopLive(Number(req.body?.shop_id))
+    return res.json({ ok: true, shopinfo: info })
+  } catch (err) {
+    next(err)
+  }
+})
+
+app.post('/craft', verifyBearer, async (req, res, next) => {
+  const { session, status, error } = findSession(req.body)
+  if (status) return res.status(status).json({ error })
+  if (!session || session.stopping) return res.status(404).json({ error: 'Tidak ada sesi aktif untuk bot ini.' })
+  try {
+    const result = await session.craftOrBuyLive({
+      shop_id: Number(req.body?.shop_id),
+      item: req.body?.item,
+      qty: Number(req.body?.qty || 1),
+      approve_ac: Boolean(req.body?.approve_ac),
+    })
+    return res.status(result.ok ? 200 : 409).json(result)
+  } catch (err) {
+    next(err)
   }
 })
 

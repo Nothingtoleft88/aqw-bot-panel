@@ -10,15 +10,19 @@ import {
 import {
   GOLD_CAP,
   buildRequirements,
+  checkAchievementBit,
+  computeFarmingRates,
   decideDropAction,
   evaluateCondition,
   extractScriptItemNames,
+  findBoostItem,
   getScopedItemQty,
   parseDropList,
   getItemQtyFromList,
   isBagNearFull,
   isNearGoldCap,
   normalizeClassProgress,
+  parseGearBoosts,
   pickActiveClass,
   CLASS_RANK_THRESHOLDS,
   CLASS_MAX_CP,
@@ -56,6 +60,7 @@ function normalizeServerItem(raw, idx) {
     quantity: Number(raw.iQty ?? raw.quantity ?? 1),
     max_stack: Number(raw.iStk ?? raw.max_stack ?? 1),
     rarity: Number(raw.iRty ?? raw.rarity ?? 10),
+    meta: String(raw.sMeta ?? raw.meta ?? ''),
   }
 }
 
@@ -138,7 +143,38 @@ export class BotSession {
     this.autoBankAc = Boolean(job.auto_bank_ac)
     this.watchdogTimeoutSec = Math.max(30, Number(job.watchdog_timeout_sec || 180))
     this.autoServerHop = job.auto_server_hop !== false
+    this.autoBoostXp = Boolean(job.auto_boost_xp)
+    this.autoBoostGold = Boolean(job.auto_boost_gold)
+    this.autoBoostRep = Boolean(job.auto_boost_rep)
+    this.autoBoostCp = Boolean(job.auto_boost_cp)
+    this.pullBoostFromBank = job.pull_boost_from_bank !== false
+    this.autoPotion = Boolean(job.auto_potion)
+    this.potionName = String(job.potion_name || 'Potent Revitalize Elixir').trim()
+    this.potionHpPercent = Math.max(10, Math.min(95, Number(job.potion_hp_percent || 55)))
+    this.potionCooldownSec = Math.max(3, Math.min(120, Number(job.potion_cooldown_sec || 15)))
+    this.reactiveCombat = job.reactive_combat !== false
+    this.healHpPercent = Math.max(10, Math.min(95, Number(job.heal_hp_percent || 60)))
+    this.pauseOnReflect = job.pause_on_reflect !== false
+    try {
+      this.combatRules = typeof job.combat_rules_json === 'string'
+        ? JSON.parse(job.combat_rules_json || '[]')
+        : (Array.isArray(job.combat_rules_json) ? job.combat_rules_json : [])
+    } catch {
+      this.combatRules = []
+    }
+    this.packetSniffer = Boolean(job.packet_sniffer)
+    this.roomMode = ['private', 'public', 'auto'].includes(job.room_mode) ? job.room_mode : 'private'
+    this.privateRoomNumber = Math.max(1, Math.min(999999, Number(job.private_room_number || 99999)))
+    this.pacingJitterMs = Math.max(0, Math.min(2000, Number(job.pacing_jitter_ms || 0)))
+    this.antiAfk = job.anti_afk !== false
+    this.safeRoomEvade = Boolean(job.safe_room_evade)
+    this.safeRoomThreshold = Math.max(1, Math.min(20, Number(job.safe_room_threshold || 1)))
     this.availableServers = Array.isArray(job.available_servers) ? job.available_servers : []
+    this.targetLevel = Math.min(100, Math.max(0, Number(job.target_level || 0)))
+    this.stopOnTargetLevel = Boolean(job.stop_on_target_level)
+    this.resumeFromCheckpoint = job.resume_from_checkpoint !== false
+    this.resumeCheckpointIdx = Math.max(0, Number(job.resume_checkpoint_idx || 0))
+    this.startStageLabel = String(job.start_stage_label || '').trim()
     this.scriptNeededItems = extractScriptItemNames(this.commands)
 
     this.panelUrl = String(config.panelUrl).replace(/\/$/, '')
@@ -147,6 +183,11 @@ export class BotSession {
     this.stepDelayMs = Number(job.step_delay_ms || config.stepDelayMs || 950)
 
     this.stopping = false
+    this.paused = false
+    this.reconnectCount = 0
+    this.lastCheckpointIdx = this.resumeCheckpointIdx
+    this.lastCheckpointLabel = ''
+    this.checkpointUsedOnInitialStart = false
     this.client = null
     this.sessionAbort = new AbortController()
     this.flushTimer = null
@@ -179,6 +220,8 @@ export class BotSession {
     this.playerDead = false
     this.playerHp = 0
     this.playerMaxHp = 0
+    this.playerMp = 100
+    this.playerMaxMp = 100
     this.playerLevel = 1
     this.playerLevelKnown = false
     this.playerExp = null
@@ -187,13 +230,31 @@ export class BotSession {
     this.classGainedCp = new Map()
     this.bagSlots = 60
     this.bankSlots = 100
+    this.houseSlots = 100
     this.goldCapWarned = false
     this.bagFullWarned = false
     this.roomMonsters = []
+    this.roomPlayers = new Set()
+    this.selfAuras = new Map()
+    this.targetAuras = new Map()
+    this.holdingReason = ''
+    this.activeBoosts = {
+      xp: { seconds: 0, updatedAt: 0 },
+      gold: { seconds: 0, updatedAt: 0 },
+      rep: { seconds: 0, updatedAt: 0 },
+      cp: { seconds: 0, updatedAt: 0 },
+    }
+    this.lastBoostAttempt = new Map()
+    this.lastPotionAt = 0
+    this.lastAfkPingAt = 0
+    this.lastEvadeAt = 0
+    this.capturedPackets = []
+    this.pktSeq = 0
     this.dropMap = new Map()
     this.sessionItems = new Map()
     this.tempInventory = new Map()
     this.questStrings = null
+    this.achievements = {}
     this.userDataLoaded = false
     this.questMeta = new Map()
     this.pendingPurchase = null
@@ -207,6 +268,8 @@ export class BotSession {
     this.userDataWaiters = new Set()
     this.questMetaWaiters = new Set()
     this.turnInWaiters = new Set()
+    this.houseWaiters = new Set()
+    this.sellWaiters = new Set()
     this.activeTurnInQuestId = null
     this.sleepTimers = new Set()
     this.lastTferAt = 0
@@ -214,9 +277,14 @@ export class BotSession {
     this.acs = null
     this.inventory = null
     this.bank = []
+    this.house = []
+    this.houseLoaded = false
+    this.soldItems = []
     this.reputation = null
     this.dirtyInventory = false
     this.dirtyBank = false
+    this.dirtyHouse = false
+    this.dirtySold = false
     this.labelIndex = new Map()
     this.commands.forEach((cmd, idx) => {
       if (cmd.type === 'label' && cmd.name) this.labelIndex.set(String(cmd.name), idx)
@@ -251,6 +319,11 @@ export class BotSession {
       bank_count: 0,
       gold_cap: GOLD_CAP,
       active_server: this.activeServerName,
+      paused: false,
+      checkpoint_idx: this.lastCheckpointIdx,
+      checkpoint_label: '',
+      target_level: this.targetLevel,
+      diagnosis: null,
       pending_purchase: null,
       requirements: [],
       classes: [],
@@ -318,6 +391,8 @@ export class BotSession {
       this.userDataWaiters,
       this.questMetaWaiters,
       this.turnInWaiters,
+      this.houseWaiters,
+      this.sellWaiters,
     ]) {
       this._notifyWaiters(waiters, null)
     }
@@ -341,6 +416,7 @@ export class BotSession {
       acs: this.acs ?? 0,
       playerLevel: Number.isSafeInteger(this.summary.player_level) ? this.summary.player_level : null,
       questStrings: this.questStrings,
+      achievements: this.achievements,
       questMeta: this.questMeta,
       currentMap: this.currentMap,
       stopItem: this.stopItem,
@@ -389,13 +465,167 @@ export class BotSession {
     }
   }
 
+  _buildBoostSummary() {
+    const now = Date.now()
+    const rem = (slot) => {
+      if (!slot || slot.seconds <= 0 || !slot.updatedAt) return 0
+      return Math.max(0, Math.round(slot.seconds - (now - slot.updatedAt) / 1000))
+    }
+    return {
+      xp_sec: rem(this.activeBoosts.xp),
+      gold_sec: rem(this.activeBoosts.gold),
+      rep_sec: rem(this.activeBoosts.rep),
+      cp_sec: rem(this.activeBoosts.cp),
+      gear: parseGearBoosts(this.inventory || []),
+    }
+  }
+
+  _buildCombatState() {
+    const now = Date.now()
+    const activeList = (map) => {
+      const out = []
+      for (const entry of map.values()) {
+        if (!entry.expiresAt || entry.expiresAt > now) {
+          out.push({
+            name: entry.name,
+            stacks: entry.stacks || 1,
+            remaining_sec: entry.expiresAt ? Math.max(0, Math.round((entry.expiresAt - now) / 1000)) : null,
+          })
+        }
+      }
+      return out
+    }
+    return {
+      player_hp: this.playerHp,
+      player_hp_max: this.playerMaxHp,
+      player_mp: this.playerMp,
+      player_mp_max: this.playerMaxMp,
+      holding_reason: this.holdingReason || '',
+      self_auras: activeList(this.selfAuras),
+      target_auras: activeList(this.targetAuras),
+    }
+  }
+
+  _capturePacket(dir, kind, cmd, raw) {
+    if (!this.packetSniffer) return
+    const cleaned = this._redact(String(raw ?? '')).slice(0, 600)
+    if (!cleaned) return
+    this.pktSeq += 1
+    this.capturedPackets.push({
+      seq: this.pktSeq,
+      time: nowTime(),
+      dir,
+      kind,
+      cmd: String(cmd || ''),
+      raw: cleaned,
+    })
+    if (this.capturedPackets.length > 120) this.capturedPackets.shift()
+  }
+
+  setSniffer(enabled) {
+    this.packetSniffer = Boolean(enabled)
+    this.summary.packet_sniffer = this.packetSniffer
+    if (!this.packetSniffer) this.capturedPackets = []
+    this.summary.captured_packets = this.packetSniffer ? this.capturedPackets.slice(-60) : []
+    this.log(`[sniffer] Packet Sniffer ${this.packetSniffer ? 'DIAKTIFKAN' : 'DIMATIKAN'}`)
+    return this.packetSniffer
+  }
+
+  async loadShopLive(shopId) {
+    if (this.stopping || !this.client?.loggedIn) return null
+    return await this._loadShopInfo(this.client, Number(shopId))
+  }
+
+  async craftOrBuyLive({ shop_id, item, qty = 1, approve_ac = false }) {
+    if (this.stopping || !this.client?.loggedIn) throw new Error('Bot tidak aktif.')
+    await this._executeBuyItem(this.client, {
+      shop_id: Number(shop_id),
+      item: String(item || ''),
+      qty: Math.max(1, Number(qty || 1)),
+      check_owned: false,
+      direct_approved: Boolean(approve_ac),
+    })
+    return { ok: true }
+  }
+
   _refreshRequirements() {
     this._refreshActiveClass()
     this.summary.requirements = buildRequirements(this.commands, this.scriptName, this._getConditionState())
     this.summary.bag_slots = this.bagSlots
     this.summary.bank_slots = this.bankSlots
     this.summary.bank_count = Array.isArray(this.bank) ? this.bank.length : 0
+    this.summary.house_slots = this.houseSlots
+    this.summary.house_count = Array.isArray(this.house) ? this.house.length : 0
     this.summary.active_server = this.activeServerName
+    this.summary.room_players = this.roomPlayers.size
+    this.summary.boosts = this._buildBoostSummary()
+    this.summary.combat_state = this._buildCombatState()
+    this.summary.packet_sniffer = this.packetSniffer
+    this.summary.captured_packets = this.packetSniffer ? this.capturedPackets.slice(-60) : []
+    this.summary.paused = this.paused
+    this.summary.checkpoint_idx = this.lastCheckpointIdx
+    this.summary.checkpoint_label = this.lastCheckpointLabel
+    this.summary.target_level = this.targetLevel
+    this.summary.rates = computeFarmingRates(this.summary, this.targetLevel)
+  }
+
+  pause() {
+    if (this.stopping || this.paused) return false
+    this.paused = true
+    this.summary.paused = true
+    this.summary.stage = 'Dijeda oleh operator'
+    this.log('[pause] Bot dijeda — socket tetap terjaga.')
+    void this.flush()
+    return true
+  }
+
+  resume() {
+    if (this.stopping || !this.paused) return false
+    this.paused = false
+    this.summary.paused = false
+    this._touchProgress()
+    this.log('[resume] Bot dilanjutkan kembali.')
+    void this.flush()
+    return true
+  }
+
+  _buildStopDiagnosis(reason, error) {
+    const msg = String(error || reason || '')
+    const step = this.summary.step || 1
+    const stage = this.lastCheckpointLabel || this.summary.stage || ''
+    const map = this.currentMap || ''
+    const target = this.activeCombatTarget?.name || ''
+    let code = 'completed'
+    let title = 'Sesi Selesai Normal'
+    let hint = ''
+    if (error || /tidak ada di|gagal|timeout|terputus|dibatalkan|berubah|stuck|belum/i.test(msg)) {
+      if (/tidak ada di/i.test(msg)) {
+        code = 'wrong_target'
+        title = 'Target Monster Tidak Ditemukan'
+        hint = 'Periksa nama monster atau map pada langkah ini sebelum menjalankan ulang.'
+      } else if (/belum cukup|stuck|monster|respawn/i.test(msg)) {
+        code = 'respawn_wait'
+        title = 'Monster Belum Respawn / Progress Macet'
+        hint = 'Tunggu monster respawn, ubah cell monster, atau pakai nomor room private lain.'
+      } else if (/bank/i.test(msg)) {
+        code = 'bank_timeout'
+        title = 'Bank Timeout / Belum Merespons'
+        hint = 'Server lambat merespons Bank; coba Sync Bank lalu lanjutkan dari checkpoint.'
+      } else if (/quest|turn-in|slot|achievement/i.test(msg)) {
+        code = 'quest_rejected'
+        title = 'Quest Ditolak / Progress Belum Diketahui'
+        hint = 'Pastikan quest prasyarat sudah terbuka dan slot inventory tidak penuh.'
+      } else if (/pembelian ac|harga .* berubah/i.test(msg)) {
+        code = 'ac_cancelled'
+        title = 'Pembelian AC Dibatalkan / Harga Berubah'
+        hint = 'Setujui ulang pembelian AC saat diminta panel.'
+      } else {
+        code = 'network_disconnect'
+        title = 'Koneksi Terputus'
+        hint = 'Aktifkan Auto-Reconnect dan jalankan kembali lewat Lanjut dari Checkpoint.'
+      }
+    }
+    return { code, title, step, stage, map, target, cause: msg, action_hint: hint }
   }
 
   _touchProgress() {
@@ -442,7 +672,7 @@ export class BotSession {
         ...(events.length > 0 ? { events } : {}),
         ...terminal,
       }
-      if (this.dirtyInventory || this.dirtyBank) {
+      if (this.dirtyInventory || this.dirtyBank || this.dirtyHouse || this.dirtySold) {
         if (this.gold !== null) body.gold = this.gold
         if (this.acs !== null) body.acs = this.acs
         if (this.playerLevelKnown && this.playerLevel > 0) body.player_level = this.playerLevel
@@ -451,11 +681,18 @@ export class BotSession {
         if (Array.isArray(this.inventory)) body.inventory = this.inventory
         if (Array.isArray(this.reputation)) body.reputation = this.reputation
         if (this.dirtyBank && Array.isArray(this.bank)) body.bank = this.bank
+        if (this.dirtyHouse && Array.isArray(this.house)) {
+          body.house = this.house
+          body.house_slots = this.houseSlots
+        }
+        if (this.dirtySold && Array.isArray(this.soldItems)) body.sold_items = this.soldItems
         body.temp_inventory = Array.from(this.tempInventory.entries()).map(([name, quantity]) => ({ name, quantity }))
         body.bag_slots = this.bagSlots
         body.bank_slots = this.bankSlots
         this.dirtyInventory = false
         this.dirtyBank = false
+        this.dirtyHouse = false
+        this.dirtySold = false
       }
       this.pendingBatch = { json: JSON.stringify(body), terminal }
     }
@@ -493,7 +730,7 @@ export class BotSession {
     this._refreshRequirements()
     this.flushTimer = setInterval(() => {
       if (this.stopping) return
-      if (this.pendingBatch || this.logBuffer.length > 0 || this.dirtyInventory || this.dirtyBank || this.eventQueue.length > 0) {
+      if (this.pendingBatch || this.logBuffer.length > 0 || this.dirtyInventory || this.dirtyBank || this.dirtyHouse || this.dirtySold || this.eventQueue.length > 0) {
         this.flush()
       }
     }, 1000)
@@ -501,7 +738,7 @@ export class BotSession {
 
     this.watchdogTimer = setInterval(() => {
       if (this.stopping || !this.client || !this.client.loggedIn) return
-      if (this.pendingPurchase) {
+      if (this.pendingPurchase || this.paused) {
         this._touchProgress()
         return
       }
@@ -553,6 +790,8 @@ export class BotSession {
     this._cleanupTimers()
     this.tempInventory.clear()
     this.dirtyInventory = true
+    this.summary.finished_at = new Date().toISOString()
+    this.summary.diagnosis = this._buildStopDiagnosis(reason, error)
     this.terminalBatch = {
       state: 'stopped',
       stop_reason: this._redact(reason).slice(0, 4096),
@@ -600,28 +839,31 @@ export class BotSession {
     if (this.stopping || !client?.loggedIn || !this.inventoryLoaded) return false
     if (!this.bankLoaded && !await this._bankSnapshot(client)) return false
     if (this.stopping || !client.loggedIn || client !== this.client) return false
-    const toBank = action === 'to_bank'
+    const toBank = action === 'to_bank' || action === 'house_to_bank'
+    const fromHouse = action === 'house_to_bank'
+    const toHouse = action === 'bank_to_house'
     const itemId = String(item.item_id ?? '')
     const charItemId = String(item.char_item_id ?? '')
     if (!/^\d+$/.test(itemId) || !/^\d+$/.test(charItemId)) return false
     const matches = (entry) => entry.item_id === itemId && entry.char_item_id === charItemId
-    const source = (toBank ? this.inventory : this.bank) || []
-    const target = (toBank ? this.bank : this.inventory) || []
+    const source = (fromHouse ? this.house : (toBank ? this.inventory : this.bank)) || []
+    const target = ((toBank || fromHouse) ? this.bank : (toHouse ? this.house : this.inventory)) || []
     const found = source.find(matches)
-    if (!found || (toBank && found.equipped)) return false
+    if (!found || ((toBank || fromHouse) && found.equipped)) return false
     const oldQty = getItemQtyFromList(target, found.name)
 
-    if (!client.sendXt(toBank ? 'bankFromInv' : 'bankToInv', this.roomId, itemId, charItemId)) return false
-    // Confirm the move using fresh inventory and bank snapshots.
+    if (!client.sendXt((toBank || fromHouse) ? 'bankFromInv' : 'bankToInv', this.roomId, itemId, charItemId)) return false
+    // Confirm the move using fresh snapshots.
     for (let attempt = 0; attempt < 3; attempt += 1) {
       await this._abortableSleep(300)
       if (this.stopping || client !== this.client || !client.loggedIn) return false
       const inventory = this._waitFor(this.invWaiters, 3500)
       client.sendXt('retrieveInventory', this.roomId, this.userId)
+      if (fromHouse || toHouse) client.sendXt('loadHouseInventory', this.roomId)
       const [inventoryOk, bankOk] = await Promise.all([inventory, this._bankSnapshot(client)])
       if (!inventoryOk || !bankOk) return false
-      const afterSource = (toBank ? this.inventory : this.bank) || []
-      const afterTarget = (toBank ? this.bank : this.inventory) || []
+      const afterSource = (fromHouse ? this.house : (toBank ? this.inventory : this.bank)) || []
+      const afterTarget = ((toBank || fromHouse) ? this.bank : (toHouse ? this.house : this.inventory)) || []
       if (!afterSource.some(matches) && getItemQtyFromList(afterTarget, found.name) - oldQty >= found.quantity) {
         this._touchProgress()
         this.log(`[bank] perpindahan terkonfirmasi: ${found.name}`)
@@ -668,11 +910,18 @@ export class BotSession {
       const moved = await this.autoBankAcItems()
       return { ok: true, live: true, moved, cache_synced: await this._flushBankSnapshot() }
     }
-    if (!['load', 'to_bank', 'to_inventory'].includes(action)) {
-      return { ok: false, live: true, error: 'Aksi Bank tidak dikenal.' }
+    if (!['load', 'load_house', 'to_bank', 'to_inventory', 'house_to_bank', 'bank_to_house'].includes(action)) {
+      return { ok: false, live: true, error: 'Aksi Bank/House tidak dikenal.' }
     }
-    const ok = action === 'load' ? await this.requestBankLoad()
-      : await this._queueBankAction(() => this._moveBankItem(action, item))
+    let ok = false
+    if (action === 'load') ok = await this.requestBankLoad()
+    else if (action === 'load_house') {
+      const h = this._waitFor(this.houseWaiters, 4000)
+      this.client.sendXt('loadHouseInventory', this.roomId)
+      ok = Boolean(await h)
+    } else {
+      ok = await this._queueBankAction(() => this._moveBankItem(action, item))
+    }
     return ok
       ? { ok: true, live: true, cache_synced: await this._flushBankSnapshot() }
       : { ok: false, live: true, error: 'Perubahan Bank belum terkonfirmasi.' }
@@ -712,6 +961,7 @@ export class BotSession {
         this.log(`[net] terputus: ${err.message}`)
         if (!this.autoReconnect || err instanceof ScriptControlError) throw err
         attempt += 1
+        this.reconnectCount = attempt
         this.summary.reconnects = attempt
         const waitMs = Math.min(30000, 2000 * attempt)
         this.summary.stage = `Reconnect dalam ${Math.round(waitMs / 1000)}s...`
@@ -739,6 +989,10 @@ export class BotSession {
     this.actionId = 0
     this.lastTferAt = 0
     this.roomMonsters = []
+    this.roomPlayers.clear()
+    this.selfAuras.clear()
+    this.targetAuras.clear()
+    this.holdingReason = ''
     this.activeCombatTarget = null
     this.summary.target = null
     this.userDataLoaded = false
@@ -802,6 +1056,7 @@ export class BotSession {
       let loginSent = false
 
       client.on('tx', (pkt) => {
+        this._capturePacket('TX', 'xt', pkt.split('%')[3] || 'sys', pkt)
         if (!pkt.includes('moveToCell') && !pkt.includes('getDrop')) {
           this.log(`[tx] ${pkt}`)
         }
@@ -828,15 +1083,24 @@ export class BotSession {
         this.roomId = roomId
         this.log(`[room] joinOK roomId=${roomId}`)
       })
-      client.on('xt', (pkt) => this._handleXt(pkt, () => {
-        clearTimeout(timeout)
-        resolve()
-      }, (msg) => {
-        clearTimeout(timeout)
-        reject(new Error(msg))
-      }))
+      client.on('xt', (pkt) => {
+        this._capturePacket('RX', 'xt', pkt.cmd, pkt.raw)
+        this._handleXt(pkt, () => {
+          clearTimeout(timeout)
+          resolve()
+        }, (msg) => {
+          clearTimeout(timeout)
+          reject(new Error(msg))
+        })
+      })
       client.on('json', (json) => {
-        if (!this.stopping && this.client === client) this._handleJson(json)
+        if (!this.stopping && this.client === client) {
+          const obj = json?.b?.o || json
+          if (obj?.cmd && obj.cmd !== 'uotls') {
+            this._capturePacket('RX', 'json', obj.cmd, JSON.stringify(obj))
+          }
+          this._handleJson(json)
+        }
       })
       client.on('error', (err) => this.log(`[socket-err] ${err.message}`))
       client.on('close', () => {
@@ -869,6 +1133,7 @@ export class BotSession {
     if (!this.userDataLoaded && this.userId) {
       client.sendXt('retrieveUserData', this.roomId, this.userId)
     }
+    client.sendXt('loadHouseInventory', this.roomId)
 
     if (Array.isArray(this.inventory)) {
       const equippedClass = this.inventory.find((i) => (i.type === 'Class' || i.slot.toLowerCase() === 'ar') && i.equipped)
@@ -1077,7 +1342,17 @@ export class BotSession {
     }
 
     if (pkt.cmd === 'server') {
-      this.log(`[srv] ${pkt.args.join(' ')}`)
+      const msg = pkt.args.join(' ')
+      this.log(`[srv] ${msg}`)
+      const low = msg.toLowerCase()
+      if (low.includes('activated the experience boost')) this.activeBoosts.xp = { seconds: 3600, updatedAt: Date.now() }
+      else if (low.includes('experience boost has faded')) this.activeBoosts.xp = { seconds: 0, updatedAt: Date.now() }
+      else if (low.includes('activated the gold boost')) this.activeBoosts.gold = { seconds: 3600, updatedAt: Date.now() }
+      else if (low.includes('gold boost has faded')) this.activeBoosts.gold = { seconds: 0, updatedAt: Date.now() }
+      else if (low.includes('activated the reputation boost')) this.activeBoosts.rep = { seconds: 3600, updatedAt: Date.now() }
+      else if (low.includes('reputation boost has faded')) this.activeBoosts.rep = { seconds: 0, updatedAt: Date.now() }
+      else if (low.includes('activated the classpoint boost')) this.activeBoosts.cp = { seconds: 3600, updatedAt: Date.now() }
+      else if (low.includes('classpoint boost has faded')) this.activeBoosts.cp = { seconds: 0, updatedAt: Date.now() }
       return
     }
 
@@ -1127,8 +1402,127 @@ export class BotSession {
       return
     }
 
-    if (pkt.cmd === 'uotls' || pkt.cmd === 'exitArea') return
+    if (pkt.cmd === 'uotls') {
+      const uname = String(pkt.args[0] || '').trim()
+      const payload = String(pkt.args[1] || '')
+      if (uname) {
+        if (uname.toLowerCase() === this.username.toLowerCase()) {
+          if (payload.includes('afk:true') && this.antiAfk && this.client?.loggedIn) {
+            this.client.sendXt('afk', 1, 'false')
+            this.log('[anti-afk] Status AFK otomatis dibatalkan.')
+          }
+        } else {
+          this.roomPlayers.add(uname.toLowerCase())
+          this._checkSafeRoomEvade()
+        }
+      }
+      return
+    }
+
+    if (pkt.cmd === 'exitArea') {
+      const leftName = String(pkt.args[1] || pkt.args[0] || '').trim().toLowerCase()
+      if (leftName) this.roomPlayers.delete(leftName)
+      return
+    }
     this.log(`[rx] ${pkt.raw}`)
+  }
+
+  async _paceSleep() {
+    if (this.pacingJitterMs > 0) {
+      const jitter = Math.floor(Math.random() * this.pacingJitterMs)
+      if (jitter > 25) await this._abortableSleep(jitter)
+    }
+  }
+
+  _resolveJoinMap(rawMap) {
+    const clean = normalizeMapName(rawMap || 'battleon-99999')
+    const base = mapBase(clean)
+    if (this.roomMode === 'public') return base
+    return `${base}-${this.privateRoomNumber || 99999}`
+  }
+
+  _checkSafeRoomEvade() {
+    if (!this.safeRoomEvade || this.roomPlayers.size < this.safeRoomThreshold) return
+    if (this.roomMode === 'public') return
+    if (Date.now() - this.lastEvadeAt < 10_000) return
+    this.lastEvadeAt = Date.now()
+    const altRoom = 90000 + Math.floor(Math.random() * 9998)
+    this.privateRoomNumber = altRoom
+    if (this.currentMap && this.client?.loggedIn && !this.stopping) {
+      const targetMap = `${this.currentMap}-${altRoom}`
+      this.log(`[safe-room] Terdeteksi ${this.roomPlayers.size} player lain — pindah ke room aman ${targetMap}`)
+      this.lastTferAt = Date.now()
+      this.client.sendXt('cmd', this.roomId, 'tfer', this.username, targetMap)
+    }
+  }
+
+  async _ensureActiveBoosts(client, forceKind = null, preferredName = '') {
+    const kinds = forceKind ? [forceKind] : [
+      ...(this.autoBoostXp ? ['xp'] : []),
+      ...(this.autoBoostGold ? ['gold'] : []),
+      ...(this.autoBoostRep ? ['rep'] : []),
+      ...(this.autoBoostCp ? ['cp'] : []),
+    ]
+    if (!kinds.length || !client?.loggedIn || this.stopping) return
+    const now = Date.now()
+    for (const kind of kinds) {
+      const slot = this.activeBoosts[kind]
+      const rem = slot && slot.seconds > 0 && slot.updatedAt
+        ? Math.max(0, slot.seconds - (now - slot.updatedAt) / 1000)
+        : 0
+      if (rem > 10 && !forceKind) continue
+      const lastTry = this.lastBoostAttempt.get(kind) || 0
+      if (!forceKind && now - lastTry < 20_000) continue
+      this.lastBoostAttempt.set(kind, now)
+
+      let item = findBoostItem(this.inventory, kind, preferredName)
+      if (!item && this.pullBoostFromBank) {
+        if (!this.bankLoaded) await this.requestBankLoad().catch(() => false)
+        const inBank = findBoostItem(this.bank, kind, preferredName)
+        if (inBank) {
+          this.log(`[boost] Tarik ${inBank.name} dari Bank...`)
+          await this._queueBankAction(() => this._moveBankItem('to_inventory', inBank))
+          item = findBoostItem(this.inventory, kind, preferredName)
+        }
+      }
+      if (item && item.item_id) {
+        client.sendXt('serverUseItem', -1, '+', String(item.item_id))
+        this.activeBoosts[kind] = { seconds: 3600, updatedAt: Date.now() }
+        this.log(`[boost] Aktivasi ${item.name} (${kind.toUpperCase()})`)
+        await this._abortableSleep(350)
+      }
+    }
+  }
+
+  async _tryUsePotion(client, mob = null, preferredName = '') {
+    if (!client?.loggedIn || this.stopping) return false
+    const now = Date.now()
+    if (!preferredName && now - this.lastPotionAt < this.potionCooldownSec * 1000) return false
+    const want = preferredName || this.potionName || 'Potion'
+    const wantLower = want.toLowerCase()
+    const matchPotion = (list) => (list || []).find((it) => {
+      if (!it) return false
+      const nm = String(it.name || '').toLowerCase()
+      return nm === wantLower || (wantLower && nm.includes(wantLower)) ||
+        (!preferredName && (it.type === 'Item' || String(it.slot || '').toLowerCase() === 'it') && /(potion|elixir|tonic|philtre|scroll)/i.test(nm))
+    })
+    let pot = matchPotion(this.inventory)
+    if (!pot && !this.bankLoaded) {
+      await this.requestBankLoad().catch(() => false)
+      pot = matchPotion(this.bank)
+      if (pot) {
+        await this._queueBankAction(() => this._moveBankItem('to_inventory', pot))
+        pot = matchPotion(this.inventory)
+      }
+    }
+    if (!pot || !pot.item_id) return false
+    this.lastPotionAt = now
+    this.actionId += 1
+    const isTonic = /(tonic|elixir)/i.test(pot.name)
+    const targetRef = (isTonic || !mob) ? `p:${this.userId}` : `m:${mob.monMapId}`
+    client.sendXt('gar', this.roomId, this.actionId, `i1>${targetRef}`, String(pot.item_id), 'wvz')
+    this.log(`[potion] Gunakan ${pot.name} → ${targetRef}`)
+    return true
   }
 
   _applyGoldExpReward({ goldGain = 0, expGain = 0, cpGain = 0, repGain = 0, factionName = '' }) {
@@ -1214,6 +1608,11 @@ export class BotSession {
     if (prevLevel > 0 && this.playerLevel > prevLevel && data.cmd === 'levelUp') {
       this.log(`[level] Level Up! Level ${this.playerLevel} (EXP ${this.playerExp ?? 0}/${this.playerExpToLevel ?? '-'})`)
     }
+    if (this.targetLevel > 0 && this.stopOnTargetLevel && this.playerLevel >= this.targetLevel && !this.stopping) {
+      this.log(`[level] Target Level ${this.targetLevel} tercapai! Menghentikan bot secara otomatis...`)
+      this._queueEvent('bot_stopped', `Target Level ${this.targetLevel} Tercapai`, `${this.username} mencapai Level ${this.playerLevel}.`, { Level: String(this.playerLevel) })
+      void this.stop(`Target Level ${this.targetLevel} tercapai!`)
+    }
   }
 
   _handleJson(json) {
@@ -1235,8 +1634,16 @@ export class BotSession {
           if (/^strQuests\d*$/.test(k) && typeof v === 'string') {
             nextQuestStrings[k] = v
             hasQuestField = true
+          } else if (/^i(d|w|m|a|q)\d+$/.test(k) && v !== null && v !== undefined) {
+            this.achievements[k] = Number(v)
           }
         }
+        const bNow = Date.now()
+        if (data.iBoostXP !== undefined) this.activeBoosts.xp = { seconds: Math.max(0, Number(data.iBoostXP || 0)), updatedAt: bNow }
+        if (data.iBoostG !== undefined) this.activeBoosts.gold = { seconds: Math.max(0, Number(data.iBoostG || 0)), updatedAt: bNow }
+        if (data.iBoostRep !== undefined) this.activeBoosts.rep = { seconds: Math.max(0, Number(data.iBoostRep || 0)), updatedAt: bNow }
+        if (data.iBoostCP !== undefined) this.activeBoosts.cp = { seconds: Math.max(0, Number(data.iBoostCP || 0)), updatedAt: bNow }
+        if (data.iHouseSlots !== undefined) this.houseSlots = Math.max(10, Number(data.iHouseSlots || 100))
         if (hasQuestField) {
           this.questStrings = nextQuestStrings
           this.userDataLoaded = true
@@ -1375,6 +1782,41 @@ export class BotSession {
       return
     }
 
+    if (cmd === 'loadHouseInventory') {
+      const items = obj?.items
+      this.house = Array.isArray(items)
+        ? items.filter(Boolean).map(normalizeServerItem)
+        : (items && typeof items === 'object' ? Object.values(items).filter(Boolean).map(normalizeServerItem) : [])
+      if (obj?.iHouseSlots !== undefined) this.houseSlots = Math.max(10, Number(obj.iHouseSlots))
+      this.houseLoaded = true
+      this.dirtyHouse = true
+      this._refreshRequirements()
+      this.log(`[house] loaded ${this.house.length} item House`)
+      this._notifyWaiters(this.houseWaiters, true)
+      return
+    }
+
+    if (cmd === 'sellItem') {
+      if (obj?.CharItemID || obj?.iSel || obj?.bSuccess) {
+        const cid = String(obj.CharItemID ?? '')
+        const matched = Array.isArray(this.inventory) ? this.inventory.find((i) => String(i.char_item_id) === cid) : null
+        if (matched) {
+          this.soldItems.unshift({
+            name: matched.name,
+            item_id: matched.item_id,
+            ac: Boolean(matched.ac),
+            qty: Number(obj.iQty || 1),
+            price: Number(obj.intAmount || 0),
+            sold_at: new Date().toISOString(),
+          })
+          if (this.soldItems.length > 50) this.soldItems.length = 50
+          this.dirtySold = true
+        }
+      }
+      this._notifyWaiters(this.sellWaiters, obj)
+      return
+    }
+
     if (cmd === 'loadShop' && obj?.shopinfo) {
       this._notifyWaiters(this.shopWaiters, obj.shopinfo)
       return
@@ -1389,8 +1831,19 @@ export class BotSession {
       this.currentPad = 'Spawn'
       this.inCombat = false
       this.joinedFirstRoom = true
+      this.selfAuras.clear()
+      this.targetAuras.clear()
+      this.holdingReason = ''
+      this.roomPlayers.clear()
+      if (Array.isArray(obj?.uoBranch)) {
+        for (const u of obj.uoBranch) {
+          const unm = String(u?.strUsername || '').trim().toLowerCase()
+          if (unm && unm !== this.username.toLowerCase()) this.roomPlayers.add(unm)
+        }
+      }
       if (previousMap !== this.currentMap || previousRoom !== this.roomId) this._touchProgress()
       this.dropMap.clear()
+      this._checkSafeRoomEvade()
 
       const defs = new Map()
       if (Array.isArray(obj?.mondef)) {
@@ -1508,15 +1961,47 @@ export class BotSession {
         if (me) {
           if (me.intHP !== undefined) this.playerHp = Number(me.intHP)
           if (me.intHPMax !== undefined) this.playerMaxHp = Number(me.intHPMax)
+          if (me.intMP !== undefined) this.playerMp = Number(me.intMP)
+          if (me.intMPMax !== undefined) this.playerMaxMp = Number(me.intMPMax)
           if (me.intState !== undefined) {
             const st = Number(me.intState)
             this.inCombat = st === 2
             if (st === 0 && !this.playerDead) {
               this.playerDead = true
+              this.selfAuras.clear()
               this.summary.deaths += 1
               this.log(`[death] karakter mati — menunggu respawn...`)
             } else if (st !== 0 && this.playerDead) {
               this.playerDead = false
+            }
+          }
+        }
+      }
+
+      if (Array.isArray(obj?.a)) {
+        const now = Date.now()
+        for (const entry of obj.a) {
+          if (!entry || !entry.cmd) continue
+          const c = String(entry.cmd)
+          const tInf = String(entry.tInf || '')
+          const targetIsSelf = !tInf || tInf.toLowerCase() === `p:${String(this.userId).toLowerCase()}` || tInf.toLowerCase().includes(this.username.toLowerCase())
+          const targetIsMob = tInf.startsWith('m:')
+          const map = targetIsMob ? this.targetAuras : (targetIsSelf ? this.selfAuras : null)
+          if (!map) continue
+          const list = Array.isArray(entry.auras) ? entry.auras : (entry.aura ? [entry.aura] : [])
+          for (const aura of list) {
+            const aName = String(aura?.nam || '').trim()
+            if (!aName) continue
+            const key = aName.toLowerCase()
+            if (c === 'aura-' || c === 'aura--') {
+              map.delete(key)
+            } else if (c === 'aura+' || c === 'aura++' || c === 'aura+p') {
+              const dur = Number(aura?.dur || 0)
+              map.set(key, {
+                name: aName,
+                stacks: Number(aura?.s || 1),
+                expiresAt: dur > 0 ? now + dur * 1000 : null,
+              })
             }
           }
         }
@@ -1663,6 +2148,7 @@ export class BotSession {
     }
 
     const effectiveMode = resolveCombatMode(this.combatMode, mob, this.scriptName)
+    await this._ensureActiveBoosts(client)
     this.log(
       `[combat] (${this.classProfile.label} • ${effectiveMode.toUpperCase()}) serang ${mob.name} (id=${mob.monMapId}, cell=${mob.frame}, hp=${mob.hp})`,
     )
@@ -1680,7 +2166,42 @@ export class BotSession {
         break
       }
 
-      const skillKey = pickNextSkill(this.classProfile, effectiveMode, this.skillLastUsed, Date.now())
+      // Smart Auto-Potion & Tonic check
+      const hpPct = this.playerMaxHp > 0 ? Math.round((this.playerHp / this.playerMaxHp) * 100) : 100
+      if (this.autoPotion && hpPct <= this.potionHpPercent) {
+        await this._tryUsePotion(client, mob)
+      }
+
+      const decision = pickNextSkill(this.classProfile, effectiveMode, this.skillLastUsed, Date.now(), {
+        pauseOnReflect: this.pauseOnReflect,
+        reactiveCombat: this.reactiveCombat,
+        healHpPercent: this.healHpPercent,
+        playerHp: this.playerHp,
+        playerMaxHp: this.playerMaxHp,
+        mobHp: mob.hp,
+        mobHpMax: mob.hpMax,
+        selfAuras: this.selfAuras,
+        targetAuras: this.targetAuras,
+        rules: this.combatRules,
+      })
+
+      if (typeof decision === 'object' && decision !== null) {
+        if (decision.usePotion) {
+          await this._tryUsePotion(client, mob)
+          await this._abortableSleep(500)
+          continue
+        }
+        if (decision.holdReason) {
+          if (this.holdingReason !== decision.holdReason) {
+            this.holdingReason = decision.holdReason
+            this.log(`[aura] Tahan serangan — aura aktif: ${decision.holdReason}`)
+          }
+          await this._abortableSleep(450)
+          continue
+        }
+      }
+      this.holdingReason = ''
+      const skillKey = (typeof decision === 'object' ? decision.key : decision) || 'aa'
       this.actionId += 1
       swings += 1
       client.sendXt('gar', this.roomId, this.actionId, `${skillKey}>m:${mob.monMapId}`, 'wvz')
@@ -1692,6 +2213,8 @@ export class BotSession {
 
       await this._abortableSleep(950)
     }
+
+    this.holdingReason = ''
 
     this.activeCombatTarget = null
     if (swings > 0 && mob.state !== 0 && mob.hp > 0 && !this.stopping) {
@@ -1751,7 +2274,7 @@ export class BotSession {
 
     const price = Number(shopItem.iCost ?? 0)
     const isAc = Number(shopItem.bCoins ?? 0) !== 0
-    if (isAc) {
+    if (isAc && !cmd.direct_approved) {
       const pending = {
         purchase_id: randomUUID(),
         shop_id: shopId,
@@ -1810,12 +2333,38 @@ export class BotSession {
     await this._abortableSleep(500)
   }
 
+  _resolveCheckpointStart(cmds) {
+    if (!this.checkpointUsedOnInitialStart && this.startStageLabel && this.labelIndex.has(this.startStageLabel)) {
+      this.checkpointUsedOnInitialStart = true
+      const stageIdx = this.labelIndex.get(this.startStageLabel)
+      this.log(`[route] mulai dari stage "${this.startStageLabel}" (step #${stageIdx + 1})`)
+      return stageIdx
+    }
+    const wantResume = (this.reconnectCount > 0 && this.resumeFromCheckpoint) || (!this.checkpointUsedOnInitialStart && this.resumeCheckpointIdx > 0)
+    this.checkpointUsedOnInitialStart = true
+    if (!wantResume || this.lastCheckpointIdx <= 0 || this.lastCheckpointIdx >= cmds.length) return 0
+    let anchor = this.lastCheckpointIdx
+    for (let i = this.lastCheckpointIdx; i >= Math.max(0, this.lastCheckpointIdx - 25); i -= 1) {
+      if (['join', 'label'].includes(cmds[i]?.type)) {
+        anchor = i
+        if (cmds[i].type === 'join') break
+      }
+    }
+    this.log(`[checkpoint] verifikasi ulang selesai → lanjut dari step #${anchor + 1} (${cmds[anchor]?.label || cmds[anchor]?.type})`)
+    return anchor
+  }
+
   async _executeCommands(client) {
     const cmds = this.commands.length > 0 ? this.commands : [{ type: 'delay', ms: 2000, label: 'Idle' }]
-    let idx = 0
+    let idx = this._resolveCheckpointStart(cmds)
     const controlSteps = new Set()
 
     while (!this.stopping && client.connected) {
+      while (this.paused && !this.stopping && client.connected) {
+        this._touchProgress()
+        await this._abortableSleep(500)
+      }
+      if (this.stopping || !client.connected) break
       if (idx >= cmds.length) {
         if (!this.loopScript) break
         idx = 0
@@ -1825,8 +2374,10 @@ export class BotSession {
       if (this.stopping || !client.connected) break
       const cmd = cmds[idx]
       const controlOnly = ['label', 'goto', 'require', 'custom'].includes(cmd.type) || cmd.type.startsWith('if_')
-      if (!controlOnly) controlSteps.clear()
-      else if (controlSteps.has(idx)) {
+      const stepIdxBefore = idx
+      if (!controlOnly) {
+        controlSteps.clear()
+      } else if (controlSteps.has(idx)) {
         throw new ScriptControlError("Script terjebak dalam siklus kondisi atau goto. Tambahkan aksi atau delay.")
       } else controlSteps.add(idx)
       this.summary.step = idx + 1
@@ -1884,8 +2435,9 @@ export class BotSession {
         if (!confirmed && !this.stopping && client.connected) throw new Error(`Perubahan Bank belum terkonfirmasi: ${cmd.item}`)
         idx += 1
       } else if (cmd.type === 'join') {
-        const cleanMap = normalizeMapName(cmd.map || 'battleon-99999')
+        const cleanMap = this._resolveJoinMap(cmd.map || 'battleon-99999')
         if (this.currentMap !== mapBase(cleanMap)) {
+          await this._paceSleep()
           await this._leaveCombatForTransfer(client)
           if (this.stopping || !client.connected) break
           this.lastTferAt = Date.now()
@@ -1898,6 +2450,7 @@ export class BotSession {
         }
         idx += 1
       } else if (cmd.type === 'move') {
+        await this._paceSleep()
         await this._moveToCell(client, cmd.cell || 'Enter', cmd.pad || 'Spawn')
         idx += 1
       } else if (cmd.type === 'quest_accept') {
@@ -1927,6 +2480,22 @@ export class BotSession {
       } else if (cmd.type === 'buy_item') {
         await this._executeBuyItem(client, cmd)
         idx += 1
+      } else if (cmd.type === 'use_boost') {
+        await this._ensureActiveBoosts(client, cmd.boost_type || 'xp', cmd.item || '')
+        idx += 1
+      } else if (cmd.type === 'use_potion') {
+        await this._tryUsePotion(client, this._findMonster('*'), cmd.item || '')
+        idx += 1
+      } else if (cmd.type === 'sell_item') {
+        if (this.allowSell && Array.isArray(this.inventory) && cmd.item) {
+          const targetItem = this.inventory.find((i) => !i.equipped && !i.ac && normalizeName(i.name) === normalizeName(cmd.item))
+          if (targetItem) {
+            const sWait = this._waitFor(this.sellWaiters, 4000)
+            client.sendXt('sellItem', this.roomId, targetItem.item_id, Math.max(1, Number(cmd.qty || 1)), targetItem.char_item_id)
+            await sWait
+          }
+        }
+        idx += 1
       } else if (cmd.type === 'kill') {
         await this._fightUntilKill(client, cmd.target || '*', 40000)
         idx += 1
@@ -1940,7 +2509,12 @@ export class BotSession {
         if (available() >= needQty) {
           this.summary.skipped_steps += 1
         } else {
-          for (let rounds = 0; available() < needQty && rounds < 25 && !this.stopping && client.connected; rounds += 1) {
+          const maxRounds = Math.max(120, needQty * 5)
+          for (let rounds = 0; available() < needQty && rounds < maxRounds && !this.stopping && client.connected; rounds += 1) {
+            while (this.paused && !this.stopping && client.connected) {
+              this._touchProgress()
+              await this._abortableSleep(500)
+            }
             await this._fightUntilKill(client, cmd.target || '*', 35000)
             if (available() < needQty) await this._abortableSleep(500)
           }
@@ -1981,6 +2555,10 @@ export class BotSession {
         this.summary.script_restarts += 1
       } else {
         idx += 1
+      }
+      if (!this.stopping && client.connected && !controlOnly) {
+        this.lastCheckpointIdx = stepIdxBefore + 1
+        this.lastCheckpointLabel = cmd.label || cmd.type
       }
 
     }

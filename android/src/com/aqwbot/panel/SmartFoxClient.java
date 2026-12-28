@@ -26,6 +26,7 @@ public final class SmartFoxClient {
         void onJson(JSONObject json);
         void onError(Exception e);
         void onClose(boolean byCaller);
+        default void onTx(String packet) {}
     }
 
     private static final int MAX_FRAME_BYTES = 4 * 1024 * 1024;
@@ -126,6 +127,7 @@ public final class SmartFoxClient {
     public synchronized boolean sendRaw(String msg) {
         if (!isConnected() || out == null) return false;
         try {
+            if (!msg.contains("<pword>")) listener.onTx(msg);
             String frame = msg.endsWith("\0") ? msg : (msg + "\0");
             out.write(frame.getBytes(StandardCharsets.UTF_8));
             out.flush();

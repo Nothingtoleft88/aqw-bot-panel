@@ -4,14 +4,20 @@ import zlib from 'node:zlib'
 import express from 'express'
 import { BotSession } from '../worker/bot-session.js'
 import {
+  buildPreStartReadiness,
+  checkAchievementBit,
+  computeFarmingRates,
   evaluateCondition,
   evaluateQuestProgress,
+  findBoostItem,
   getQuestSlotValue,
   normalizeClassProgress,
+  parseGearBoosts,
   pickActiveClass,
   updateQuestSlotValue,
 } from '../worker/condition-engine.js'
-import { STARTER_SCRIPTS, parseGbot } from '../server/gbot.js'
+import { getClassProfile, pickNextSkill } from '../worker/class-profiles.js'
+import { STARTER_SCRIPTS, analyzeGbotReport, parseGbot } from '../server/gbot.js'
 
 const TEST_SECRET_TOKEN = 'lr-test-token'
 const TEST_GAME_PASSWORD = 'lr-mock-password'
@@ -482,6 +488,99 @@ async function runMockSfsScenarios() {
     assert.equal(ingest.latest.summary.active_class?.current_cp, 50)
     assert.equal(ingest.latest.summary.active_class?.required_cp, 2700)
     assert.equal(ingest.latest.summary.active_class?.gained, 100)
+  }
+
+  // Scenario H: New 9 features verification (Boosts, Gear Mods, Achievement Bitmasks, Rates/ETA, Reactive Combat, New Script Commands)
+  {
+    const gear = parseGearBoosts([
+      { name: 'Polly Roger', equipped: true, meta: 'dmgAll:1.05,gold:30' },
+      { name: 'Cape of Awe', equipped: true, meta: 'exp:25,gold:25,rep:25,cp:25' },
+    ])
+    assert.equal(gear.exp, 25)
+    assert.equal(gear.gold, 30)
+    assert.equal(gear.dmgAll, 5)
+
+    const boostMatch = findBoostItem([
+      { item_id: '27552', name: 'XP Boost! (1 hr)' },
+      { item_id: '27554', name: 'Gold Boost! (1 hr)' },
+    ], 'xp')
+    assert.equal(boostMatch?.item_id, '27552')
+
+    const bitSet = checkAchievementBit({ id0: 1 << 5 }, 'id0', 5)
+    const bitUnset = checkAchievementBit({ id0: 1 << 5 }, 'id0', 4)
+    const bitMissing = checkAchievementBit({}, 'id0', 5)
+    assert.equal(bitSet, true)
+    assert.equal(bitUnset, false)
+    assert.equal(bitMissing, null)
+
+    const rates = computeFarmingRates({
+      duration_seconds: 1800,
+      gold: 50000,
+      exp: 10000,
+      kills: 100,
+      quests_completed: 20,
+      player_level: 50,
+      player_exp: 10000,
+      player_exp_to_level: 30000,
+      active_class: { gained: 5000, cp: 5000, remaining_cp: 5000, maxed: false },
+    })
+    assert.equal(rates.gold_per_hour, 100000)
+    assert.equal(rates.exp_per_hour, 20000)
+    assert.equal(rates.cp_per_hour, 10000)
+    assert.equal(rates.eta_level_sec, 3600)
+
+    const profile = getClassProfile('ArchPaladin')
+    const holdDecision = pickNextSkill(profile, 'boss', new Map(), Date.now(), {
+      pauseOnReflect: true,
+      targetAuras: new Map([['counter attack', { name: 'Counter Attack', expiresAt: Date.now() + 5000 }]]),
+      selfAuras: new Map(),
+    })
+    assert.ok(holdDecision && typeof holdDecision === 'object')
+    assert.ok(holdDecision.holdReason)
+
+    const healDecision = pickNextSkill(profile, 'boss', new Map(), Date.now(), {
+      reactiveCombat: true,
+      healHpPercent: 60,
+      playerHp: 300,
+      playerMaxHp: 1000,
+      targetAuras: new Map(),
+      selfAuras: new Map(),
+    })
+    assert.equal(healDecision, 'a2')
+
+    const parsedExtended = parseGbot(JSON.stringify([
+      { type: 'use_boost', boost_type: 'xp' },
+      { type: 'use_potion', item: 'Potent Honor Potion' },
+      { type: 'sell_item', item: 'Junk Blade', qty: 1, allow_ac: false },
+      { type: 'if_quest', slot: -1, field: 'id0', index: 2, match: 'completed', goto: 'done' },
+      { type: 'label', name: 'done' },
+    ]))
+    assert.equal(parsedExtended.commands.length, 5)
+    assert.throws(() => parseGbot(JSON.stringify({ Commands: { $values: [{ $type: 'Grimoire.Botting.Commands.Misc.CmdPacket, Grimoire' }] } })))
+
+    const auditBad = analyzeGbotReport(JSON.stringify([
+      { $type: 'Grimoire.Botting.Commands.Misc.CmdPacket, Grimoire' },
+      { type: 'goto', target: 'MISSING_LABEL' },
+    ]))
+    assert.equal(auditBad.ok, false)
+    assert.ok(auditBad.unsupported.length >= 1)
+    assert.ok(auditBad.broken_jumps.length >= 1)
+
+    const targetRates = computeFarmingRates({
+      duration_seconds: 1800,
+      exp: 50000,
+      player_level: 50,
+      player_exp: 0,
+      player_exp_to_level: 100000,
+    }, 52)
+    assert.ok(targetRates.eta_target_level_sec > targetRates.eta_level_sec)
+
+    const lr = STARTER_SCRIPTS.find((s) => s.name.includes('Legion Revenant'))
+    assert.ok(lr && !lr.raw_content.includes('bludrutbrawl-999999'))
+    const lrCmds = parseGbot(lr.raw_content).commands
+    const readiness = buildPreStartReadiness(lrCmds, lr.name, { playerLevel: 50, reputation: [{ name: 'Evil', rank: 4 }], inventory: [], bank: [] })
+    assert.ok(readiness.some((r) => r.category === 'Level' && r.status === 'missing'))
+    assert.ok(readiness.some((r) => r.category === 'Reputation' && r.status === 'missing'))
   }
 }
 

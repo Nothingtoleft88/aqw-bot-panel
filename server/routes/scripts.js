@@ -2,7 +2,9 @@ import { Router } from 'express'
 import { db } from '../db.js'
 import { decryptSecret } from '../crypto.js'
 import { verifyQuestIdsLive } from '../../worker/verify-quests.js'
-import { inferScriptCategory, parseGbot, SCRIPT_CATEGORIES } from '../gbot.js'
+import { DAILY_WEEKLY_CATALOG } from '../data/daily-weekly.js'
+import { CLASS_UNLOCK_ROUTES } from '../data/class-routes.js'
+import { analyzeGbotReport, inferScriptCategory, parseGbot, SCRIPT_CATEGORIES } from '../gbot.js'
 import { requireAuth } from './auth.js'
 
 const router = Router()
@@ -35,6 +37,87 @@ router.get('/', (req, res) => {
     .prepare('SELECT * FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC')
     .all(req.user.id)
   res.json({ scripts: rows.map((r) => formatScript(r, false)), categories: SCRIPT_CATEGORIES })
+})
+
+router.get('/class-routes', (_req, res) => {
+  res.json({ routes: CLASS_UNLOCK_ROUTES })
+})
+
+router.post('/class-route', (req, res) => {
+  const routeId = String(req.body?.route_id || '')
+  const route = CLASS_UNLOCK_ROUTES.find((r) => r.id === routeId)
+  if (!route) return res.status(404).json({ error: 'Rute class tidak ditemukan.' })
+  const row = db
+    .prepare('SELECT * FROM scripts WHERE user_id = ? AND name = ?')
+    .get(req.user.id, route.script_name)
+  if (!row) return res.status(404).json({ error: `Script "${route.script_name}" belum ditemukan di library.` })
+  res.json({
+    route,
+    script: formatScript(row, true),
+    start_stage_label: String(req.body?.start_stage_label || ''),
+  })
+})
+
+router.get('/dailies', (req, res) => {
+  const items = DAILY_WEEKLY_CATALOG.map((d) => ({
+    ...d,
+    status: 'unknown',
+    step_count: Array.isArray(d.steps) ? d.steps.length : 0,
+  }))
+  res.json({ dailies: items })
+})
+
+router.post('/daily-queue', (req, res) => {
+  const selectedIds = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : []
+  const selected = DAILY_WEEKLY_CATALOG.filter((d) => selectedIds.includes(d.id))
+  if (selected.length === 0) {
+    return res.status(400).json({ error: 'Pilih minimal 1 misi Daily atau Weekly.' })
+  }
+  const cmds = []
+  for (let i = 0; i < selected.length; i++) {
+    const entry = selected[i]
+    const nextLabel = i + 1 < selected.length ? `daily_next_${selected[i + 1].id}` : 'daily_end'
+    const guard = { type: 'if_quest', match: 'completed', goto: nextLabel }
+    if (entry.field && Number.isInteger(entry.index)) {
+      guard.slot = -1
+      guard.field = entry.field
+      guard.index = entry.index
+    } else if (Number.isInteger(entry.slot) && entry.slot >= 0) {
+      guard.slot = entry.slot
+      guard.value = Number(entry.value || 1)
+    } else {
+      guard.quest_id = Number(entry.quest_id)
+    }
+    cmds.push({ type: 'label', name: `daily_${entry.id}` })
+    if (entry.quest_id || entry.field) {
+      cmds.push(guard)
+    }
+    for (const step of entry.steps || []) cmds.push(step)
+    cmds.push({ type: 'label', name: nextLabel })
+  }
+  const raw = JSON.stringify(cmds, null, 2)
+  const parsed = parseGbot(raw)
+  const name = String(req.body?.name || `Daily & Weekly Queue (${selected.length} misi)`).trim()
+  const desc = `Antrean otomatis: ${selected.map((s) => s.name).join(', ')}`
+  const now = new Date().toISOString()
+  const existing = db.prepare('SELECT id FROM scripts WHERE user_id = ? AND name = ?').get(req.user.id, name)
+  let scriptId
+  if (existing) {
+    db.prepare(`
+      UPDATE scripts
+      SET category = 'Daily', description = ?, source_format = 'json', raw_content = ?, commands_json = ?, command_count = ?, updated_at = ?
+      WHERE id = ?
+    `).run(desc, raw, JSON.stringify(parsed.commands), parsed.commands.length, now, existing.id)
+    scriptId = existing.id
+  } else {
+    const info = db.prepare(`
+      INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, created_at, updated_at)
+      VALUES (?, ?, 'Daily', ?, 'json', ?, ?, ?, ?, ?)
+    `).run(req.user.id, name, desc, raw, JSON.stringify(parsed.commands), parsed.commands.length, now, now)
+    scriptId = info.lastInsertRowid
+  }
+  const created = db.prepare('SELECT * FROM scripts WHERE id = ?').get(scriptId)
+  res.status(201).json({ script: formatScript(created, true) })
 })
 
 router.post('/verify-quests', async (req, res) => {
@@ -111,28 +194,17 @@ router.post('/check', (req, res) => {
   const rawContent = String(req.body?.raw_content || '')
   const filename = String(req.body?.filename || 'script.gbot')
   if (rawContent.length > 1024 * 1024) {
-    return res.status(400).json({ rejected: true, reason: 'Ukuran file maksimal 1 MB.' })
+    return res.status(400).json({ ok: false, rejected: true, reason: 'Ukuran file maksimal 1 MB.' })
   }
   if (!/\.(gbot|json|txt)$/i.test(filename)) {
-    return res.status(400).json({ rejected: true, reason: 'Pilih file .gbot, .json, atau .txt.' })
+    return res.status(400).json({ ok: false, rejected: true, reason: 'Pilih file .gbot, .json, atau .txt.' })
   }
-  try {
-    const parsed = parseGbot(rawContent)
-    res.json({
-      ok: true,
-      rejected: false,
-      filename,
-      format: parsed.meta.format,
-      command_count: parsed.commands.length,
-      commands: parsed.commands.slice(0, 20),
-    })
-  } catch (err) {
-    res.status(422).json({
-      ok: false,
-      rejected: true,
-      reason: err.message,
-    })
-  }
+  const report = analyzeGbotReport(rawContent)
+  res.status(report.ok ? 200 : 422).json({
+    ...report,
+    rejected: !report.ok,
+    filename,
+  })
 })
 
 router.get('/:id', (req, res) => {

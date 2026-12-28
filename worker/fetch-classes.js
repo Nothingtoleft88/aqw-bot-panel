@@ -292,3 +292,91 @@ export async function fetchAqwCharacterSnapshot({
     client.connect().catch((err) => finish(err))
   })
 }
+
+export async function fetchAqwShopSnapshot({
+  username,
+  password,
+  preferredServer = '',
+  shopId,
+  loginUrl,
+  timeoutMs = 25000,
+}) {
+  const targetShopId = Number(shopId)
+  if (!Number.isFinite(targetShopId) || targetShopId <= 0) {
+    throw new Error('Shop ID tidak valid.')
+  }
+  const auth = await aqwHttpLogin({
+    username,
+    password,
+    loginUrl: loginUrl || process.env.AQW_LOGIN_URL,
+    timeoutMs: Math.min(timeoutMs, 15000),
+  })
+  const chosen =
+    auth.servers.find((s) => preferredServer && s.name.toLowerCase() === preferredServer.toLowerCase()) ||
+    auth.servers.find((s) => s.online && !s.upgradeOnly && s.count < s.max) ||
+    auth.servers.find((s) => s.online) ||
+    { name: preferredServer || 'Artix', ip: 'sock7.aq.com', port: 5588 }
+
+  const client = new SmartFoxClient({ host: chosen.ip, port: chosen.port, connectTimeoutMs: 12000 })
+
+  return new Promise((resolve, reject) => {
+    let done = false
+    let roomId = 1
+    let shopSent = false
+    const timer = setTimeout(() => {
+      finish(new Error(`Timeout memuat Shop #${targetShopId} dari ${chosen.name}.`))
+    }, timeoutMs)
+
+    const finish = (err, data) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      try { client.destroy() } catch {}
+      if (err) reject(err)
+      else resolve(data)
+    }
+
+    const requestShop = () => {
+      if (shopSent) return
+      shopSent = true
+      client.sendXt('loadShop', roomId, targetShopId)
+    }
+
+    client.on('xt', (pkt) => {
+      if (pkt.cmd === 'loginResponse') {
+        if (pkt.args[0] === 'true') client.sendXt('firstJoin', 1)
+        else finish(new Error(pkt.args[5] || 'Login AQW ditolak saat membuka shop.'))
+      }
+    })
+
+    client.on('joinOK', ({ roomId: rid }) => {
+      if (rid > 0) roomId = rid
+      requestShop()
+    })
+
+    client.on('json', (json) => {
+      const obj = json?.b?.o || json
+      const cmd = obj?.cmd || ''
+      if (cmd === 'moveToArea') {
+        if (obj.areaId) roomId = Number(obj.areaId)
+        requestShop()
+        return
+      }
+      if (cmd === 'loadShop' && obj?.shopinfo) {
+        const info = obj.shopinfo
+        if (Number(info.ShopID) === targetShopId || Array.isArray(info.items)) {
+          finish(null, info)
+        }
+      }
+    })
+
+    client.on('error', (err) => finish(err))
+    client.on('close', ({ closedByCaller }) => {
+      if (!closedByCaller && !done) finish(new Error(`Koneksi shop ditutup oleh ${chosen.name}.`))
+    })
+
+    client.connect().then(() => {
+      client.sendLogin({ username: auth.username, token: auth.token })
+    }).catch((err) => finish(err))
+  })
+}

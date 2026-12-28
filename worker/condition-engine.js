@@ -3,6 +3,127 @@ export const GOLD_CAP_WARN_THRESHOLD = 95_000_000
 export const CLASS_RANK_THRESHOLDS = [0, 900, 3600, 10000, 22500, 44100, 78400, 129600, 202500, 302500]
 export const CLASS_MAX_CP = 302500
 
+export const BOOST_ITEMS_BY_KIND = {
+  xp: { ids: ['27552', '22448', '19189'], pattern: /\b(xp|exp|experience)\s*boost\b/i, field: 'iBoostXP', label: 'XP Boost' },
+  gold: { ids: ['27554', '22450', '19763'], pattern: /\bgold\s*boost\b/i, field: 'iBoostG', label: 'Gold Boost' },
+  rep: { ids: ['27553', '22449', '19762'], pattern: /\b(rep|reputation)\s*boost\b/i, field: 'iBoostRep', label: 'Rep Boost' },
+  cp: { ids: ['27555', '22447', '19761'], pattern: /\b(cp|class(\s*points?)?)\s*boost\b/i, field: 'iBoostCP', label: 'Class Boost' },
+}
+
+export function findBoostItem(list, kind = 'xp', preferredName = '') {
+  if (!Array.isArray(list)) return null
+  const cfg = BOOST_ITEMS_BY_KIND[String(kind || 'xp').toLowerCase()]
+  if (!cfg) return null
+  const pref = String(preferredName || '').trim().toLowerCase()
+  if (pref) {
+    const exact = list.find((it) => it && String(it.name || '').trim().toLowerCase() === pref)
+    if (exact) return exact
+  }
+  for (const id of cfg.ids) {
+    const byId = list.find((it) => it && String(it.item_id ?? '') === id)
+    if (byId) return byId
+  }
+  return list.find((it) => it && cfg.pattern.test(String(it.name || ''))) || null
+}
+
+export function parseGearBoosts(inventory = []) {
+  const boosts = { exp: 0, gold: 0, rep: 0, cp: 0, dmgAll: 0 }
+  if (!Array.isArray(inventory)) return boosts
+  for (const it of inventory) {
+    if (!it?.equipped || !it?.meta) continue
+    for (const part of String(it.meta).split(',')) {
+      const [kRaw, vRaw] = part.split(':')
+      const k = String(kRaw || '').trim().toLowerCase()
+      const v = Number(vRaw)
+      if (!Number.isFinite(v) || v <= 0) continue
+      const pct = v > 1 && v <= 5 ? Math.round((v - 1) * 100) : Math.round(v)
+      if (k === 'exp') boosts.exp = Math.max(boosts.exp, pct)
+      else if (k === 'gold') boosts.gold = Math.max(boosts.gold, pct)
+      else if (k === 'rep') boosts.rep = Math.max(boosts.rep, pct)
+      else if (k === 'cp') boosts.cp = Math.max(boosts.cp, pct)
+      else if (k === 'dmgall') boosts.dmgAll = Math.max(boosts.dmgAll, pct)
+    }
+  }
+  return boosts
+}
+
+export function checkAchievementBit(achievements, field, index) {
+  if (!achievements || typeof achievements !== 'object' || !field) return null
+  const idx = Number(index)
+  if (!Number.isSafeInteger(idx) || idx < 0 || idx > 31) return null
+  const raw = achievements[field]
+  if (raw === undefined || raw === null) return null
+  const num = Number(raw)
+  if (!Number.isFinite(num)) return null
+  return ((num >>> 0) & (1 << idx)) !== 0
+}
+
+export function estimateRemainingExpToLevel(curLevel, curExp, curToLevel, targetLevel) {
+  const lvl = Math.max(1, Number(curLevel || 1))
+  const tgt = Math.min(100, Math.max(0, Number(targetLevel || 0)))
+  if (tgt <= lvl) return 0
+  let totalRem = 0
+  if (curExp != null && curToLevel != null && Number(curToLevel) > 0) {
+    totalRem += Math.max(0, Number(curToLevel) - Number(curExp))
+  } else {
+    totalRem += Math.round(1000 * Math.pow(lvl, 2.35))
+  }
+  for (let l = lvl + 1; l < tgt; l += 1) {
+    totalRem += Math.round(1000 * Math.pow(l, 2.35))
+  }
+  return totalRem
+}
+
+export function computeFarmingRates(summary = {}, targetLevel = 0) {
+  const elapsedSec = Math.max(0, Number(summary.duration_seconds || 0))
+  const hours = elapsedSec > 0 ? elapsedSec / 3600 : 0
+  const gold = Number(summary.gold || 0)
+  const exp = Number(summary.exp || 0)
+  const kills = Number(summary.kills || 0)
+  const quests = Number(summary.quests_completed || 0)
+  const classGained = Number(summary.active_class?.gained || 0)
+  const rate = (val) => (elapsedSec >= 3 && val > 0 ? Math.round(val / hours) : 0)
+  const expPerHour = rate(exp)
+  const cpPerHour = rate(classGained)
+
+  let etaLevelSec = null
+  const curLvl = Number(summary.player_level || 0)
+  if (expPerHour > 0 && summary.player_exp != null && summary.player_exp_to_level != null && curLvl < 100) {
+    const remExp = Math.max(0, Number(summary.player_exp_to_level) - Number(summary.player_exp))
+    etaLevelSec = Math.round((remExp / expPerHour) * 3600)
+  }
+
+  let etaTargetLevelSec = null
+  const tgtLvl = Math.min(100, Math.max(0, Number(targetLevel || summary.target_level || 0)))
+  if (expPerHour > 0 && tgtLvl > curLvl && curLvl > 0) {
+    const remTargetExp = estimateRemainingExpToLevel(curLvl, summary.player_exp, summary.player_exp_to_level, tgtLvl)
+    etaTargetLevelSec = Math.round((remTargetExp / expPerHour) * 3600)
+  }
+
+  let etaClassNextSec = null
+  let etaClassMaxSec = null
+  if (cpPerHour > 0 && summary.active_class && !summary.active_class.maxed) {
+    const remNext = Math.max(0, Number(summary.active_class.remaining_cp ?? (Number(summary.active_class.required_cp || 0) - Number(summary.active_class.current_cp || 0))))
+    const remMax = Math.max(0, CLASS_MAX_CP - Number(summary.active_class.cp || 0))
+    etaClassNextSec = Math.round((remNext / cpPerHour) * 3600)
+    etaClassMaxSec = Math.round((remMax / cpPerHour) * 3600)
+  }
+
+  return {
+    elapsed_seconds: elapsedSec,
+    gold_per_hour: rate(gold),
+    exp_per_hour: expPerHour,
+    cp_per_hour: cpPerHour,
+    kills_per_hour: rate(kills),
+    quests_per_hour: rate(quests),
+    eta_level_sec: etaLevelSec,
+    target_level: tgtLvl,
+    eta_target_level_sec: etaTargetLevelSec,
+    eta_class_next_sec: etaClassNextSec,
+    eta_class_rank10_sec: etaClassMaxSec,
+  }
+}
+
 export function normalizeClassProgress(name, rawCp = 0, options = {}) {
   const cp = Math.max(0, Math.min(CLASS_MAX_CP, Math.trunc(Number(rawCp || 0))))
   let rank = 1
@@ -279,9 +400,41 @@ export function evaluateQuestProgress(cmd = {}, state = {}) {
     : Number.isSafeInteger(Number(meta?.value)) && Number(meta.value) > 0
       ? Number(meta.value)
       : 0
+  const field = typeof cmd.field === 'string' && cmd.field.trim()
+    ? cmd.field.trim()
+    : (typeof meta?.field === 'string' && meta.field.trim() ? meta.field.trim() : '')
+  const bitIndex = Number.isSafeInteger(Number(cmd.index)) && Number(cmd.index) >= 0
+    ? Number(cmd.index)
+    : (Number.isSafeInteger(Number(meta?.index)) && Number(meta.index) >= 0 ? Number(meta.index) : -1)
+
+  if (field && bitIndex >= 0) {
+    const bitDone = checkAchievementBit(state.achievements, field, bitIndex)
+    if (bitDone !== null && (slot < 0 || required <= 0 || bitDone)) {
+      return {
+        status: bitDone ? 'completed' : 'incomplete',
+        questId: qid,
+        slot,
+        required: Math.max(1, required),
+        actual: bitDone ? Math.max(1, required) : 0,
+        label: `Daily/Weekly #${qid || '?'} (${bitDone ? 'Selesai' : 'Belum'})`,
+        reason: bitDone ? 'completed' : 'incomplete',
+      }
+    }
+  }
 
   const label = `Quest #${qid || '?'} (slot=${slot >= 0 ? slot : '?'})`
   if (slot < 0 || required <= 0) {
+    if (field && bitIndex >= 0) {
+      return {
+        status: 'unknown',
+        questId: qid,
+        slot,
+        required: 1,
+        actual: null,
+        label: `Daily/Weekly #${qid || '?'} (${field}:${bitIndex})`,
+        reason: `Status bit harian/mingguan ${field}[${bitIndex}] untuk Quest #${qid || '?'} belum diterima dari server (initUserData).`,
+      }
+    }
     return {
       status: 'unknown',
       questId: qid,
@@ -641,4 +794,58 @@ export function buildRequirements(commands = [], scriptName = '', state = {}) {
   }
 
   return reqs
+}
+
+const SPECIAL_MAP_ACCESS = {
+  seraphicwardage: 'Butuh Story Seraphic War (#6245)',
+  judgement: 'Bagian dari Legion Fealty / Story Underworld',
+  revenant: 'Akses Undead Legion (#793 & Undead Champion)',
+  icestormarena: 'Monster Lv. 99 direkomendasikan Lv. 75+',
+  tercessuinotlim: 'Siapkan item syarat area / Bone Dust',
+}
+
+export function buildPreStartReadiness(commands = [], scriptName = '', state = {}) {
+  const baseReqs = buildRequirements(commands, scriptName, state)
+  const checks = baseReqs.map((r) => {
+    let status = r.done ? 'ready' : 'missing'
+    let detail = `${r.current ?? 0}/${r.required ?? 1}`
+    if (r.type === 'quest' && r.unknown) {
+      status = 'unverified'
+      detail = 'Progres quest diverifikasi saat login AQW'
+    } else if (r.type === 'level' && !r.current) {
+      status = 'unverified'
+      detail = `Perlu Level ${r.required} (cek cache/server saat login)`
+    }
+    return {
+      category: r.type === 'rep' ? 'Reputation' : r.type === 'level' ? 'Level' : r.type === 'quest' ? 'Quest' : r.type === 'class' ? 'Class' : 'Item',
+      label: r.label,
+      status,
+      detail,
+    }
+  })
+
+  const seenMaps = new Set()
+  for (const cmd of commands || []) {
+    if (cmd?.type === 'join' && cmd.map) {
+      const base = String(cmd.map).split('-')[0].toLowerCase()
+      if (SPECIAL_MAP_ACCESS[base] && !seenMaps.has(base)) {
+        seenMaps.add(base)
+        checks.push({
+          category: 'Map Access',
+          label: `Akses /join ${base}`,
+          status: 'unverified',
+          detail: SPECIAL_MAP_ACCESS[base],
+        })
+      }
+    }
+    if (cmd?.type === 'buy_item' && cmd.shop_id === 215) {
+      checks.push({
+        category: 'AC Approval',
+        label: `Persetujuan AC: ${cmd.item} (Shop #215)`,
+        status: 'unverified',
+        detail: 'Bot otomatis jeda meminta konfirmasi AC jika belum dimiliki.',
+      })
+    }
+  }
+  return checks
 }

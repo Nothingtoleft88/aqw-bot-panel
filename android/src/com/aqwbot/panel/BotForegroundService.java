@@ -21,6 +21,9 @@ import java.util.concurrent.Executors;
 public final class BotForegroundService extends Service {
     public static final String ACTION_START = "com.aqwbot.panel.START";
     public static final String ACTION_STOP_ALL = "com.aqwbot.panel.STOP_ALL";
+    public static final String ACTION_TOGGLE_PAUSE = "com.aqwbot.panel.TOGGLE_PAUSE";
+    public static final String ACTION_APPROVE_AC = "com.aqwbot.panel.APPROVE_AC";
+    public static final String ACTION_REJECT_AC = "com.aqwbot.panel.REJECT_AC";
     private static final String CHANNEL_ID = "aqw_bot_service";
     private static final int NOTIF_ID = 1001;
     private static final String PURCHASE_CHANNEL = "aqw_ac_approval";
@@ -80,6 +83,19 @@ public final class BotForegroundService extends Service {
             ENGINE.execute(() -> {
                 LocalHttpServer panel = httpServer;
                 if (panel != null && !closing) panel.stopAllBots("Dihentikan dari notifikasi");
+            });
+        } else if (intent != null && ACTION_TOGGLE_PAUSE.equals(intent.getAction())) {
+            ENGINE.execute(() -> {
+                LocalHttpServer panel = httpServer;
+                if (panel != null && !closing) panel.togglePauseAll();
+            });
+        } else if (intent != null && (ACTION_APPROVE_AC.equals(intent.getAction()) || ACTION_REJECT_AC.equals(intent.getAction()))) {
+            final boolean approve = ACTION_APPROVE_AC.equals(intent.getAction());
+            final long botId = intent.getLongExtra("bot_id", 0L);
+            final String purchaseId = intent.getStringExtra("purchase_id");
+            ENGINE.execute(() -> {
+                LocalHttpServer panel = httpServer;
+                if (panel != null && !closing) panel.resolvePurchaseDecisionFromNotification(botId, purchaseId, approve);
             });
         }
         return START_NOT_STICKY;
@@ -195,13 +211,24 @@ public final class BotForegroundService extends Service {
         }
         String purchaseId = pending.optString("purchase_id");
         if (purchaseId.equals(notifiedPurchaseId)) return;
+        long pBotId = pending.optLong("bot_id", 0L);
         PendingIntent openPanel = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Intent approveIntent = new Intent(this, BotForegroundService.class)
+            .setAction(ACTION_APPROVE_AC).putExtra("bot_id", pBotId).putExtra("purchase_id", purchaseId);
+        PendingIntent approvePi = PendingIntent.getService(this, 3, approveIntent,
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Intent rejectIntent = new Intent(this, BotForegroundService.class)
+            .setAction(ACTION_REJECT_AC).putExtra("bot_id", pBotId).putExtra("purchase_id", purchaseId);
+        PendingIntent rejectPi = PendingIntent.getService(this, 4, rejectIntent,
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification notification = new Notification.Builder(this, PURCHASE_CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("Pembelian AC menunggu keputusan")
-            .setContentText(pending.optString("item") + " · " + pending.optInt("price") + " AC. Buka panel.")
+            .setContentText(pending.optString("item") + " · " + pending.optInt("price") + " AC")
             .setContentIntent(openPanel)
+            .addAction(new Notification.Action.Builder(null, "Setujui", approvePi).build())
+            .addAction(new Notification.Action.Builder(null, "Batal", rejectPi).build())
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .build();
@@ -210,24 +237,41 @@ public final class BotForegroundService extends Service {
     }
 
     private Notification buildNotification() {
-        int active = httpServer != null ? httpServer.activeBotCount() : 0;
-        String text = active > 0
-            ? (active + " bot aktif • tetap berjalan saat layar mati")
-            : (ready ? "Panel siap • tutup aplikasi untuk berhenti" : "Menyalakan engine lokal…");
+        JSONObject info = httpServer != null ? httpServer.notificationSummary() : new JSONObject();
+        int active = info.optInt("active", 0);
+        boolean paused = info.optBoolean("is_paused", false);
+        String title = "AQW Bot Panel";
+        String text;
+        if (active > 0) {
+            String botLabel = info.optString("bot_label", "Bot");
+            int step = info.optInt("step", 1);
+            int steps = info.optInt("steps", 1);
+            long exp = info.optLong("exp", 0L);
+            title = botLabel + (paused ? " (Dijeda)" : " • Step " + step + "/" + steps);
+            text = (active > 1 ? (active + " bot aktif · ") : "")
+                + info.optString("stage", "Berjalan")
+                + (exp > 0 ? (" · +" + exp + " EXP") : "");
+        } else {
+            text = ready ? "Panel siap • tutup aplikasi untuk berhenti" : "Menyalakan engine lokal…";
+        }
 
         Intent openIntent = new Intent(this, MainActivity.class);
         PendingIntent openPi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
+        Intent pauseIntent = new Intent(this, BotForegroundService.class).setAction(ACTION_TOGGLE_PAUSE);
+        PendingIntent pausePi = PendingIntent.getService(this, 5, pauseIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         Intent stopIntent = new Intent(this, BotForegroundService.class).setAction(ACTION_STOP_ALL);
         PendingIntent stopPi = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         Notification.Builder b = new Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle("AQW Bot Panel")
+            .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(openPi);
         if (active > 0) {
+            b.addAction(new Notification.Action.Builder(null, paused ? "Lanjut" : "Jeda", pausePi).build());
             b.addAction(new Notification.Action.Builder(null, "Stop Semua", stopPi).build());
         }
         return b.build();

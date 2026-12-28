@@ -1,7 +1,8 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { Plus, Upload, Trash2, Save, FileCode, X, Search, ShieldCheck, CheckCircle2, XCircle } from 'lucide-vue-next'
+import { Plus, Upload, Trash2, Save, FileCode, X, Search, ShieldCheck, CheckCircle2, XCircle, ListChecks, Layers, Compass, AlertTriangle } from 'lucide-vue-next'
 import AppShell from '@/components/AppShell.vue'
+import VisualScriptBuilder from '@/components/VisualScriptBuilder.vue'
 import { apiFetch } from '@/lib/api'
 import { pushToast } from '@/lib/toast'
 
@@ -21,8 +22,27 @@ const formName = ref('')
 const formCategory = ref('Custom')
 const formDesc = ref('')
 const formContent = ref('')
+const editorMode = ref('code') // 'code' | 'visual'
 const saving = ref(false)
 const fileInput = ref(null)
+
+// Daily / Weekly Checklist & Queue state
+const showDailies = ref(false)
+const dailies = ref([])
+const loadingDailies = ref(false)
+const selectedDailyIds = ref([])
+const dailyQueueName = ref('Daily & Weekly Queue')
+const creatingQueue = ref(false)
+const dailyErr = ref('')
+
+// Class Unlock Routes (#4) state
+const showClassRoutes = ref(false)
+const classRoutes = ref([])
+const loadingRoutes = ref(false)
+
+// Script Pre-Import Analyzer (#5) state
+const scriptAudit = ref(null)
+const auditing = ref(false)
 
 // Live quest ID verifier state
 const showVerifier = ref(false)
@@ -200,6 +220,61 @@ async function handleFileUpload(e) {
   formDesc.value = `Diimport dari ${file.name}`
   formContent.value = text
   e.target.value = ''
+  await inspectEditorScript()
+}
+
+async function inspectEditorScript() {
+  if (!formContent.value.trim()) return
+  auditing.value = true
+  scriptAudit.value = null
+  try {
+    const res = await fetch('/api/scripts/check', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: `${formName.value || 'script'}.gbot`, raw_content: formContent.value }),
+    })
+    const data = await res.json().catch(() => ({}))
+    scriptAudit.value = data
+  } catch (err) {
+    scriptAudit.value = { ok: false, reason: err.message, unsupported: [], broken_jumps: [], warnings: [], suggestions: [] }
+  } finally {
+    auditing.value = false
+  }
+}
+
+async function toggleClassRoutes() {
+  showClassRoutes.value = !showClassRoutes.value
+  if (!showClassRoutes.value || classRoutes.value.length > 0) return
+  loadingRoutes.value = true
+  try {
+    const res = await apiFetch('/api/scripts/class-routes')
+    classRoutes.value = res.routes || []
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    loadingRoutes.value = false
+  }
+}
+
+async function loadClassRouteIntoEditor(route, stageLabel = '') {
+  try {
+    const res = await apiFetch('/api/scripts/class-route', {
+      method: 'POST',
+      body: JSON.stringify({ route_id: route.id, start_stage_label: stageLabel }),
+    })
+    if (res.script) {
+      editing.value = res.script
+      formName.value = res.script.name
+      formCategory.value = res.script.category || 'Class'
+      formDesc.value = res.script.description || ''
+      formContent.value = res.script.raw_content || ''
+      scriptAudit.value = null
+      pushToast(stageLabel ? `Rute ${route.name} dibuka (stage "${stageLabel}").` : `Rute ${route.name} dibuka di editor.`)
+    }
+  } catch (err) {
+    pushToast(err.message, 'error')
+  }
 }
 
 async function saveScript() {
@@ -251,6 +326,57 @@ async function deleteScript(script) {
     pushToast(err.message, 'error')
   }
 }
+
+async function openDailiesPanel() {
+  showDailies.value = !showDailies.value
+  if (!showDailies.value || dailies.value.length > 0) return
+  loadingDailies.value = true
+  dailyErr.value = ''
+  try {
+    const res = await apiFetch('/api/scripts/dailies')
+    dailies.value = res.dailies || []
+    selectedDailyIds.value = dailies.value.filter((d) => d.period === 'daily').map((d) => d.id)
+  } catch (err) {
+    dailyErr.value = err.message
+  } finally {
+    loadingDailies.value = false
+  }
+}
+
+function selectDailyGroup(mode) {
+  if (mode === 'none') { selectedDailyIds.value = []; return }
+  if (mode === 'all') { selectedDailyIds.value = dailies.value.map((d) => d.id); return }
+  selectedDailyIds.value = dailies.value.filter((d) => d.period === mode).map((d) => d.id)
+}
+
+async function createDailyQueueScript() {
+  if (selectedDailyIds.value.length === 0) return
+  creatingQueue.value = true
+  dailyErr.value = ''
+  try {
+    const res = await apiFetch('/api/scripts/daily-queue', {
+      method: 'POST',
+      body: JSON.stringify({
+        ids: selectedDailyIds.value,
+        name: dailyQueueName.value.trim() || 'Daily & Weekly Queue',
+      }),
+    })
+    await loadScripts()
+    if (res.script) {
+      editing.value = res.script
+      formName.value = res.script.name
+      formCategory.value = res.script.category || 'Daily'
+      formDesc.value = res.script.description || ''
+      formContent.value = res.script.raw_content || ''
+    }
+    pushToast(`Antrean "${res.script?.name}" disimpan (${res.script?.command_count || 0} step).`)
+  } catch (err) {
+    dailyErr.value = err.message
+    pushToast(err.message, 'error')
+  } finally {
+    creatingQueue.value = false
+  }
+}
 </script>
 
 <template>
@@ -260,7 +386,7 @@ async function deleteScript(script) {
         <p class="text-sm text-[#b8aa97]">
           Total <strong class="text-[#f9db85]">{{ scripts.length }}</strong> script tersimpan lokal
         </p>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <input
             ref="fileInput"
             type="file"
@@ -268,6 +394,14 @@ async function deleteScript(script) {
             class="hidden"
             @change="handleFileUpload"
           />
+          <button type="button" class="btn-outline px-3 py-2 text-xs" @click="toggleClassRoutes">
+            <Compass class="h-3.5 w-3.5 text-purple-300" />
+            <span>Rute Unlock Class</span>
+          </button>
+          <button type="button" class="btn-outline px-3 py-2 text-xs" @click="openDailiesPanel">
+            <ListChecks class="h-3.5 w-3.5 text-cyan-300" />
+            <span>Checklist Daily &amp; Weekly</span>
+          </button>
           <button v-if="questVerifierAvailable" type="button" class="btn-outline px-3 py-2 text-xs" @click="showVerifier = !showVerifier">
             <ShieldCheck class="h-3.5 w-3.5 text-[#e6b333]" />
             <span>Uji Quest ID Live</span>
@@ -282,6 +416,105 @@ async function deleteScript(script) {
           </button>
         </div>
       </div>
+
+      <!-- Class Unlock Routes Planner (#4 + Legion Revenant Stages) -->
+      <section v-if="showClassRoutes" class="panel p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="plaque">Rute Unlock Class &amp; Stage Legion Revenant</h2>
+          <button type="button" class="text-[#b8aa97] hover:text-[#f1eadb] cursor-pointer" @click="showClassRoutes = false">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+        <p v-if="loadingRoutes" class="text-xs text-[#b8aa97]">Memuat rute unlock class...</p>
+        <div v-else class="space-y-3">
+          <div v-for="rt in classRoutes" :key="rt.id" class="rounded border border-[#5d4c32]/70 bg-black/40 p-3 text-xs space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <strong class="text-sm text-[#f9db85]">{{ rt.name }}</strong>
+                <span class="ml-2 rounded border border-purple-500/50 bg-purple-950/60 px-2 py-0.5 text-[10px] text-purple-200">{{ rt.tier }}</span>
+                <p class="mt-0.5 text-[#b8aa97]">{{ rt.summary }}</p>
+              </div>
+              <button type="button" class="btn-battle px-3 py-1.5 text-xs" @click="loadClassRouteIntoEditor(rt)">
+                Buka Rute di Editor
+              </button>
+            </div>
+            <div v-if="rt.stages?.length" class="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4 pt-1 border-t border-[#5d4c32]/40">
+              <div v-for="st in rt.stages" :key="st.id" class="rounded border border-[#5d4c32]/60 bg-black/40 p-2 space-y-1">
+                <div class="font-semibold text-[#f1eadb]">{{ st.title }}</div>
+                <div class="text-[10px] text-[#b8aa97]">{{ st.note }}</div>
+                <button
+                  type="button"
+                  class="text-[10px] text-cyan-300 hover:underline font-mono cursor-pointer"
+                  @click="loadClassRouteIntoEditor(rt, st.start_label)"
+                >
+                  Stage: {{ st.start_label }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Daily & Weekly Checklist Queue Builder -->
+      <section v-if="showDailies" class="panel p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="plaque">Checklist Misi Daily &amp; Weekly</h2>
+          <button type="button" class="text-[#b8aa97] hover:text-[#f1eadb] cursor-pointer" @click="showDailies = false">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+        <p class="text-xs text-[#b8aa97]">
+          Centang misi yang ingin digabung menjadi 1 script antrean. Engine otomatis cek <code>strQuests</code> &amp; achievement bitmask AQW agar misi yang sudah selesai dilewati.
+        </p>
+
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <button type="button" class="btn-outline px-2.5 py-1 text-xs" @click="selectDailyGroup('daily')">Pilih Semua Daily</button>
+          <button type="button" class="btn-outline px-2.5 py-1 text-xs" @click="selectDailyGroup('weekly')">Pilih Semua Weekly</button>
+          <button type="button" class="btn-outline px-2.5 py-1 text-xs" @click="selectDailyGroup('all')">Semua</button>
+          <button type="button" class="btn-outline px-2.5 py-1 text-xs" @click="selectDailyGroup('none')">Kosongkan</button>
+        </div>
+
+        <p v-if="dailyErr" class="rounded border border-red-700/70 bg-red-950/60 px-3 py-2 text-xs text-red-200">{{ dailyErr }}</p>
+        <p v-if="loadingDailies" class="text-xs text-[#b8aa97]">Memuat katalog Daily/Weekly...</p>
+
+        <div v-else class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 max-h-72 overflow-auto pr-1">
+          <label
+            v-for="d in dailies"
+            :key="d.id"
+            class="flex items-start gap-2.5 rounded border border-[#5d4c32]/70 bg-black/40 p-2.5 text-xs cursor-pointer hover:border-[#e6b333]/70"
+          >
+            <input v-model="selectedDailyIds" type="checkbox" :value="d.id" class="mt-0.5 accent-[#e6b333]" />
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <strong class="text-[#f1eadb]">{{ d.name }}</strong>
+                <span
+                  class="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase"
+                  :class="d.period === 'weekly' ? 'bg-amber-950/70 text-amber-300 border border-amber-600/50' : 'bg-cyan-950/70 text-cyan-300 border border-cyan-600/50'"
+                >
+                  {{ d.period }}
+                </span>
+              </div>
+              <div class="mt-0.5 text-[11px] text-[#b8aa97]">{{ d.reward }}</div>
+              <div class="mt-0.5 text-[10px] text-[#b8aa97]/80 font-mono">
+                Map: {{ d.map }} · Quest #{{ d.quest_id }}
+              </div>
+            </div>
+          </label>
+        </div>
+
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+          <input v-model="dailyQueueName" type="text" class="field-input py-1.5 text-xs sm:flex-1" placeholder="Nama script antrean" />
+          <button
+            type="button"
+            class="btn-battle px-4 py-2 text-xs"
+            :disabled="creatingQueue || selectedDailyIds.length === 0"
+            @click="createDailyQueueScript"
+          >
+            <ListChecks class="h-3.5 w-3.5" />
+            <span>{{ creatingQueue ? 'Menyusun...' : `Buat & Simpan Antrean (${selectedDailyIds.length})` }}</span>
+          </button>
+        </div>
+      </section>
 
       <!-- Live Quest ID Verifier Panel -->
       <section v-if="questVerifierAvailable && showVerifier" class="panel p-4 space-y-3">
@@ -489,10 +722,32 @@ async function deleteScript(script) {
             </div>
 
             <div>
-              <label class="mb-1 block text-xs text-[#b8aa97]">
-                Isi Script (Grimoire <code>.gbot</code> JSON / array JSON / DSL baris: <code>join</code>, <code>kill</code>, <code>quest</code>, <code>complete</code>, <code>drop</code>, <code>delay</code>)
-              </label>
+              <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <label class="text-xs text-[#b8aa97]">
+                  Editor Script
+                </label>
+                <div class="inline-flex rounded border border-[#5d4c32]/70 bg-black/50 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    class="rounded px-2.5 py-1 font-semibold cursor-pointer"
+                    :class="editorMode === 'visual' ? 'bg-[#e6b333] text-[#1c120c]' : 'text-[#b8aa97] hover:text-[#f1eadb]'"
+                    @click="editorMode = 'visual'"
+                  >
+                    <Layers class="inline h-3 w-3 mr-1" />Visual Builder
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded px-2.5 py-1 font-semibold cursor-pointer"
+                    :class="editorMode === 'code' ? 'bg-[#e6b333] text-[#1c120c]' : 'text-[#b8aa97] hover:text-[#f1eadb]'"
+                    @click="editorMode = 'code'"
+                  >
+                    Kode JSON / DSL
+                  </button>
+                </div>
+              </div>
+              <VisualScriptBuilder v-if="editorMode === 'visual'" v-model="formContent" />
               <textarea
+                v-else
                 v-model="formContent"
                 rows="12"
                 class="field-input font-mono text-xs leading-relaxed"
@@ -501,11 +756,34 @@ async function deleteScript(script) {
               />
             </div>
 
-            <div class="flex justify-end gap-2">
+            <div class="flex flex-wrap justify-between gap-2">
+              <button type="button" class="btn-outline px-4 py-2 text-xs" :disabled="auditing" @click="inspectEditorScript">
+                <AlertTriangle class="h-3.5 w-3.5 text-amber-300" />
+                <span>{{ auditing ? 'Memeriksa...' : 'Periksa Script (.gbot Analyzer)' }}</span>
+              </button>
               <button type="submit" class="btn-battle px-5 py-2 text-xs sm:text-sm" :disabled="saving">
                 <Save class="h-4 w-4" />
                 <span>{{ saving ? 'Menyimpan...' : 'Simpan Script' }}</span>
               </button>
+            </div>
+
+            <div v-if="scriptAudit" class="rounded border p-3 text-xs space-y-2" :class="scriptAudit.ok ? 'border-emerald-700/70 bg-emerald-950/30' : 'border-red-700/70 bg-red-950/40'">
+              <div class="font-semibold" :class="scriptAudit.ok ? 'text-emerald-300' : 'text-red-300'">
+                {{ scriptAudit.ok ? `Lolos Pemeriksaan (${scriptAudit.format} • ${scriptAudit.command_count} step)` : (scriptAudit.reason || 'Script memiliki masalah:') }}
+              </div>
+              <ul v-if="scriptAudit.unsupported?.length" class="space-y-1 text-red-200">
+                <li v-for="(u, i) in scriptAudit.unsupported" :key="'u-' + i">
+                  <strong>Step #{{ u.index }} ({{ u.command }}):</strong> {{ u.reason }} — <span class="text-amber-300">{{ u.fix_hint }}</span>
+                </li>
+              </ul>
+              <ul v-if="scriptAudit.broken_jumps?.length" class="space-y-1 text-red-200">
+                <li v-for="(j, i) in scriptAudit.broken_jumps" :key="'j-' + i">
+                  <strong>Step #{{ j.index }} ({{ j.type }}):</strong> {{ j.reason }}
+                </li>
+              </ul>
+              <ul v-if="scriptAudit.warnings?.length" class="space-y-1 text-amber-200">
+                <li v-for="(w, i) in scriptAudit.warnings" :key="'w-' + i">• {{ w.message }}</li>
+              </ul>
             </div>
 
             <div v-if="editing.commands?.length" class="pt-2 border-t border-[#5d4c32]/60">
