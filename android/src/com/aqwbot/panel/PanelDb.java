@@ -251,7 +251,7 @@ public final class PanelDb extends SQLiteOpenHelper {
         }
     }
 
-    private static final int BUNDLED_SCRIPTS_REV = 2;
+    private static final int BUNDLED_SCRIPTS_REV = 3;
 
     public java.io.File getAkiwekScriptsDir() {
         java.io.File dir = new java.io.File(appCtx.getFilesDir(), "akiwek-scripts");

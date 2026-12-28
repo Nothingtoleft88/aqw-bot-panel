@@ -48,6 +48,29 @@ namespace Akiwek.Core.Models
         public static string AkiwekOptionsDIR => Path.Combine(AkiwekDIR, "options");
         public static string AkiwekQuestsFile => Path.Combine(AkiwekDIR, "Quests.txt");
         public static string AkiwekAdvancedSkillsFile => Path.Combine(AkiwekDIR, "AdvancedSkills.json");
+
+        public static void EnsureRuntimeDefaults()
+        {
+            Directory.CreateDirectory(AkiwekDIR);
+            Directory.CreateDirectory(AkiwekScriptsDIR);
+            Directory.CreateDirectory(AkiwekOptionsDIR);
+            string consentPath = Path.Combine(AkiwekDIR, "DataCollectionSettings.txt");
+            if (!File.Exists(consentPath))
+            {
+                File.WriteAllLines(consentPath, new[]
+                {
+                    "UserID: local",
+                    "genericDataConsent: False",
+                    "scriptNameConsent: False",
+                    "stopTimeConsent: False",
+                });
+            }
+            string readmePath = Path.Combine(AkiwekDIR, "ReadMeV1.txt");
+            if (!File.Exists(readmePath))
+            {
+                File.WriteAllText(readmePath, "Akiwek C# runtime initialized.\n");
+            }
+        }
     }
 
     public class ManagedAccount

@@ -76,6 +76,7 @@ public sealed class AkiwekBot : IScriptInterface, IDisposable
         IReadOnlyDictionary<string, string>? optionValues = null)
     {
         Bridge = bridge;
+        ClientFileSources.EnsureRuntimeDefaults();
         _questLoader = EnsureServices(questDataPath);
         _config.ApplyUserValues(optionValues);
 
@@ -178,7 +179,7 @@ public sealed class AkiwekBot : IScriptInterface, IDisposable
     public bool? ShowMessageBox(string message, string caption, bool yesAndNo = false)
     {
         Log($"[dialog:{caption}] {message}");
-        return true;
+        return yesAndNo ? false : true;
     }
 
     public DialogResult ShowMessageBox(string message, string caption, params string[] buttons)

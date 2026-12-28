@@ -26,8 +26,14 @@ export function ensureAkiwekLibrarySeeded(targetDir = path.join(ROOT_DIR, 'data'
       if (entry.isDirectory()) {
         fs.mkdirSync(dPath, { recursive: true })
         copyTree(sPath, dPath)
-      } else if (entry.isFile() && entry.name.endsWith('.cs') && !fs.existsSync(dPath)) {
-        fs.copyFileSync(sPath, dPath)
+      } else if (entry.isFile() && entry.name.endsWith('.cs')) {
+        let shouldCopy = !fs.existsSync(dPath)
+        if (!shouldCopy) {
+          const sStat = fs.statSync(sPath)
+          const dStat = fs.statSync(dPath)
+          if (sStat.mtimeMs > dStat.mtimeMs + 1000) shouldCopy = true
+        }
+        if (shouldCopy) fs.copyFileSync(sPath, dPath)
       }
     }
   }

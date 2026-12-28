@@ -11903,6 +11903,8 @@ public class CoreBots
     {
         try
         {
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllLines(path, content);
         }
         catch (Exception e)
@@ -11915,6 +11917,8 @@ public class CoreBots
     {
         try
         {
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllLines(path, content);
         }
         catch (Exception e)
@@ -11927,6 +11931,8 @@ public class CoreBots
     {
         try
         {
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(path, content);
         }
         catch (Exception e)
