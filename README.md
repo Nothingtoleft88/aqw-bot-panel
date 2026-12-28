@@ -1,54 +1,86 @@
-# AQW Bot Panel (Self-Hosted)
+# AQW Bot Panel
 
-Panel kontrol bot AQW pribadi — dark medieval RPG theme dengan **Vue 3 + Tailwind CSS v4 + Vite + Express + SQLite (`node:sqlite`)** plus **worker socket SmartFoxServer 1.x TCP (`worker/`)**.
-Tanpa WhatsApp OTP, tanpa shop/billing, tanpa kode redeem, dan tanpa batas durasi bot.
+Panel lokal untuk menjalankan dan memantau bot AdventureQuest Worlds di Windows dan Android. APK Android menjalankan bot langsung di HP, termasuk saat layar mati jika pengaturan baterai mengizinkan. Windows menjalankan engine melalui Node.js dan membuka panel di browser.
+
+**[Unduh APK Android](https://github.com/Nothingtoleft88/aqw-bot-panel/releases/latest/download/AQWBotPanel.apk)** · [Catatan rilis](https://github.com/Nothingtoleft88/aqw-bot-panel/releases) · [Cara menjalankan di Windows](#windows)
+
+![Monitor bot di desktop menampilkan status sesi, progres skrip, dan statistik farming](docs/preview/monitor.png)
+
+*Monitor bot di desktop. Tangkapan layar memakai data simulator.*
+
+<details>
+<summary>Lihat dasbor dan tampilan seluler</summary>
+
+### Dasbor Windows
+
+![Dasbor dengan dua bot, status berjalan, dan tombol Start dan Stop](docs/preview/dashboard.png)
+
+### Otomasi di layar HP
+
+<img src="docs/preview/otomasi-mobile.png" width="350" alt="Halaman Otomasi di layar ponsel, dengan formulir jadwal dan navigasi bawah">
+
+</details>
 
 ## Fitur
-- **Auth lokal** (`scrypt` password hashing + `HttpOnly` session cookie).
-- **Dashboard (`/dashboard`)** — Daftar bot bebas jumlah, status real-time, quick Start/Stop/Delete, dan tambah slot bot langsung.
-- **Monitor Bot (`/bots/:id`)**:
-  - Konfigurasi Start (13 server, pilih script, pilih akun karakter, toggle loop & auto-reconnect)
-  - Panel *Hasil sesi ini* (progress bar step + Gold, Exp, Kill, Mati, Quest)
-  - Live Log console (`GET /api/bots/:id/live?after=<seq>&run=<run_id>`)
-  - Gold & ACs, **41 Reputation factions** (searchable), dan **Inventory** (15 filter kategori + search + tanda AC emas / `dipakai` / `member` / `Rank`)
-- **Script Manager (`/scripts`)** — Import file `.gbot` Grimoire, JSON sederhana, atau DSL baris (`join`, `kill`, `quest`, `complete`, `drop`, `delay`).
-- **Profil & Vault Karakter (`/settings/profile`)** — Edit profil, ganti password, simpan akun karakter dengan enkripsi **AES-256-GCM** lokal.
-- **Real Socket Worker (`worker/`)**:
-  - `worker/aqw-api.js` — HTTP login ke `AQW_LOGIN_URL` (`https://game.aq.com/game/api/login/now`)
-  - `worker/sfs-client.js` — TCP SmartFoxServer 1.x null-byte (`\0`) framing, XML handshake (`verChk` → `apiOK` → `rndK` → `login`), parser `%xt%` & JSON
-  - `worker/bot-session.js` — Eksekutor `.gbot` live (`tfer`, `moveToCell`, `acceptQuest`, `gar`, `getDrop`, `tryQuestComplete`, `retrieveInventory`), auto-reconnect, redaksi token/password di log, sinkronisasi ke panel via `POST /api/bots/:id/ingest`
 
-## Menjalankan Sekali Klik (Mode Aplikasi Windows)
-Cukup klik shortcut **`AQW Bot Panel`** di Desktop / Start Menu, atau double-click **`JALANKAN_AQW_BOT.bat`**.
-- Otomatis build UI bila `dist/` belum ada
-- Otomatis menyalakan **1 server terpadu** (web panel + SQLite + **real SmartFoxServer 1.x TCP socket engine** dalam satu proses, `ENGINE_MODE=live`)
-- Otomatis membuka jendela aplikasi Chrome/Edge (`--app=http://127.0.0.1:3100`)
+| Area | Yang bisa dilakukan |
+| --- | --- |
+| Monitor bot | Start dan Stop, lihat progres skrip, statistik farming, dan log langsung lewat SSE. |
+| Skrip | Impor `.gbot`, JSON, atau DSL teks. Gunakan kondisi item, reputasi, emas, kelas, atau map. |
+| Inventory dan Bank | Lihat item, saldo, dan reputasi. Kelola Bank dan filter drop sesuai konfigurasi bot. |
+| Otomasi | Jadwalkan sesi harian, mingguan, atau berkala. Kirim notifikasi melalui Discord atau Telegram. |
+| Akun | Simpan kredensial karakter di Vault lokal terenkripsi. |
 
-Untuk menghentikan server background: double-click **`STOP_AQW_BOT.bat`**.
+## Android
 
-## Menjalankan Manual (Opsional)
-Persyaratan: **Node.js 22.5+ / 24+** (memakai built-in `node:sqlite`, tanpa compile native).
+1. [Unduh APK terbaru](https://github.com/Nothingtoleft88/aqw-bot-panel/releases/latest/download/AQWBotPanel.apk) dan pasang. Untuk memperbarui instalasi lama, pasang di atas aplikasi yang sudah ada.
+2. Masuk dengan akun panel. Login awal bawaan memakai `operator` dan PIN `1234`. Sandi yang sudah pernah diganti tetap berlaku.
+3. Untuk sesi saat layar mati, buka **Profil → Bot saat layar mati**. Izinkan AQW Bot Panel berjalan dengan pengaturan baterai **Tanpa batas** atau **Jangan optimalkan**.
+4. Pilih karakter dan skrip, tekan **Start**, lalu matikan layar. HP tetap perlu internet. Menyapu aplikasi dari **Recent Apps** menghentikan bot.
 
-```bash
-npm install
+APK memeriksa rilis GitHub saat dibuka. Android meminta konfirmasi sebelum memasang pembaruan.
+
+## Windows
+
+Untuk memakai source yang sama dengan rilis pada preview, gunakan tag [`android-v1.0.5`](https://github.com/Nothingtoleft88/aqw-bot-panel/tree/android-v1.0.5). Pasang **Node.js 22.5+** atau **Node.js 24+**, lalu jalankan dari PowerShell.
+
+```powershell
+git clone --branch android-v1.0.5 --single-branch https://github.com/Nothingtoleft88/aqw-bot-panel.git
+cd aqw-bot-panel
+npm ci
+Copy-Item .env.example .env
+```
+
+Atur `ADMIN_PASSWORD` di `.env` sebelum menjalankan server live pertama kali. Buka `JALANKAN_AQW_BOT.bat` atau jalankan perintah berikut.
+
+```powershell
 npm run build
 npm start
 ```
 
-Buka `http://127.0.0.1:3100`.
-Login awal panel: `operator` / `changeme123` — segera ubah di **Profil & Akun**.
+Buka [panel lokal](http://127.0.0.1:3100). Gunakan `ENGINE_MODE=simulator` di `.env` untuk mencoba panel tanpa login ke akun AQW. Mode `external` menjalankan worker terpisah.
 
-Mode alternatif (`.env`):
-- `ENGINE_MODE=live` *(default)* — socket AQW langsung menyatu di server panel.
-- `ENGINE_MODE=simulator` — data simulasi lokal tanpa koneksi game.
-- `ENGINE_MODE=external` — worker terpisah via `npm run worker` + `EXTERNAL_WORKER_URL`.
+## Pengembangan
 
-## Test (<10 detik)
-- Smoke test panel (mode simulator, saat server berjalan di `3100`):
-  ```bash
-  npm test
-  ```
-- Integration test worker socket end-to-end (memakai local mock HTTP login + mock TCP SmartFoxServer, tidak menyentuh akun/server asli):
-  ```bash
-  npm run test:worker
-  ```
+Frontend memakai Vue 3, Tailwind CSS, dan Vite. Backend Windows memakai Express dan SQLite melalui `node:sqlite`. APK memadukan WebView, server HTTP loopback, dan engine SmartFox TCP native.
+
+Untuk membangun APK dari tag rilis, gunakan JDK 17+, Android SDK Platform 35, dan Build Tools 35.0.0. Jalankan `npm ci`, lalu `powershell -File android/build-apk.ps1`. Script menghasilkan APK dan manifest update di `android/dist/`. Pembaruan APK harus memakai sertifikat yang sama dengan instalasi sebelumnya.
+
+<details>
+<summary>Perintah pengujian</summary>
+
+Jalankan smoke test dan features test pada server simulator dengan database fixture. Set `TEST_BASE_URL` jika memakai port selain `3100`.
+
+```powershell
+npm run build
+node scripts/smoke-test.mjs
+node scripts/features-test.mjs
+node scripts/worker-test.mjs
+node scripts/panel-regression.mjs
+```
+
+Worker test memakai mock login HTTP dan SmartFox TCP lokal. Panel regression memakai database dan worker mock terisolasi.
+
+</details>
+
+[Laporkan masalah di GitHub](https://github.com/Nothingtoleft88/aqw-bot-panel/issues/new). AQW Bot Panel adalah proyek independen dari Artix Entertainment.
