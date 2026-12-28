@@ -274,30 +274,148 @@ public sealed class ScriptCompiler
     {
         string[] names =
         {
-            "System.Runtime",
-            "System.Private.CoreLib",
+            "mscorlib",
+            "netstandard",
+            "Microsoft.CSharp",
+            "Microsoft.Win32.Primitives",
+            "System",
+            "System.AppContext",
+            "System.Buffers",
             "System.Collections",
             "System.Collections.Concurrent",
+            "System.Collections.Immutable",
+            "System.Collections.NonGeneric",
+            "System.Collections.Specialized",
+            "System.ComponentModel",
+            "System.ComponentModel.Annotations",
+            "System.ComponentModel.DataAnnotations",
+            "System.ComponentModel.EventBasedAsync",
+            "System.ComponentModel.Primitives",
+            "System.ComponentModel.TypeConverter",
             "System.Console",
+            "System.Core",
+            "System.Data",
             "System.Data.Common",
+            "System.Diagnostics.Contracts",
+            "System.Diagnostics.Debug",
+            "System.Diagnostics.DiagnosticSource",
+            "System.Diagnostics.FileVersionInfo",
             "System.Diagnostics.Process",
-            "System.Drawing.Primitives",
+            "System.Diagnostics.StackTrace",
+            "System.Diagnostics.TextWriterTraceListener",
+            "System.Diagnostics.Tools",
+            "System.Diagnostics.TraceSource",
+            "System.Diagnostics.Tracing",
             "System.Drawing",
+            "System.Drawing.Primitives",
             "System.Dynamic.Runtime",
+            "System.Formats.Asn1",
+            "System.Globalization",
+            "System.Globalization.Calendars",
+            "System.Globalization.Extensions",
+            "System.IO",
+            "System.IO.Compression",
+            "System.IO.Compression.Brotli",
+            "System.IO.Compression.FileSystem",
+            "System.IO.Compression.ZipFile",
+            "System.IO.FileSystem",
+            "System.IO.FileSystem.Primitives",
+            "System.IO.FileSystem.Watcher",
+            "System.IO.Hashing",
+            "System.IO.MemoryMappedFiles",
+            "System.IO.Pipelines",
+            "System.IO.Pipes",
+            "System.IO.UnmanagedMemoryStream",
             "System.Linq",
             "System.Linq.Expressions",
+            "System.Linq.Parallel",
+            "System.Linq.Queryable",
+            "System.Memory",
+            "System.Net",
             "System.Net.Http",
+            "System.Net.Http.Json",
+            "System.Net.HttpListener",
+            "System.Net.NameResolution",
+            "System.Net.NetworkInformation",
+            "System.Net.Ping",
             "System.Net.Primitives",
             "System.Net.Requests",
+            "System.Net.Security",
+            "System.Net.ServicePoint",
             "System.Net.Sockets",
+            "System.Net.WebClient",
+            "System.Net.WebHeaderCollection",
+            "System.Net.WebProxy",
+            "System.Net.WebSockets",
+            "System.Net.WebSockets.Client",
+            "System.Numerics",
+            "System.Numerics.Vectors",
             "System.ObjectModel",
+            "System.Private.CoreLib",
+            "System.Private.DataContractSerialization",
+            "System.Private.Uri",
+            "System.Private.Xml",
+            "System.Private.Xml.Linq",
+            "System.Reflection",
+            "System.Reflection.Emit",
+            "System.Reflection.Emit.ILGeneration",
+            "System.Reflection.Emit.Lightweight",
+            "System.Reflection.Extensions",
+            "System.Reflection.Metadata",
+            "System.Reflection.Primitives",
+            "System.Reflection.TypeExtensions",
+            "System.Resources.Reader",
+            "System.Resources.ResourceManager",
+            "System.Resources.Writer",
+            "System.Runtime",
+            "System.Runtime.CompilerServices.Unsafe",
             "System.Runtime.Extensions",
+            "System.Runtime.Handles",
             "System.Runtime.InteropServices",
+            "System.Runtime.InteropServices.RuntimeInformation",
+            "System.Runtime.Intrinsics",
+            "System.Runtime.Loader",
+            "System.Runtime.Numerics",
+            "System.Runtime.Serialization",
+            "System.Runtime.Serialization.Formatters",
+            "System.Runtime.Serialization.Json",
+            "System.Runtime.Serialization.Primitives",
+            "System.Runtime.Serialization.Xml",
+            "System.Security.Claims",
+            "System.Security.Cryptography",
+            "System.Security.Cryptography.Algorithms",
+            "System.Security.Cryptography.Encoding",
+            "System.Security.Cryptography.Primitives",
+            "System.Security.Cryptography.X509Certificates",
+            "System.Security.Principal",
+            "System.Security.SecureString",
+            "System.Text.Encoding",
+            "System.Text.Encoding.CodePages",
+            "System.Text.Encoding.Extensions",
+            "System.Text.Encodings.Web",
+            "System.Text.Json",
             "System.Text.RegularExpressions",
             "System.Threading",
+            "System.Threading.Channels",
+            "System.Threading.Overlapped",
+            "System.Threading.Tasks",
+            "System.Threading.Tasks.Extensions",
+            "System.Threading.Tasks.Parallel",
             "System.Threading.Thread",
-            "Microsoft.CSharp",
-            "netstandard",
+            "System.Threading.ThreadPool",
+            "System.Threading.Timer",
+            "System.ValueTuple",
+            "System.Web",
+            "System.Web.HttpUtility",
+            "System.Xml",
+            "System.Xml.Linq",
+            "System.Xml.ReaderWriter",
+            "System.Xml.Serialization",
+            "System.Xml.XDocument",
+            "System.Xml.XmlDocument",
+            "System.Xml.XmlSerializer",
+            "System.Xml.XPath",
+            "System.Xml.XPath.XDocument",
         };
         foreach (string name in names)
         {
@@ -305,32 +423,38 @@ public sealed class ScriptCompiler
         }
     }
 
-    private static unsafe ImmutableArray<MetadataReference> LoadBaseReferences()
+    private static ImmutableArray<MetadataReference> LoadBaseReferences()
+        => BuildBaseReferences(allowDiskScan: true);
+
+    public static unsafe ImmutableArray<MetadataReference> BuildBaseReferences(bool allowDiskScan)
     {
         ForceLoadBclAssemblies();
         List<MetadataReference> refs = new();
         HashSet<string> addedNames = new(StringComparer.OrdinalIgnoreCase);
 
-        string? frameworkDir = null;
-        try
+        if (allowDiskScan)
         {
-            string loc = typeof(object).Assembly.Location;
-            if (!string.IsNullOrEmpty(loc))
-                frameworkDir = Path.GetDirectoryName(loc);
-        }
-        catch { }
-
-        if (!string.IsNullOrEmpty(frameworkDir) && Directory.Exists(frameworkDir))
-        {
-            foreach (string dll in Directory.EnumerateFiles(frameworkDir, "*.dll"))
+            string? frameworkDir = null;
+            try
             {
-                try
+                string loc = typeof(object).Assembly.Location;
+                if (!string.IsNullOrEmpty(loc))
+                    frameworkDir = Path.GetDirectoryName(loc);
+            }
+            catch { }
+
+            if (!string.IsNullOrEmpty(frameworkDir) && Directory.Exists(frameworkDir))
+            {
+                foreach (string dll in Directory.EnumerateFiles(frameworkDir, "*.dll"))
                 {
-                    AssemblyName an = AssemblyName.GetAssemblyName(dll);
-                    refs.Add(MetadataReference.CreateFromFile(dll));
-                    if (an.Name != null) addedNames.Add(an.Name);
+                    try
+                    {
+                        AssemblyName an = AssemblyName.GetAssemblyName(dll);
+                        refs.Add(MetadataReference.CreateFromFile(dll));
+                        if (an.Name != null) addedNames.Add(an.Name);
+                    }
+                    catch { }
                 }
-                catch { }
             }
         }
 
@@ -345,6 +469,11 @@ public sealed class ScriptCompiler
             typeof(Microsoft.CSharp.RuntimeBinder.Binder).Assembly,
             typeof(System.Net.Http.HttpClient).Assembly,
             typeof(System.Text.RegularExpressions.Regex).Assembly,
+            typeof(System.ComponentModel.Component).Assembly,
+            typeof(System.Diagnostics.Process).Assembly,
+            typeof(System.Security.Cryptography.SHA256).Assembly,
+            typeof(System.Xml.Linq.XDocument).Assembly,
+            typeof(System.IO.Compression.ZipArchive).Assembly,
         };
         foreach (Assembly asm in pinned.Concat(AppDomain.CurrentDomain.GetAssemblies()))
         {
@@ -357,16 +486,19 @@ public sealed class ScriptCompiler
                 || simple.StartsWith("Microsoft.CodeAnalysis", StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            try
+            if (allowDiskScan)
             {
-                if (!string.IsNullOrEmpty(asm.Location) && File.Exists(asm.Location))
+                try
                 {
-                    refs.Add(MetadataReference.CreateFromFile(asm.Location));
-                    addedNames.Add(simple);
-                    continue;
+                    if (!string.IsNullOrEmpty(asm.Location) && File.Exists(asm.Location))
+                    {
+                        refs.Add(MetadataReference.CreateFromFile(asm.Location));
+                        addedNames.Add(simple);
+                        continue;
+                    }
                 }
+                catch { }
             }
-            catch { }
 
             try
             {

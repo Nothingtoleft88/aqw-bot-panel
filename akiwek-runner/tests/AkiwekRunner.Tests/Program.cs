@@ -226,6 +226,15 @@ internal static class Program
             return 1;
         }
 
+        // Also verify in-memory metadata path (Android APK mode without disk frameworkDir) exposes System.ComponentModel.Primitives and System.Diagnostics.Process
+        var androidRefs = ScriptCompiler.BuildBaseReferences(allowDiskScan: false);
+        bool hasCompPrimitives = androidRefs.Any(r => (r.Display ?? "").Contains("System.ComponentModel.Primitives", StringComparison.OrdinalIgnoreCase));
+        if (!hasCompPrimitives)
+        {
+            Console.Error.WriteLine("Android in-memory BCL references missing System.ComponentModel.Primitives");
+            return 1;
+        }
+
         // Now test runtime execution with Options + Bank + Quest + Monster kill + AC Shop Guard
         string sampleCode = """
             //cs_include Scripts/Legion/Revenant/CoreLR.cs
