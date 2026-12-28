@@ -73,7 +73,12 @@ final class AndroidEngineRegression {
         for (int i = 0; i < seed.length(); i++) {
             JSONObject script = seed.getJSONObject(i);
             GbotParser.validate(script.getJSONArray("commands"));
-            GbotParser.parse(script.getString("raw_content"));
+            if ("skua-cs".equals(script.optString("source_format"))) {
+                check(!script.optString("raw_content").isEmpty(), "Skua seed raw_content present");
+                check(!script.optJSONObject("skua_meta").optString("saga").isEmpty(), "Skua story seed saga present");
+            } else {
+                GbotParser.parse(script.getString("raw_content"));
+            }
         }
 
         // Verify 9 new feature helpers on Android parity

@@ -11,7 +11,7 @@ import { ingestWorkerBatch } from '../ingest.js'
 import { encryptSecret, decryptSecret } from '../crypto.js'
 import { fetchAqwCharacterSnapshot } from '../../worker/fetch-classes.js'
 import { normalizeClassProgress, pickActiveClass } from '../../worker/condition-engine.js'
-import { parseGbot } from '../gbot.js'
+import { inferScriptSaga, parseGbot, STORY_SAGA_ORDER } from '../gbot.js'
 import { checkSkuaScript, isSkuaSource } from '../skua.js'
 import { requireAuth } from './auth.js'
 
@@ -101,17 +101,25 @@ router.get('/:id', async (req, res) => {
   const scripts = db
     .prepare('SELECT id, name, category, description, source_format, command_count, commands_json, skua_meta_json, updated_at FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC')
     .all(req.user.id)
-    .map((s) => ({
-      id: s.id,
-      name: s.name,
-      category: s.category || 'Custom',
-      description: s.description,
-      source_format: s.source_format,
-      command_count: s.command_count,
-      commands: parseJsonSafe(s.commands_json, []),
-      skua_meta: parseJsonSafe(s.skua_meta_json, {}),
-      updated_at: s.updated_at,
-    }))
+    .map((s) => {
+      const category = s.category || 'Custom'
+      const skuaMeta = parseJsonSafe(s.skua_meta_json, {})
+      const saga = category === 'Story'
+        ? inferScriptSaga({ name: s.name, skua_meta: skuaMeta })
+        : (skuaMeta.saga || '')
+      return {
+        id: s.id,
+        name: s.name,
+        category,
+        saga,
+        description: s.description,
+        source_format: s.source_format,
+        command_count: s.command_count,
+        commands: parseJsonSafe(s.commands_json, []),
+        skua_meta: skuaMeta,
+        updated_at: s.updated_at,
+      }
+    })
 
   const characters = db
     .prepare('SELECT id, username, note, gold, acs, level, exp, exp_to_level, password_enc, inventory_json, updated_at FROM characters WHERE user_id = ? ORDER BY username ASC')
@@ -145,6 +153,7 @@ router.get('/:id', async (req, res) => {
     scripts,
     characters,
     categories: INVENTORY_CATEGORIES,
+    story_sagas: STORY_SAGA_ORDER,
   })
 })
 

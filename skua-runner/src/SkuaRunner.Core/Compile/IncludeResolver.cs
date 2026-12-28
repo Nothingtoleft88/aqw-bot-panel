@@ -88,12 +88,16 @@ public sealed class IncludeResolver
                 break;
 
             string[] parts = line.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length != 2 || parts[0] is not ("//cs_include" or "//cs_ref"))
+            if (parts.Length != 2)
+                continue;
+            bool isInc = parts[0].Equals("//cs_include", StringComparison.OrdinalIgnoreCase);
+            bool isRef = parts[0].Equals("//cs_ref", StringComparison.OrdinalIgnoreCase);
+            if (!isInc && !isRef)
                 continue;
 
             lines[i] = string.Empty;
             string arg = parts[1].Trim().Trim('"');
-            if (parts[0] == "//cs_include" && !arg.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            if (isInc && !arg.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
             {
                 missing.Add(new(filePath, i + 1, line, Refused: true, NotSource: true));
                 continue;
@@ -106,7 +110,7 @@ public sealed class IncludeResolver
                 continue;
             }
 
-            if (parts[0] == "//cs_ref")
+            if (isRef)
             {
                 references.Add(disp);
             }

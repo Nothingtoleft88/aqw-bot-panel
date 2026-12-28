@@ -3,7 +3,7 @@ import { config } from './config.js'
 import { encryptSecret, hashPassword } from './crypto.js'
 import { buildInitialInventory } from './data/items.js'
 import { buildInitialReputation } from './data/factions.js'
-import { inferScriptCategory, parseGbot, STARTER_SCRIPTS } from './gbot.js'
+import { getAllStarterScripts, inferScriptCategory, resolveStarterScriptRecord } from './gbot.js'
 
 export const db = new DatabaseSync(config.dbPath)
 db.exec('PRAGMA journal_mode = WAL;')
@@ -241,82 +241,91 @@ export function initDatabase() {
     // Sync categories and unedited starter scripts on existing DBs
     const existingUsers = db.prepare('SELECT id FROM users').all()
     const now = new Date().toISOString()
-    for (const u of existingUsers) {
-      const userScripts = db.prepare('SELECT id, name, category, description, created_at, updated_at FROM scripts WHERE user_id = ?').all(u.id)
-      const byName = new Map(userScripts.map((s) => [s.name, s]))
-      for (const s of userScripts) {
-        const inferred = inferScriptCategory(s.name, s.description)
-        if (!s.category || s.category === 'Custom') {
-          if (inferred !== s.category) {
-            db.prepare('UPDATE scripts SET category = ? WHERE id = ?').run(inferred, s.id)
+    const starterRecords = getAllStarterScripts().map(resolveStarterScriptRecord)
+    const insertScript = db.prepare(`
+      INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, skua_meta_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    const updateStarter = db.prepare(`
+      UPDATE scripts
+      SET category = ?, description = ?, source_format = ?, raw_content = ?, commands_json = ?, command_count = ?, skua_meta_json = ?
+      WHERE id = ? AND created_at = updated_at
+    `)
+    const updateCategory = db.prepare('UPDATE scripts SET category = ? WHERE id = ?')
+    withTransaction(() => {
+      for (const u of existingUsers) {
+        const userScripts = db.prepare('SELECT id, name, category, description, created_at, updated_at FROM scripts WHERE user_id = ?').all(u.id)
+        const byName = new Map(userScripts.map((s) => [s.name, s]))
+        for (const s of userScripts) {
+          const inferred = inferScriptCategory(s.name, s.description)
+          if (!s.category || s.category === 'Custom') {
+            if (inferred !== s.category) {
+              updateCategory.run(inferred, s.id)
+            }
           }
         }
-      }
-      const insertScript = db.prepare(`
-        INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      const updateStarter = db.prepare(`
-        UPDATE scripts
-        SET category = ?, description = ?, source_format = ?, raw_content = ?, commands_json = ?, command_count = ?
-        WHERE id = ? AND created_at = updated_at
-      `)
-      for (const s of STARTER_SCRIPTS) {
-        const parsed = parseGbot(s.raw_content)
-        const cat = s.category || inferScriptCategory(s.name, s.description)
-        const existing = byName.get(s.name)
-        if (existing) {
-          updateStarter.run(
-            cat,
-            s.description,
-            parsed.meta.format,
-            s.raw_content,
-            JSON.stringify(parsed.commands),
-            parsed.commands.length,
-            existing.id,
+        for (const rec of starterRecords) {
+          const skuaMetaJson = JSON.stringify(rec.skua_meta || {})
+          const commandsJson = JSON.stringify(rec.commands || [])
+          const existing = byName.get(rec.name)
+          if (existing) {
+            updateStarter.run(
+              rec.category,
+              rec.description,
+              rec.source_format,
+              rec.raw_content,
+              commandsJson,
+              rec.command_count,
+              skuaMetaJson,
+              existing.id,
+            )
+            continue
+          }
+          insertScript.run(
+            u.id,
+            rec.name,
+            rec.category,
+            rec.description,
+            rec.source_format,
+            rec.raw_content,
+            commandsJson,
+            rec.command_count,
+            skuaMetaJson,
+            now,
+            now,
           )
-          continue
         }
-        insertScript.run(
-          u.id,
-          s.name,
-          cat,
-          s.description,
-          parsed.meta.format,
-          s.raw_content,
-          JSON.stringify(parsed.commands),
-          parsed.commands.length,
-          now,
-          now,
-        )
       }
-    }
+    })
   }
 }
 
 function seedUserWorkspace(userId, now) {
+  const starterRecords = getAllStarterScripts().map(resolveStarterScriptRecord)
   const insertScript = db.prepare(`
-    INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, skua_meta_json, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
 
   const scriptIds = []
-  for (const s of STARTER_SCRIPTS) {
-    const parsed = parseGbot(s.raw_content)
-    const r = insertScript.run(
-      userId,
-      s.name,
-      s.category || inferScriptCategory(s.name, s.description),
-      s.description,
-      parsed.meta.format,
-      s.raw_content,
-      JSON.stringify(parsed.commands),
-      parsed.commands.length,
-      now,
-      now,
-    )
-    scriptIds.push(Number(r.lastInsertRowid))
-  }
+  withTransaction(() => {
+    for (const rec of starterRecords) {
+      const r = insertScript.run(
+        userId,
+        rec.name,
+        rec.category,
+        rec.description,
+        rec.source_format,
+        rec.raw_content,
+        JSON.stringify(rec.commands || []),
+        rec.command_count,
+        JSON.stringify(rec.skua_meta || {}),
+        now,
+        now,
+      )
+      scriptIds.push(Number(r.lastInsertRowid))
+    }
+  })
 
   const insertChar = db.prepare(`
     INSERT INTO characters (user_id, username, password_enc, note, gold, acs, inventory_json, reputation_json, created_at, updated_at)

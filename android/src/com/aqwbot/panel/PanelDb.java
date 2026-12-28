@@ -30,6 +30,7 @@ public final class PanelDb extends SQLiteOpenHelper {
     public final JSONArray defaultCategories;
     public final JSONArray defaultDailyWeekly;
     public final JSONArray defaultClassRoutes;
+    public final JSONArray defaultStorySagas;
 
     public PanelDb(Context ctx) {
         super(ctx.getApplicationContext(), DB_NAME, null, DB_VERSION);
@@ -39,6 +40,7 @@ public final class PanelDb extends SQLiteOpenHelper {
         this.defaultCategories = readAssetJsonArray("seed/categories.json");
         this.defaultDailyWeekly = readAssetJsonArray("seed/daily-weekly.json");
         this.defaultClassRoutes = readAssetJsonArray("seed/class-routes.json");
+        this.defaultStorySagas = readAssetJsonArray("seed/story-sagas.json");
         ensureSeeded();
     }
 
@@ -328,6 +330,8 @@ public final class PanelDb extends SQLiteOpenHelper {
                 JSONArray cmds = s.optJSONArray("commands");
                 sv.put("commands_json", cmds == null ? "[]" : cmds.toString());
                 sv.put("command_count", s.optInt("command_count", 0));
+                JSONObject sm = s.optJSONObject("skua_meta");
+                sv.put("skua_meta_json", sm == null ? "{}" : sm.toString());
                 sv.put("created_at", now);
                 sv.put("updated_at", now);
                 long sid = db.insertOrThrow("scripts", null, sv);
@@ -389,6 +393,7 @@ public final class PanelDb extends SQLiteOpenHelper {
                         String sName = s.optString("name");
                         if (sName.isEmpty()) continue;
                         JSONArray cmds = s.optJSONArray("commands");
+                        JSONObject sm = s.optJSONObject("skua_meta");
                         ContentValues sv = new ContentValues();
                         sv.put("category", s.optString("category", "Custom"));
                         sv.put("description", s.optString("description", ""));
@@ -396,6 +401,7 @@ public final class PanelDb extends SQLiteOpenHelper {
                         sv.put("raw_content", s.optString("raw_content", "[]"));
                         sv.put("commands_json", cmds == null ? "[]" : cmds.toString());
                         sv.put("command_count", s.optInt("command_count", 0));
+                        sv.put("skua_meta_json", sm == null ? "{}" : sm.toString());
                         try (Cursor ex = db.rawQuery("SELECT id, created_at, updated_at FROM scripts WHERE user_id = ? AND name = ? LIMIT 1",
                                 new String[]{String.valueOf(primaryUid), sName})) {
                             if (ex.moveToFirst()) {

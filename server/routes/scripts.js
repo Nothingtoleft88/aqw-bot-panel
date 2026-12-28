@@ -4,7 +4,7 @@ import { decryptSecret } from '../crypto.js'
 import { verifyQuestIdsLive } from '../../worker/verify-quests.js'
 import { DAILY_WEEKLY_CATALOG } from '../data/daily-weekly.js'
 import { CLASS_UNLOCK_ROUTES } from '../data/class-routes.js'
-import { analyzeGbotReport, inferScriptCategory, parseGbot, SCRIPT_CATEGORIES } from '../gbot.js'
+import { analyzeGbotReport, inferScriptCategory, inferScriptSaga, parseGbot, SCRIPT_CATEGORIES, STORY_SAGA_ORDER } from '../gbot.js'
 import {
   checkSkuaScript,
   deleteSkuaLibraryFile,
@@ -34,10 +34,15 @@ function formatScript(row, includeRaw = false) {
   } catch {
     skuaMeta = {}
   }
+  const category = row.category || inferScriptCategory(row.name, row.description)
+  const saga = category === 'Story'
+    ? inferScriptSaga({ name: row.name, skua_meta: skuaMeta })
+    : (skuaMeta.saga || '')
   const base = {
     id: row.id,
     name: row.name,
-    category: row.category || inferScriptCategory(row.name, row.description),
+    category,
+    saga,
     description: row.description,
     source_format: row.source_format,
     command_count: row.command_count,
@@ -54,7 +59,11 @@ router.get('/', (req, res) => {
   const rows = db
     .prepare('SELECT * FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC')
     .all(req.user.id)
-  res.json({ scripts: rows.map((r) => formatScript(r, false)), categories: SCRIPT_CATEGORIES })
+  res.json({
+    scripts: rows.map((r) => formatScript(r, false)),
+    categories: SCRIPT_CATEGORIES,
+    story_sagas: STORY_SAGA_ORDER,
+  })
 })
 
 router.get('/class-routes', (_req, res) => {

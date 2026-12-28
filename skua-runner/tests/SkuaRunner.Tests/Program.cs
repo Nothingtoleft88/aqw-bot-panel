@@ -141,10 +141,12 @@ internal sealed class MockHostBridge : IHostBridge
 
 internal static class Program
 {
-    private static int Main()
+    private static int Main(string[] args)
     {
         string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".."));
-        string scriptsRoot = Path.Combine(repoRoot, "docs", "vibeskua-reference", "Scripts");
+        string scriptsRoot = args.Length > 0 && !string.IsNullOrWhiteSpace(args[0])
+            ? Path.GetFullPath(args[0])
+            : Path.Combine(repoRoot, "docs", "vibeskua-reference", "Scripts");
         if (!Directory.Exists(scriptsRoot))
         {
             Console.Error.WriteLine($"Scripts root missing: {scriptsRoot}");
@@ -159,24 +161,41 @@ internal static class Program
         IncludeResolver resolver = new(scriptsRoot);
         ScriptCompiler compiler = new();
         int failed = 0;
+        var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
+        bool extractOpts = csFiles.Length <= 25;
 
-        foreach (string file in csFiles)
+        // Pre-warm base references & CoreBots syntax tree once on main thread before parallel sweep
+        if (csFiles.Length > 0)
         {
-            ResolvedScript resolved = resolver.ResolveFile(file);
-            CompileResult res = compiler.Compile(resolved, extractOptions: true);
-            string rel = Path.GetRelativePath(scriptsRoot, file);
-            if (!res.Success || string.IsNullOrEmpty(res.MainTypeName))
-            {
-                failed++;
-                Console.Error.WriteLine($"[FAIL] {rel}:");
-                foreach (var err in res.Errors)
-                    Console.Error.WriteLine($"  {err.File}({err.Line},{err.Column}): {err.Id} {err.Message}");
-            }
-            else
-            {
-                Console.WriteLine($"[PASS] {rel} -> {res.MainTypeName} (includes={resolved.Includes.Count}, options={res.Options.Count})");
-            }
+            compiler.Compile(resolver.ResolveFile(csFiles[0]), extractOptions: false);
         }
+
+        int done = 0;
+        Parallel.ForEach(
+            csFiles,
+            new ParallelOptions { MaxDegreeOfParallelism = 4 },
+            file =>
+            {
+                ResolvedScript resolved = resolver.ResolveFile(file);
+                CompileResult res = compiler.Compile(resolved, extractOptions: extractOpts, emitAssembly: csFiles.Length <= 25);
+                string rel = Path.GetRelativePath(scriptsRoot, file);
+                if (!res.Success || string.IsNullOrEmpty(res.MainTypeName) || resolved.Missing.Count > 0)
+                {
+                    Interlocked.Increment(ref failed);
+                    var lines = new List<string> { $"[FAIL] {rel}:" };
+                    foreach (var m in resolved.Missing)
+                        lines.Add($"  MISSING INCLUDE: {m.Directive} ({m.FromFile}:{m.Line})");
+                    foreach (var err in res.Errors.Take(4))
+                        lines.Add($"  {err.File}({err.Line},{err.Column}): {err.Id} {err.Message}");
+                    failures.Add(string.Join(Environment.NewLine, lines));
+                }
+                int n = Interlocked.Increment(ref done);
+                if (n % 50 == 0) Console.WriteLine($"  progress: {n}/{csFiles.Length}");
+            });
+
+        foreach (var line in failures.OrderBy(x => x))
+            Console.Error.WriteLine(line);
+        Console.WriteLine($"Compile sweep summary: {csFiles.Length - failed}/{csFiles.Length} passed, {failed} failed.");
 
         if (failed > 0)
         {

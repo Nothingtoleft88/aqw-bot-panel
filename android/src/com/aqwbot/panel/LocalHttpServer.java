@@ -400,7 +400,8 @@ public final class LocalHttpServer {
                     .put("servers_live", srvs.optBoolean("live"))
                     .put("scripts", listScripts(userId))
                     .put("characters", listCharactersWithClasses(userId))
-                    .put("categories", db.defaultCategories));
+                    .put("categories", db.defaultCategories)
+                    .put("story_sagas", db.defaultStorySagas));
                 return;
             }
             if ("PATCH".equals(m)) {
@@ -975,7 +976,10 @@ public final class LocalHttpServer {
             return;
         }
         if ("GET".equals(m) && "/api/scripts".equals(p)) {
-            sendJson(out, 200, new JSONObject().put("scripts", listScripts(userId)));
+            sendJson(out, 200, new JSONObject()
+                .put("scripts", listScripts(userId))
+                .put("categories", db.defaultCategories)
+                .put("story_sagas", db.defaultStorySagas));
             return;
         }
         if ("POST".equals(m) && ("/api/scripts/validate".equals(p) || "/api/scripts/check".equals(p))) {
@@ -1818,6 +1822,16 @@ public final class LocalHttpServer {
         sendJson(out, 404, new JSONObject().put("ok", false));
     }
 
+    private static String resolveScriptSaga(String category, String name, JSONObject sm) {
+        String saga = sm == null ? "" : sm.optString("saga", "");
+        if (!saga.isEmpty() || !"Story".equalsIgnoreCase(category)) return saga;
+        String nl = name == null ? "" : name.toLowerCase(Locale.US);
+        if (nl.contains("all stories") || nl.contains("13 lords of chaos (full route)")) return "All Stories & Utama";
+        if (nl.contains("chaos lord") || nl.contains("oaklore") || nl.contains("drakath")) return "Lords of Chaos";
+        if (nl.contains("seraphic war")) return "Legion";
+        return "";
+    }
+
     private JSONArray listScripts(long userId) {
         JSONArray out = new JSONArray();
         try (Cursor c = db.getReadableDatabase().rawQuery("SELECT id, name, category, description, source_format, command_count, commands_json, skua_meta_json, updated_at FROM scripts WHERE user_id = ? ORDER BY category ASC, name ASC", new String[]{String.valueOf(userId)})) {
@@ -1825,8 +1839,11 @@ public final class LocalHttpServer {
                 try {
                     JSONObject sm = new JSONObject();
                     try { if (!c.isNull(7) && !c.getString(7).isEmpty()) sm = new JSONObject(c.getString(7)); } catch (Exception ignored) {}
+                    String cat = c.getString(2);
+                    String name = c.getString(1);
                     out.put(new JSONObject()
-                        .put("id", c.getLong(0)).put("name", c.getString(1)).put("category", c.getString(2))
+                        .put("id", c.getLong(0)).put("name", name).put("category", cat)
+                        .put("saga", resolveScriptSaga(cat, name, sm))
                         .put("description", c.getString(3)).put("source_format", c.getString(4))
                         .put("command_count", c.getInt(5)).put("commands", new JSONArray(c.getString(6)))
                         .put("skua_meta", sm)
@@ -1843,7 +1860,10 @@ public final class LocalHttpServer {
                 try {
                     JSONObject sm = new JSONObject();
                     try { if (!c.isNull(8) && !c.getString(8).isEmpty()) sm = new JSONObject(c.getString(8)); } catch (Exception ignored) {}
-                    return new JSONObject().put("id", c.getLong(0)).put("name", c.getString(1)).put("category", c.getString(2))
+                    String cat = c.getString(2);
+                    String name = c.getString(1);
+                    return new JSONObject().put("id", c.getLong(0)).put("name", name).put("category", cat)
+                        .put("saga", resolveScriptSaga(cat, name, sm))
                         .put("description", c.getString(3)).put("source_format", c.getString(4))
                         .put("command_count", c.getInt(5)).put("commands", new JSONArray(c.getString(6)))
                         .put("raw_content", c.getString(7)).put("skua_meta", sm).put("updated_at", c.getString(9));

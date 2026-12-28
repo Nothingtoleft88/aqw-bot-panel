@@ -1,6 +1,6 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { Plus, Upload, Trash2, Save, FileCode, X, Search, ShieldCheck, CheckCircle2, XCircle, ListChecks, Layers, Compass, AlertTriangle } from 'lucide-vue-next'
+import { ref, computed, onMounted, watch } from 'vue'
+import { Plus, Upload, Trash2, Save, FileCode, X, Search, ShieldCheck, CheckCircle2, XCircle, ListChecks, Layers, Compass, AlertTriangle, ChevronDown, ChevronRight } from 'lucide-vue-next'
 import AppShell from '@/components/AppShell.vue'
 import VisualScriptBuilder from '@/components/VisualScriptBuilder.vue'
 import { apiFetch } from '@/lib/api'
@@ -10,7 +10,10 @@ const CATEGORY_ORDER = ['Story', 'Class', 'Reputation', 'Farming', 'Endgame', 'D
 
 const scripts = ref([])
 const categories = ref(CATEGORY_ORDER)
+const storySagas = ref([])
 const activeCategory = ref('Semua')
+const activeSaga = ref('Semua Saga')
+const collapsedSagas = ref({})
 const searchQuery = ref('')
 
 const loading = ref(true)
@@ -31,6 +34,8 @@ const showSkuaLib = ref(false)
 const skuaLibFiles = ref([])
 const loadingSkuaLib = ref(false)
 const skuaLibPath = ref('')
+const skuaLibFolder = ref('Semua Folder')
+const skuaLibSearch = ref('')
 
 // Daily / Weekly Checklist & Queue state
 const showDailies = ref(false)
@@ -78,17 +83,90 @@ const categoryTabs = computed(() => {
   ]
 })
 
+const storySagaTabs = computed(() => {
+  const counts = new Map()
+  let total = 0
+  for (const sc of scripts.value) {
+    if ((sc.category || 'Custom') !== 'Story') continue
+    total += 1
+    const sg = sc.saga || sc.skua_meta?.saga || 'Side Stories & Zone'
+    counts.set(sg, (counts.get(sg) || 0) + 1)
+  }
+  const ordered = storySagas.value.filter((sg) => counts.has(sg))
+  for (const sg of counts.keys()) {
+    if (!ordered.includes(sg)) ordered.push(sg)
+  }
+  return [
+    { name: 'Semua Saga', count: total },
+    ...ordered.map((name) => ({ name, count: counts.get(name) || 0 })),
+  ]
+})
+
+function skuaFolderOf(file) {
+  const rel = String(file?.rel_path || file?.path || '').replace(/^Scripts\//i, '')
+  const parts = rel.split('/').filter(Boolean)
+  if (parts.length <= 1) return 'Root / Core'
+  if (parts[0].toLowerCase() === 'story' && parts.length >= 3) return `Story / ${parts[1]}`
+  if (parts[0].toLowerCase() === 'story') return 'Story / Utama'
+  return parts[0]
+}
+
+const skuaLibFolders = computed(() => {
+  const counts = new Map()
+  for (const f of skuaLibFiles.value) {
+    const folder = skuaFolderOf(f)
+    counts.set(folder, (counts.get(folder) || 0) + 1)
+  }
+  const sorted = Array.from(counts.keys()).sort((a, b) => a.localeCompare(b))
+  return [
+    { name: 'Semua Folder', count: skuaLibFiles.value.length },
+    ...sorted.map((name) => ({ name, count: counts.get(name) || 0 })),
+  ]
+})
+
+const filteredSkuaLibFiles = computed(() => {
+  const q = skuaLibSearch.value.trim().toLowerCase()
+  return skuaLibFiles.value.filter((f) => {
+    const folderOk = skuaLibFolder.value === 'Semua Folder' || skuaFolderOf(f) === skuaLibFolder.value
+    const pathStr = String(f.path || f.rel_path || '').toLowerCase()
+    const matchQ = !q || pathStr.includes(q)
+    return folderOk && matchQ
+  })
+})
+
+watch(activeCategory, (cat) => {
+  if (cat !== 'Story' && cat !== 'Semua') activeSaga.value = 'Semua Saga'
+})
+
+function toggleSagaCollapse(sagaName) {
+  collapsedSagas.value = {
+    ...collapsedSagas.value,
+    [sagaName]: !collapsedSagas.value[sagaName],
+  }
+}
+
+function setAllSagasCollapsed(sagas, collapsed) {
+  const next = { ...collapsedSagas.value }
+  for (const sg of sagas) next[sg.saga] = collapsed
+  collapsedSagas.value = next
+}
+
 const groupedScripts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   const filtered = scripts.value.filter((sc) => {
     const cat = sc.category || 'Custom'
+    const saga = sc.saga || sc.skua_meta?.saga || (cat === 'Story' ? 'Side Stories & Zone' : '')
     const matchCat = activeCategory.value === 'Semua' || cat === activeCategory.value
+    const matchSaga =
+      activeSaga.value === 'Semua Saga' ||
+      (cat === 'Story' && saga === activeSaga.value)
     const matchQ =
       !q ||
       sc.name.toLowerCase().includes(q) ||
       (sc.description || '').toLowerCase().includes(q) ||
-      cat.toLowerCase().includes(q)
-    return matchCat && matchQ
+      cat.toLowerCase().includes(q) ||
+      saga.toLowerCase().includes(q)
+    return matchCat && matchSaga && matchQ
   })
 
   const map = new Map()
@@ -107,10 +185,35 @@ const groupedScripts = computed(() => {
       if (ib !== -1) return 1
       return a.localeCompare(b)
     })
-    .map(([category, list]) => ({
-      category,
-      scripts: list.sort((a, b) => a.name.localeCompare(b.name)),
-    }))
+    .map(([category, list]) => {
+      const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name))
+      if (category !== 'Story') return { category, scripts: sorted, sagaGroups: null }
+      const bySaga = new Map()
+      for (const sc of sorted) {
+        const sg = sc.saga || sc.skua_meta?.saga || 'Side Stories & Zone'
+        if (!bySaga.has(sg)) bySaga.set(sg, [])
+        bySaga.get(sg).push(sc)
+      }
+      const sagaGroups = Array.from(bySaga.entries())
+        .sort(([a], [b]) => {
+          const ia = storySagas.value.indexOf(a)
+          const ib = storySagas.value.indexOf(b)
+          if (ia !== -1 && ib !== -1) return ia - ib
+          if (ia !== -1) return -1
+          if (ib !== -1) return 1
+          return a.localeCompare(b)
+        })
+        .map(([saga, items]) => ({
+          saga,
+          scripts: items.sort((a, b) => {
+            const pa = a.skua_meta?.rel_path || ''
+            const pb = b.skua_meta?.rel_path || ''
+            if (pa && pb && pa !== pb) return pa.localeCompare(pb)
+            return a.name.localeCompare(b.name)
+          }),
+        }))
+      return { category, scripts: sorted, sagaGroups }
+    })
 })
 
 function badgeClass(cat) {
@@ -152,6 +255,9 @@ async function loadScripts() {
     }
     if (Array.isArray(res.categories) && res.categories.length > 0) {
       categories.value = res.categories
+    }
+    if (Array.isArray(res.story_sagas) && res.story_sagas.length > 0) {
+      storySagas.value = res.story_sagas
     }
   } catch (err) {
     error.value = err.message
@@ -304,9 +410,10 @@ async function importFromSkuaLib(fileEntry) {
       method: 'POST',
       body: JSON.stringify({ path: fileEntry.rel_path }),
     })
+    const relLower = String(fileEntry.rel_path || '').toLowerCase()
     editing.value = { id: null }
     formName.value = res.name
-    formCategory.value = fileEntry.rel_path.toLowerCase().includes('legion') ? 'Class' : 'Custom'
+    formCategory.value = relLower.includes('story') ? 'Story' : (relLower.includes('legion') ? 'Class' : 'Custom')
     formDesc.value = `Skua C# (${fileEntry.path})`
     formContent.value = res.content
     formSourceFormat.value = 'skua-cs'
@@ -534,17 +641,30 @@ async function createDailyQueueScript() {
           </button>
         </div>
         <p v-if="loadingSkuaLib" class="text-xs text-[#b8aa97]">Memuat daftar file .cs...</p>
-        <div v-else class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 max-h-64 overflow-auto pr-1">
-          <div v-for="f in skuaLibFiles" :key="f.path" class="flex items-center justify-between gap-2 rounded border border-[#5d4c32]/70 bg-black/40 p-2 text-xs">
-            <div class="min-w-0">
-              <div class="font-mono text-[#f1eadb] truncate">{{ f.path }}</div>
-              <div class="text-[10px] text-[#b8aa97]">{{ Math.max(1, Math.round((f.size || 0) / 1024)) }} KB</div>
+        <div v-else class="space-y-2.5">
+          <div class="flex flex-col sm:flex-row gap-2">
+            <select v-model="skuaLibFolder" class="field-input py-1.5 text-xs sm:w-56">
+              <option v-for="fld in skuaLibFolders" :key="fld.name" :value="fld.name">
+                {{ fld.name }} ({{ fld.count }})
+              </option>
+            </select>
+            <div class="relative flex-1">
+              <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#b8aa97] pointer-events-none" />
+              <input v-model="skuaLibSearch" type="text" class="field-input pl-8 py-1.5 text-xs" placeholder="Cari file .cs di Library..." />
             </div>
-            <div class="flex items-center gap-1 shrink-0">
-              <button type="button" class="btn-outline px-2 py-1 text-[10px]" @click="importFromSkuaLib(f)">Pakai</button>
-              <button type="button" class="text-red-400 hover:text-red-300 px-1" title="Hapus file" @click="deleteFromSkuaLib(f)">
-                <Trash2 class="h-3.5 w-3.5" />
-              </button>
+          </div>
+          <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 max-h-64 overflow-auto pr-1">
+            <div v-for="f in filteredSkuaLibFiles" :key="f.path" class="flex items-center justify-between gap-2 rounded border border-[#5d4c32]/70 bg-black/40 p-2 text-xs">
+              <div class="min-w-0">
+                <div class="font-mono text-[#f1eadb] truncate">{{ f.path }}</div>
+                <div class="text-[10px] text-[#b8aa97]">{{ Math.max(1, Math.round((f.size || 0) / 1024)) }} KB</div>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" class="btn-outline px-2 py-1 text-[10px]" @click="importFromSkuaLib(f)">Pakai</button>
+                <button type="button" class="text-red-400 hover:text-red-300 px-1" title="Hapus file" @click="deleteFromSkuaLib(f)">
+                  <Trash2 class="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -762,6 +882,34 @@ async function createDailyQueueScript() {
         </div>
       </div>
 
+      <!-- Story Saga Sub-filter -->
+      <div v-if="(activeCategory === 'Story' || activeCategory === 'Semua') && storySagaTabs.length > 2" class="panel p-3 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-sky-300">Filter Saga Story ({{ storySagaTabs.length - 1 }} Saga)</span>
+          <div v-if="activeSaga !== 'Semua Saga'" class="flex items-center gap-2">
+            <button type="button" class="text-[11px] text-[#f9db85] hover:underline cursor-pointer" @click="activeSaga = 'Semua Saga'">
+              Reset Saga
+            </button>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-1.5 max-h-28 overflow-auto">
+          <button
+            v-for="sg in storySagaTabs"
+            :key="sg.name"
+            type="button"
+            class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer"
+            :class="
+              activeSaga === sg.name
+                ? 'border-sky-400 bg-sky-400 text-[#0c1620] font-semibold'
+                : 'border-[#5d4c32]/70 bg-[#130f0c] text-[#b8aa97] hover:text-[#f1eadb]'
+            "
+            @click="activeSaga = sg.name; if (activeCategory === 'Semua' && sg.name !== 'Semua Saga') activeCategory = 'Story'"
+          >
+            {{ sg.name }} ({{ sg.count }})
+          </button>
+        </div>
+      </div>
+
       <p v-if="error" class="rounded border border-red-700/70 bg-red-950/60 px-3 py-2 text-xs text-red-200">
         {{ error }}
       </p>
@@ -781,45 +929,114 @@ async function createDailyQueueScript() {
               <h2 class="font-display text-xs font-bold uppercase tracking-wider text-[#f9db85]">
                 {{ group.category }}
               </h2>
-              <span class="text-[11px] text-[#b8aa97]">{{ group.scripts.length }} script</span>
-            </div>
-
-            <div
-              v-for="sc in group.scripts"
-              :key="sc.id"
-              class="panel p-3.5 cursor-pointer transition-colors"
-              :class="editing?.id === sc.id ? 'border-[#e6b333]' : 'hover:border-[#e6b333]/70'"
-              @click="selectScript(sc)"
-            >
-              <div class="flex items-start justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5">
-                    <FileCode class="h-4 w-4 text-[#e6b333] shrink-0" />
-                    <h3 class="font-semibold text-sm text-[#f1eadb] truncate">{{ sc.name }}</h3>
-                  </div>
-                  <p v-if="sc.description" class="mt-0.5 text-xs text-[#b8aa97] line-clamp-2">
-                    {{ sc.description }}
-                  </p>
-                  <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#b8aa97]">
-                    <span class="rounded border px-1.5 py-0.5 font-semibold" :class="badgeClass(sc.category)">
-                      {{ sc.category }}
-                    </span>
-                    <span class="rounded border border-[#5d4c32] bg-black/40 px-1.5 py-0.5 text-[#f9db85]">
-                      {{ sc.source_format }}
-                    </span>
-                    <span>{{ sc.command_count }} step</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  class="text-[#b8aa97] hover:text-red-300 p-1 cursor-pointer"
-                  title="Hapus"
-                  @click.stop="deleteScript(sc)"
-                >
-                  <Trash2 class="h-4 w-4" />
-                </button>
+              <div class="flex items-center gap-2">
+                <template v-if="group.sagaGroups && group.sagaGroups.length > 1">
+                  <button type="button" class="text-[11px] text-sky-300 hover:underline cursor-pointer" @click="setAllSagasCollapsed(group.sagaGroups, false)">Buka</button>
+                  <button type="button" class="text-[11px] text-[#b8aa97] hover:underline cursor-pointer" @click="setAllSagasCollapsed(group.sagaGroups, true)">Tutup</button>
+                </template>
+                <span class="text-[11px] text-[#b8aa97]">{{ group.scripts.length }} script</span>
               </div>
             </div>
+
+            <template v-if="group.sagaGroups">
+              <div v-for="sg in group.sagaGroups" :key="sg.saga" class="space-y-1.5 rounded border border-sky-900/40 bg-black/20 p-2">
+                <button
+                  type="button"
+                  class="flex w-full items-center justify-between text-left px-1 py-0.5 cursor-pointer"
+                  @click="toggleSagaCollapse(sg.saga)"
+                >
+                  <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300">
+                    <ChevronRight v-if="collapsedSagas[sg.saga]" class="h-3.5 w-3.5" />
+                    <ChevronDown v-else class="h-3.5 w-3.5" />
+                    <span>{{ sg.saga }}</span>
+                  </span>
+                  <span class="text-[11px] text-[#b8aa97]">{{ sg.scripts.length }} script</span>
+                </button>
+                <div v-if="!collapsedSagas[sg.saga]" class="space-y-1.5 pt-1">
+                  <div
+                    v-for="sc in sg.scripts"
+                    :key="sc.id"
+                    class="panel p-3 cursor-pointer transition-colors"
+                    :class="editing?.id === sc.id ? 'border-[#e6b333]' : 'hover:border-[#e6b333]/70'"
+                    @click="selectScript(sc)"
+                  >
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-1.5">
+                          <FileCode class="h-4 w-4 text-[#e6b333] shrink-0" />
+                          <h3 class="font-semibold text-sm text-[#f1eadb] truncate">{{ sc.name }}</h3>
+                        </div>
+                        <p v-if="sc.description" class="mt-0.5 text-xs text-[#b8aa97] line-clamp-2">
+                          {{ sc.description }}
+                        </p>
+                        <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#b8aa97]">
+                          <span class="rounded border px-1.5 py-0.5 font-semibold" :class="badgeClass(sc.category)">
+                            {{ sg.saga }}
+                          </span>
+                          <span
+                            class="rounded border px-1.5 py-0.5"
+                            :class="sc.source_format === 'skua-cs' ? 'border-emerald-600/60 bg-emerald-950/60 text-emerald-300 font-semibold' : 'border-[#5d4c32] bg-black/40 text-[#f9db85]'"
+                          >
+                            {{ sc.source_format === 'skua-cs' ? 'SKUA .CS' : sc.source_format }}
+                          </span>
+                          <span v-if="sc.source_format !== 'skua-cs'">{{ sc.command_count }} step</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        class="text-[#b8aa97] hover:text-red-300 p-1 cursor-pointer"
+                        title="Hapus"
+                        @click.stop="deleteScript(sc)"
+                      >
+                        <Trash2 class="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <template v-else>
+              <div
+                v-for="sc in group.scripts"
+                :key="sc.id"
+                class="panel p-3.5 cursor-pointer transition-colors"
+                :class="editing?.id === sc.id ? 'border-[#e6b333]' : 'hover:border-[#e6b333]/70'"
+                @click="selectScript(sc)"
+              >
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <FileCode class="h-4 w-4 text-[#e6b333] shrink-0" />
+                      <h3 class="font-semibold text-sm text-[#f1eadb] truncate">{{ sc.name }}</h3>
+                    </div>
+                    <p v-if="sc.description" class="mt-0.5 text-xs text-[#b8aa97] line-clamp-2">
+                      {{ sc.description }}
+                    </p>
+                    <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#b8aa97]">
+                      <span class="rounded border px-1.5 py-0.5 font-semibold" :class="badgeClass(sc.category)">
+                        {{ sc.category }}
+                      </span>
+                      <span
+                        class="rounded border px-1.5 py-0.5"
+                        :class="sc.source_format === 'skua-cs' ? 'border-emerald-600/60 bg-emerald-950/60 text-emerald-300 font-semibold' : 'border-[#5d4c32] bg-black/40 text-[#f9db85]'"
+                      >
+                        {{ sc.source_format === 'skua-cs' ? 'SKUA .CS' : sc.source_format }}
+                      </span>
+                      <span>{{ sc.command_count }} step</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="text-[#b8aa97] hover:text-red-300 p-1 cursor-pointer"
+                    title="Hapus"
+                    @click.stop="deleteScript(sc)"
+                  >
+                    <Trash2 class="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </template>
           </section>
         </div>
 

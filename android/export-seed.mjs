@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { STARTER_SCRIPTS, parseGbot, inferScriptCategory } from '../server/gbot.js'
+import { getAllStarterScripts, resolveStarterScriptRecord, STORY_SAGA_ORDER } from '../server/gbot.js'
 import { SERVERS } from '../server/data/servers.js'
 import { buildInitialReputation } from '../server/data/factions.js'
 import { INVENTORY_CATEGORIES } from '../server/data/items.js'
@@ -24,20 +24,10 @@ fs.cpSync(distDir, wwwDir, { recursive: true })
 
 fs.mkdirSync(seedDir, { recursive: true })
 
-const scripts = STARTER_SCRIPTS.map((s) => {
-  const parsed = parseGbot(s.raw_content)
-  return {
-    name: s.name,
-    category: s.category || inferScriptCategory(s.name, s.description),
-    description: s.description || '',
-    source_format: parsed.meta.format,
-    raw_content: s.raw_content,
-    commands: parsed.commands,
-    command_count: parsed.commands.length,
-  }
-})
+const scripts = getAllStarterScripts().map(resolveStarterScriptRecord)
 
 fs.writeFileSync(path.join(seedDir, 'scripts.json'), JSON.stringify(scripts))
+fs.writeFileSync(path.join(seedDir, 'story-sagas.json'), JSON.stringify(STORY_SAGA_ORDER))
 fs.writeFileSync(path.join(seedDir, 'servers.json'), JSON.stringify(SERVERS))
 fs.writeFileSync(path.join(seedDir, 'factions.json'), JSON.stringify(buildInitialReputation()))
 fs.writeFileSync(path.join(seedDir, 'categories.json'), JSON.stringify(INVENTORY_CATEGORIES))

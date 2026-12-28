@@ -62,6 +62,8 @@ let sseSource = null
 // Start form state
 const scriptMode = ref('saved') // 'saved' | 'file'
 const scriptCategory = ref('Semua')
+const scriptSaga = ref('Semua Saga')
+const storySagas = ref([])
 const scriptSearch = ref('')
 const formServer = ref('')
 const formScriptId = ref(null)
@@ -192,13 +194,38 @@ const scriptCategories = computed(() => {
   return ['Semua', ...present]
 })
 
+const availableStorySagas = computed(() => {
+  const counts = new Map()
+  for (const s of scripts.value) {
+    if ((s.category || 'Custom') !== 'Story') continue
+    const sg = s.saga || s.skua_meta?.saga || 'Side Stories & Zone'
+    counts.set(sg, (counts.get(sg) || 0) + 1)
+  }
+  const ordered = storySagas.value.filter((sg) => counts.has(sg))
+  for (const sg of counts.keys()) {
+    if (!ordered.includes(sg)) ordered.push(sg)
+  }
+  return ordered.map((name) => ({ name, count: counts.get(name) || 0 }))
+})
+
+watch(scriptCategory, (cat) => {
+  if (cat !== 'Story') scriptSaga.value = 'Semua Saga'
+})
+
 const filteredScripts = computed(() => {
   const q = scriptSearch.value.trim().toLowerCase()
   return scripts.value.filter((s) => {
     const cat = s.category || 'Custom'
+    const saga = s.saga || s.skua_meta?.saga || ''
     const matchCat = scriptCategory.value === 'Semua' || cat === scriptCategory.value
-    const matchQ = !q || s.name.toLowerCase().includes(q) || cat.toLowerCase().includes(q)
-    return matchCat && matchQ
+    const matchSaga = scriptCategory.value !== 'Story' || scriptSaga.value === 'Semua Saga' || saga === scriptSaga.value
+    const matchQ =
+      !q ||
+      s.name.toLowerCase().includes(q) ||
+      cat.toLowerCase().includes(q) ||
+      saga.toLowerCase().includes(q) ||
+      (s.description || '').toLowerCase().includes(q)
+    return matchCat && matchSaga && matchQ
   })
 })
 
@@ -1026,6 +1053,7 @@ async function loadInitial(scope) {
     showBot(res.bot)
     servers.value = res.servers || []
     scripts.value = res.scripts || []
+    storySagas.value = Array.isArray(res.story_sagas) ? res.story_sagas : []
     characters.value = res.characters || []
     classRoutes.value = routesRes.routes || []
     syncFormFromBot(res.bot)
@@ -1637,6 +1665,15 @@ onBeforeUnmount(closePage)
                 </button>
               </div>
 
+              <div v-if="scriptCategory === 'Story' && availableStorySagas.length > 0" class="flex items-center gap-2">
+                <select v-model="scriptSaga" class="field-input py-1.5 text-xs">
+                  <option value="Semua Saga">Semua Saga Story ({{ scripts.filter((x) => x.category === 'Story').length }})</option>
+                  <option v-for="sg in availableStorySagas" :key="sg.name" :value="sg.name">
+                    {{ sg.name }} ({{ sg.count }})
+                  </option>
+                </select>
+              </div>
+
               <div class="relative">
                 <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#b8aa97] pointer-events-none" />
                 <input
@@ -1671,12 +1708,18 @@ onBeforeUnmount(closePage)
                 >
                   <span class="min-w-0 flex items-center gap-2 truncate">
                     <span class="shrink-0 rounded border border-[#5d4c32] bg-black/40 px-1.5 py-0.5 text-[10px] text-[#b8aa97]">
-                      {{ sc.category || 'Custom' }}
+                      {{ sc.saga || sc.category || 'Custom' }}
+                    </span>
+                    <span
+                      v-if="sc.source_format === 'skua-cs'"
+                      class="shrink-0 rounded border border-emerald-600/60 bg-emerald-950/60 px-1 py-0.5 text-[9px] font-semibold text-emerald-300"
+                    >
+                      .CS
                     </span>
                     <span class="font-medium truncate">{{ sc.name }}</span>
                   </span>
                   <span class="shrink-0 inline-flex items-center gap-1.5 text-[11px] text-[#b8aa97]">
-                    <span>{{ sc.command_count }} command</span>
+                    <span>{{ sc.source_format === 'skua-cs' ? 'Skua C#' : `${sc.command_count} command` }}</span>
                     <Check v-if="formScriptId === sc.id" class="h-3.5 w-3.5 text-[#e6b333]" />
                   </span>
                 </button>

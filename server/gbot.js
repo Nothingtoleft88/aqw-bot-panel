@@ -1,4 +1,7 @@
 import { REPUTATION_SCRIPTS } from './data/reputation-scripts.js'
+import { inferScriptSaga, SKUA_STORY_SCRIPTS, STORY_SAGA_ORDER } from './data/skua-story-catalog.js'
+
+export { inferScriptSaga, STORY_SAGA_ORDER }
 
 const CONDITIONS = new Set(['if_item', 'if_qty', 'if_bank', 'if_rep', 'if_faction', 'if_class', 'if_map', 'if_gold', 'if_quest', 'if_level'])
 const SCOPES = new Set(['available', 'total', 'inv', 'inventory', 'temp', 'bank'])
@@ -1922,6 +1925,43 @@ export const STARTER_SCRIPTS = [
   // === REPUTATION (41 Factions + Master Route) ===
   ...REPUTATION_SCRIPTS,
 ]
+
+export function getAllStarterScripts() {
+  return [...STARTER_SCRIPTS, ...SKUA_STORY_SCRIPTS]
+}
+
+export function resolveStarterScriptRecord(s) {
+  const cat = s.category || inferScriptCategory(s.name, s.description)
+  if (s.source_format === 'skua-cs') {
+    const saga = s.saga || s.skua_meta?.saga || inferScriptSaga(s)
+    const skuaMeta = { ...(s.skua_meta || {}), ...(saga ? { saga } : {}) }
+    return {
+      name: s.name,
+      category: cat,
+      description: s.description || '',
+      source_format: 'skua-cs',
+      raw_content: s.raw_content,
+      commands: Array.isArray(s.commands) ? s.commands : [],
+      command_count: Number.isInteger(s.command_count) ? s.command_count : 1,
+      skua_meta: skuaMeta,
+      saga,
+    }
+  }
+  const parsed = parseGbot(s.raw_content)
+  const saga = cat === 'Story' ? inferScriptSaga(s) : ''
+  const skuaMeta = saga ? { saga } : {}
+  return {
+    name: s.name,
+    category: cat,
+    description: s.description || '',
+    source_format: parsed.meta.format,
+    raw_content: s.raw_content,
+    commands: parsed.commands,
+    command_count: parsed.commands.length,
+    skua_meta: skuaMeta,
+    saga,
+  }
+}
 
 const MAP_ACCESS_HINTS = {
   seraphicwardage: 'Butuh menyelesaikan story Seraphic War (#6245).',

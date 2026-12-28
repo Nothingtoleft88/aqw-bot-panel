@@ -105,7 +105,7 @@ public sealed class ScriptCompiler
     private static readonly Lazy<ImmutableArray<MetadataReference>> BaseReferences = new(LoadBaseReferences);
     private static readonly ConcurrentDictionary<string, (string Text, SyntaxTree Tree)> TreeCache = new(StringComparer.Ordinal);
 
-    public CompileResult Compile(ResolvedScript resolved, bool extractOptions = true)
+    public CompileResult Compile(ResolvedScript resolved, bool extractOptions = true, bool emitAssembly = true)
     {
         List<ScriptDiagnostic> diagnostics = new();
         foreach (MissingInclude miss in resolved.Missing)
@@ -138,6 +138,17 @@ public sealed class ScriptCompiler
             refs,
             CompilationOptions);
 
+        string? mainType = FindMainTypeName(compilation, mainTree);
+        if (!emitAssembly)
+        {
+            var found = compilation.GetDiagnostics();
+            diagnostics.AddRange(found
+                .Where(d => d.Severity == DiagnosticSeverity.Error || (d.Severity == DiagnosticSeverity.Warning && d.WarningLevel <= 1))
+                .Select(MapDiag));
+            bool okDiag = !found.Any(d => d.Severity == DiagnosticSeverity.Error);
+            return new CompileResult(okDiag, null, mainType, diagnostics, Array.Empty<ScriptOptionDescriptor>(), false, resolved);
+        }
+
         using MemoryStream ms = new();
         EmitResult emitResult = compilation.Emit(ms, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded));
         diagnostics.AddRange(emitResult.Diagnostics
@@ -148,7 +159,6 @@ public sealed class ScriptCompiler
             return new CompileResult(false, null, null, diagnostics, Array.Empty<ScriptOptionDescriptor>(), false, resolved);
 
         byte[] bytes = ms.ToArray();
-        string? mainType = FindMainTypeName(compilation, mainTree);
         List<ScriptOptionDescriptor> options = new();
         bool dontPreconfigure = false;
 
@@ -241,7 +251,7 @@ public sealed class ScriptCompiler
         SyntaxTree tree = CSharpSyntaxTree.ParseText(SourceText.From(source.Text, Encoding.UTF8), ParseOptions, source.Path);
         if (!source.IsMain)
         {
-            if (TreeCache.Count > 256) TreeCache.Clear();
+            if (TreeCache.Count > 2048) TreeCache.Clear();
             TreeCache[source.Path] = (source.Text, tree);
         }
         return tree;
