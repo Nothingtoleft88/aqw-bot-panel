@@ -5,7 +5,7 @@ tags: story, quest, fire-island, lavarun
 */
 //cs_include Scripts/CoreBots.cs
 //cs_include Scripts/CoreStory.cs
-//cs_include Scripts/Story/FireIsland/CoreFireIsland.cs
+//cs_include Scripts/Story/Fireisland/CoreFireisland.cs
 
 using Akiwek.Core.Interfaces;
 

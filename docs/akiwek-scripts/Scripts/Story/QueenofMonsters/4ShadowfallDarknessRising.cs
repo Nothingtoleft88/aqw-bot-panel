@@ -6,7 +6,7 @@ tags: story, quest, queen-monsters, shadowfall-darkness-rising
 //cs_include Scripts/CoreBots.cs
 //cs_include Scripts/CoreStory.cs
 //cs_include Scripts/CoreFarms.cs
-//cs_include Scripts/Story/QueenofMonsters/CoreQoM.cs
+//cs_include Scripts/Story/QueenofMonsters/CoreQOM.cs
 
 using Akiwek.Core.Interfaces;
 

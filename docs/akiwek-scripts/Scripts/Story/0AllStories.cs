@@ -25,7 +25,7 @@ tags: story, quest, complete, all
 
 //cs_include Scripts/Story/ElegyofMadness(Darkon)/CoreAstravia.cs
 
-//cs_include Scripts/Story/FireIsland/CoreFireIsland.cs
+//cs_include Scripts/Story/Fireisland/CoreFireisland.cs
 //cs_include Scripts/Seasonal/Friday13th/Story/CoreFriday13th.cs
 
 //cs_include Scripts/Story/Hollowborn/CoreHollowbornStory.cs
@@ -68,7 +68,7 @@ tags: story, quest, complete, all
 //cs_include Scripts/Story/Nation/VoidRefuge.cs
 //cs_include Scripts/Story/Nation/VoidChasm.cs
 
-//cs_include Scripts/Story/QueenofMonsters/CoreQoM.cs
+//cs_include Scripts/Story/QueenofMonsters/CoreQOM.cs
 //cs_include Scripts/Story/QueenofMonsters/Extra/BrightOak.cs
 //cs_include Scripts/Story/QueenofMonsters/Extra/CelestialArena.cs
 //cs_include Scripts/Story/QueenofMonsters/Extra/CelestialPast.cs

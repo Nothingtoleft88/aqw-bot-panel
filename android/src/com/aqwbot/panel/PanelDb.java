@@ -251,10 +251,16 @@ public final class PanelDb extends SQLiteOpenHelper {
         }
     }
 
+    private static final int BUNDLED_SCRIPTS_REV = 2;
+
     public java.io.File getAkiwekScriptsDir() {
         java.io.File dir = new java.io.File(appCtx.getFilesDir(), "akiwek-scripts");
         if (!dir.exists()) dir.mkdirs();
-        copyAssetTree("akiwek/Scripts", dir);
+        SharedPreferences prefs = appCtx.getSharedPreferences(BOOTSTRAP_PREFS, Context.MODE_PRIVATE);
+        int syncedRev = prefs.getInt("bundled_scripts_rev", 0);
+        boolean refresh = syncedRev < BUNDLED_SCRIPTS_REV;
+        copyAssetTree("akiwek/Scripts", dir, refresh);
+        if (refresh) prefs.edit().putInt("bundled_scripts_rev", BUNDLED_SCRIPTS_REV).apply();
         return dir;
     }
 
@@ -264,7 +270,7 @@ public final class PanelDb extends SQLiteOpenHelper {
         return dir;
     }
 
-    private void copyAssetTree(String assetPath, java.io.File targetDir) {
+    private void copyAssetTree(String assetPath, java.io.File targetDir, boolean overwrite) {
         try {
             String[] children = appCtx.getAssets().list(assetPath);
             if (children == null || children.length == 0) return;
@@ -274,8 +280,8 @@ public final class PanelDb extends SQLiteOpenHelper {
                 String[] sub = appCtx.getAssets().list(childAsset);
                 if (sub != null && sub.length > 0) {
                     if (!dest.exists()) dest.mkdirs();
-                    copyAssetTree(childAsset, dest);
-                } else if (!dest.exists()) {
+                    copyAssetTree(childAsset, dest, overwrite);
+                } else if (overwrite || !dest.exists()) {
                     try (InputStream is = appCtx.getAssets().open(childAsset);
                          java.io.FileOutputStream fos = new java.io.FileOutputStream(dest)) {
                         byte[] buf = new byte[8192];

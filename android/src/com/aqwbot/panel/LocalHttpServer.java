@@ -266,7 +266,8 @@ public final class LocalHttpServer {
         }
         if ("GET".equals(m) && "/api/auth/config".equals(p)) {
             JSONObject config = new JSONObject().put("allow_register", false).put("engine_mode", "live")
-                .put("quest_verifier", true).put("android_updater", true);
+                .put("quest_verifier", true).put("android_updater", true)
+                .put("app_update", ApkUpdater.getStatusSnapshot());
             if (db.bootstrapUserId() > 0 && isNativeLogin(req)) {
                 config.put("demo_hint", new JSONObject().put("username", "operator").put("password", PanelDb.INITIAL_PIN));
             }

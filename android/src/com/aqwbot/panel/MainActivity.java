@@ -83,9 +83,12 @@ public final class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if (request.isForMainFrame() && "aqw-panel://updates".equals(uri.toString())
-                        && view.getUrl() != null && (view.getUrl().startsWith(PANEL_URL + "settings/profile")
-                        || view.getUrl().startsWith(PANEL_URL + "login"))) {
+                boolean isLocalPanel = view.getUrl() != null && view.getUrl().startsWith(PANEL_URL);
+                if (request.isForMainFrame() && "aqw-panel://update-now".equals(uri.toString()) && isLocalPanel) {
+                    updater.startUpdateNow();
+                    return true;
+                }
+                if (request.isForMainFrame() && "aqw-panel://updates".equals(uri.toString()) && isLocalPanel) {
                     updater.checkNow();
                     return true;
                 }
@@ -138,6 +141,18 @@ public final class MainActivity extends Activity {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         }
         startEngine();
+        if (getIntent() != null && ApkUpdater.ACTION_OPEN_UPDATE.equals(getIntent().getAction())) {
+            main.postDelayed(() -> updater.startUpdateNow(), 400);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && ApkUpdater.ACTION_OPEN_UPDATE.equals(intent.getAction())) {
+            updater.startUpdateNow();
+        }
     }
 
     @Override

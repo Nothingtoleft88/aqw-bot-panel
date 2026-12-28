@@ -21,12 +21,28 @@ public sealed class IncludeResolver
 {
     private readonly string _scriptsRoot;
     private readonly Dictionary<string, string> _virtualFiles;
+    private readonly Dictionary<string, string> _diskFiles;
 
     public IncludeResolver(string scriptsRoot, IReadOnlyDictionary<string, string>? virtualFiles = null)
     {
         Directory.CreateDirectory(scriptsRoot);
         _scriptsRoot = NormalizePath(Path.GetFullPath(scriptsRoot));
         _virtualFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        _diskFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            string rootPrefix = _scriptsRoot.TrimEnd('/') + "/";
+            foreach (string file in Directory.EnumerateFiles(_scriptsRoot, "*.cs", SearchOption.AllDirectories))
+            {
+                string norm = NormalizePath(Path.GetFullPath(file));
+                if (norm.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    string rel = norm.Substring(rootPrefix.Length);
+                    _diskFiles.TryAdd(rel, norm);
+                }
+            }
+        }
+        catch { }
         if (virtualFiles != null)
         {
             foreach (var kv in virtualFiles)
@@ -136,15 +152,28 @@ public sealed class IncludeResolver
         if (IsUnder(candidate, _scriptsRoot) && File.Exists(candidate))
             return (rel, candidate, File.ReadAllText(candidate, Encoding.UTF8), false);
 
+        // Case-insensitive lookup for case-sensitive filesystems (Android ext4/f2fs, Linux)
+        if (_diskFiles.TryGetValue(rel, out string? indexedFull) && File.Exists(indexedFull))
+        {
+            string canonicalRel = indexedFull.Substring(_scriptsRoot.TrimEnd('/').Length + 1);
+            return (canonicalRel, indexedFull, File.ReadAllText(indexedFull, Encoding.UTF8), false);
+        }
+
         // Fallback: relative to caller directory if caller sits under _scriptsRoot (still strictly jailed inside _scriptsRoot)
         string? callerDir = Path.GetDirectoryName(NormalizePath(Path.GetFullPath(callerPath)));
         if (!string.IsNullOrEmpty(callerDir) && IsUnder(callerDir + "/", _scriptsRoot))
         {
             string localCand = NormalizePath(Path.GetFullPath(Path.Combine(callerDir, argument.Replace('\\', Path.DirectorySeparatorChar))));
-            if (IsUnder(localCand, _scriptsRoot) && File.Exists(localCand))
+            if (IsUnder(localCand, _scriptsRoot))
             {
                 string localRel = localCand.Substring(_scriptsRoot.TrimEnd('/').Length + 1);
-                return (localRel, localCand, File.ReadAllText(localCand, Encoding.UTF8), false);
+                if (File.Exists(localCand))
+                    return (localRel, localCand, File.ReadAllText(localCand, Encoding.UTF8), false);
+                if (_diskFiles.TryGetValue(localRel, out string? localIndexed) && File.Exists(localIndexed))
+                {
+                    string canonicalLocalRel = localIndexed.Substring(_scriptsRoot.TrimEnd('/').Length + 1);
+                    return (canonicalLocalRel, localIndexed, File.ReadAllText(localIndexed, Encoding.UTF8), false);
+                }
             }
         }
 

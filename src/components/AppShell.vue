@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronDown, LogOut, User, Bot, ScrollText, Clock, X } from 'lucide-vue-next'
+import { ChevronDown, LogOut, User, Bot, ScrollText, Clock, X, Download } from 'lucide-vue-next'
 import { currentUser } from '@/router'
 import { apiFetch } from '@/lib/api'
 import { toasts, dismissToast } from '@/lib/toast'
@@ -16,6 +16,19 @@ const route = useRoute()
 const router = useRouter()
 const menuOpen = ref(false)
 const menuRef = ref(null)
+const appUpdate = ref(null)
+let updatePollTimer = null
+
+async function pollAppUpdateStatus() {
+  try {
+    const cfg = await apiFetch('/api/auth/config')
+    if (cfg?.android_updater && cfg?.app_update) {
+      appUpdate.value = cfg.app_update
+    }
+  } catch {
+    // ignore transient poll errors
+  }
+}
 
 const initials = computed(() => {
   const raw = currentUser.value?.name || currentUser.value?.username || 'OP'
@@ -39,8 +52,15 @@ function onClickOutside(e) {
   }
 }
 
-onMounted(() => document.addEventListener('click', onClickOutside))
-onBeforeUnmount(() => document.removeEventListener('click', onClickOutside))
+onMounted(() => {
+  document.addEventListener('click', onClickOutside)
+  void pollAppUpdateStatus()
+  updatePollTimer = setInterval(pollAppUpdateStatus, 6000)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onClickOutside)
+  if (updatePollTimer) clearInterval(updatePollTimer)
+})
 
 async function logout() {
   menuOpen.value = false
@@ -141,6 +161,41 @@ function isActive(prefix) {
         </div>
       </nav>
     </header>
+
+    <!-- In-app APK update notification banner (Android) -->
+    <div
+      v-if="appUpdate?.available || appUpdate?.downloading"
+      class="border-b border-[#e6b333]/60 bg-gradient-to-r from-[#241b12] via-[#2c2115] to-[#241b12] px-3 py-2 text-xs"
+    >
+      <div class="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="relative flex h-2.5 w-2.5 shrink-0">
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#e6b333] opacity-75" />
+            <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#e6b333]" />
+          </span>
+          <span v-if="appUpdate.downloading" class="font-medium text-[#f9db85] truncate">
+            Mengunduh APK v{{ appUpdate.version_name }} ({{ appUpdate.progress || 0 }}%)...
+          </span>
+          <span v-else class="font-medium text-[#f9db85] truncate">
+            Update APK <strong>v{{ appUpdate.version_name }}</strong> tersedia
+          </span>
+        </div>
+        <a
+          href="aqw-panel://update-now"
+          class="inline-flex items-center gap-1.5 rounded bg-[#e6b333] px-3 py-1 text-[11px] font-bold text-[#1c120c] hover:bg-[#f9db85] transition-colors shrink-0"
+        >
+          <Download class="h-3.5 w-3.5" />
+          <span>{{ appUpdate.downloading ? 'Lihat Progress' : 'Update Sekarang' }}</span>
+        </a>
+      </div>
+      <div v-if="appUpdate.downloading" class="mx-auto mt-1.5 h-1.5 w-full max-w-6xl overflow-hidden rounded-full bg-[#3a2d20]">
+        <div
+          class="h-full rounded-full bg-[#e6b333] transition-all duration-300"
+          :class="(appUpdate.progress || 0) <= 0 ? 'w-1/3 animate-pulse' : ''"
+          :style="(appUpdate.progress || 0) > 0 ? { width: `${Math.min(100, appUpdate.progress)}%` } : {}"
+        />
+      </div>
+    </div>
 
     <section class="relative h-24 sm:h-36 w-full overflow-hidden border-b border-[#82622b]/70 select-none">
       <img

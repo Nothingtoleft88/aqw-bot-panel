@@ -203,6 +203,29 @@ internal static class Program
             return 1;
         }
 
+        // Also test case-mismatched //cs_include paths (critical for Android ext4/Linux case-sensitive FS)
+        ResolvedScript caseTestResolved = resolver.ResolveText(
+            "CaseIncludeTest.cs",
+            """
+            //cs_include Scripts/Story/FireIsland/CoreFireIsland.cs
+            //cs_include Scripts/Story/QueenofMonsters/CoreQoM.cs
+            using Akiwek.Core.Interfaces;
+            public class CaseIncludeTest
+            {
+                public void ScriptMain(IScriptInterface bot)
+                {
+                    var f = new CoreFireIsland();
+                    var q = new CoreQOM();
+                }
+            }
+            """);
+        CompileResult caseTestCompiled = compiler.Compile(caseTestResolved, extractOptions: false, emitAssembly: true);
+        if (!caseTestCompiled.Success || caseTestResolved.Missing.Count > 0)
+        {
+            Console.Error.WriteLine($"Case-insensitive include test failed: missing={caseTestResolved.Missing.Count}");
+            return 1;
+        }
+
         // Now test runtime execution with Options + Bank + Quest + Monster kill + AC Shop Guard
         string sampleCode = """
             //cs_include Scripts/Legion/Revenant/CoreLR.cs
