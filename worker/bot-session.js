@@ -1641,9 +1641,7 @@ export class BotSession {
     const deadline = Date.now() + maxMs
     let mob = this._findMonster(targetName)
     if (!mob) {
-      this.log(`[combat] monster ${targetName} tidak ditemukan di ${this.currentMap || 'room ini'}`)
-      await this._abortableSleep(500)
-      return false
+      throw new ScriptControlError(`Target ${targetName} tidak ada di ${this.currentMap || 'room ini'}. Periksa map dan nama monster pada script.`)
     }
     while (!this.stopping && client.connected && Date.now() < deadline && (mob.state === 0 || mob.hp <= 0)) {
       await this._abortableSleep(400)

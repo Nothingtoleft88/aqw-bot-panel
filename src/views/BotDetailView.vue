@@ -154,11 +154,27 @@ const availableClasses = computed(() => {
   return selectedCharacter.value?.classes || []
 })
 
-const canStart = computed(() => {
-  if (busy.value || checkingFile.value) return false
-  if (bot.value?.engine_mode !== 'simulator' && !formUsername.value.trim()) return false
-  if (scriptMode.value === 'file') return Boolean(uploadedFileRaw.value && uploadedInfo.value && !uploadError.value)
-  return Boolean(formScriptId.value)
+const readiness = computed(() => [
+  {
+    ready: bot.value?.engine_mode === 'simulator' || Boolean(formUsername.value.trim()),
+    label: 'Akun AQW',
+    missing: 'Isi nama akun AQW.',
+  },
+  {
+    ready: scriptMode.value === 'file'
+      ? Boolean(uploadedFileRaw.value && uploadedInfo.value && !uploadError.value)
+      : scripts.value.some((script) => script.id === formScriptId.value),
+    label: 'Script',
+    missing: scriptMode.value === 'file' ? 'Pilih file yang lulus validasi.' : 'Pilih script yang tersedia.',
+  },
+])
+const canStart = computed(() => !busy.value && !checkingFile.value && readiness.value.every((row) => row.ready))
+
+watch(() => summary.value.pending_purchase?.purchase_id, (id) => {
+  const pending = summary.value.pending_purchase
+  if (id && pending) {
+    pushToast(`Konfirmasi diperlukan untuk ${pending.item} (${formatNumber(pending.price)} AC). Buka Hasil sesi ini.`, 'info', 8000)
+  }
 })
 
 const sessionDrops = computed(() => {
@@ -731,7 +747,7 @@ async function fetchClasses() {
 
 async function start() {
   const scope = page
-  if (!current(scope) || busy.value) return
+  if (!current(scope) || !canStart.value) return
   busy.value = true
   error.value = ''
   try {
@@ -1457,6 +1473,16 @@ onBeforeUnmount(closePage)
             </div>
           </div>
 
+          <section class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
+            <h3 class="text-sm font-semibold text-[#f9db85]">Kesiapan sebelum Start</h3>
+            <ul class="mt-2 space-y-1 text-sm">
+              <li v-for="row in readiness" :key="row.label" :class="row.ready ? 'text-emerald-300' : 'text-amber-300'">
+                {{ row.ready ? row.label + ' siap' : row.missing }}
+              </li>
+            </ul>
+            <p class="mt-2 text-xs text-[#b8aa97]">Progres quest dan syarat karakter diverifikasi saat terhubung ke AQW.</p>
+          </section>
+
           <button type="submit" class="btn-battle w-full sm:w-auto px-6 py-2.5 text-sm" :disabled="!canStart">
             <Play class="h-4 w-4" />
             <span>{{ busy ? 'Memulai...' : 'Start' }}</span>
@@ -1469,8 +1495,19 @@ onBeforeUnmount(closePage)
             <h2 class="plaque">Hasil sesi ini</h2>
           </div>
 
+          <section
+            v-if="!isRunning && (bot.latest_run.error || bot.latest_run.stop_reason)"
+            class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3 text-sm"
+          >
+            <h3 class="font-semibold text-[#f9db85]">Diagnosis sesi terakhir</h3>
+            <p class="mt-1 break-words">{{ bot.latest_run.error || bot.latest_run.stop_reason }}</p>
+            <p v-if="stepCurrent" class="mt-1 text-xs text-[#b8aa97]">Langkah {{ stepCurrent }} dari {{ stepTotal }}</p>
+            <p v-if="summary.stage" class="mt-1 break-words text-xs text-[#b8aa97]">{{ summary.stage }}</p>
+          </section>
+
           <div
             v-if="summary.pending_purchase"
+            role="alert"
             class="rounded-md border border-amber-500/80 bg-amber-950/60 p-4 space-y-3"
           >
             <div class="flex flex-wrap items-start justify-between gap-3">

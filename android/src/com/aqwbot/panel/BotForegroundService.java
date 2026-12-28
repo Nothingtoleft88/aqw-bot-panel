@@ -14,6 +14,7 @@ import android.os.PowerManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import org.json.JSONObject;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -22,6 +23,9 @@ public final class BotForegroundService extends Service {
     public static final String ACTION_STOP_ALL = "com.aqwbot.panel.STOP_ALL";
     private static final String CHANNEL_ID = "aqw_bot_service";
     private static final int NOTIF_ID = 1001;
+    private static final String PURCHASE_CHANNEL = "aqw_ac_approval";
+    private static final int PURCHASE_NOTIFICATION = 1002;
+    private String notifiedPurchaseId;
 
     private static final ExecutorService ENGINE = Executors.newSingleThreadExecutor(job -> {
         Thread thread = new Thread(job, "aqw-engine-lifecycle");
@@ -124,6 +128,8 @@ public final class BotForegroundService extends Service {
     @Override
     public void onDestroy() {
         shutdownEverything();
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) manager.cancel(PURCHASE_NOTIFICATION);
         super.onDestroy();
     }
 
@@ -157,7 +163,11 @@ public final class BotForegroundService extends Service {
         NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "AQW Bot Engine", NotificationManager.IMPORTANCE_LOW);
         ch.setDescription("Menjaga socket bot tetap berjalan saat aplikasi di background.");
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) nm.createNotificationChannel(ch);
+        if (nm != null) {
+            nm.createNotificationChannel(ch);
+            nm.createNotificationChannel(new NotificationChannel(PURCHASE_CHANNEL,
+                "Persetujuan pembelian AC", NotificationManager.IMPORTANCE_HIGH));
+        }
     }
 
     private void updateNotification() {
@@ -170,7 +180,33 @@ public final class BotForegroundService extends Service {
             if (active == 0 && wakeLock.isHeld()) wakeLock.release();
         }
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) nm.notify(NOTIF_ID, buildNotification());
+        if (nm != null) {
+            nm.notify(NOTIF_ID, buildNotification());
+            updatePurchaseNotification(nm);
+        }
+    }
+
+    private void updatePurchaseNotification(NotificationManager manager) {
+        JSONObject pending = httpServer == null ? null : httpServer.pendingPurchase();
+        if (pending == null) {
+            manager.cancel(PURCHASE_NOTIFICATION);
+            notifiedPurchaseId = null;
+            return;
+        }
+        String purchaseId = pending.optString("purchase_id");
+        if (purchaseId.equals(notifiedPurchaseId)) return;
+        PendingIntent openPanel = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification notification = new Notification.Builder(this, PURCHASE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("Pembelian AC menunggu keputusan")
+            .setContentText(pending.optString("item") + " · " + pending.optInt("price") + " AC. Buka panel.")
+            .setContentIntent(openPanel)
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .build();
+        manager.notify(PURCHASE_NOTIFICATION, notification);
+        notifiedPurchaseId = purchaseId;
     }
 
     private Notification buildNotification() {

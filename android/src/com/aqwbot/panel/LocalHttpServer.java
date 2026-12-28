@@ -69,6 +69,14 @@ public final class LocalHttpServer {
 
     public int activeBotCount() { return sessions.size(); }
 
+    JSONObject pendingPurchase() {
+        for (BotSession session : sessions.values()) {
+            JSONObject pending = session.getPendingPurchase();
+            if (pending != null) return pending;
+        }
+        return null;
+    }
+
     public void start() throws Exception {
         if (running) return;
         serverSocket = new ServerSocket(PORT, 50, InetAddress.getByName("127.0.0.1"));
@@ -853,7 +861,7 @@ public final class LocalHttpServer {
         BotSession session = new BotSession(db, updatedBot, runId, scriptName, scriptCat, commands, resolvedUser, resolvedPass, () -> {
             sessions.remove(botId, owner[0]);
             if (onSessionCountChanged != null) onSessionCountChanged.run();
-        });
+        }, onSessionCountChanged);
         owner[0] = session;
         sessions.put(botId, session);
         if (onSessionCountChanged != null) onSessionCountChanged.run();

@@ -161,8 +161,11 @@ public final class BotSession {
     private final JSONArray sessionReps = new JSONArray();
     private volatile JSONObject activeTarget = null;
     private final Runnable onFinished;
+    private final Runnable onPurchaseChanged;
 
-    public BotSession(PanelDb db, JSONObject botCfg, long runId, String scriptName, String scriptCategory, JSONArray commands, String username, String password, Runnable onFinished) {
+    JSONObject getPendingPurchase() { return pendingPurchase; }
+
+    public BotSession(PanelDb db, JSONObject botCfg, long runId, String scriptName, String scriptCategory, JSONArray commands, String username, String password, Runnable onFinished, Runnable onPurchaseChanged) {
         this.db = db;
         this.userId = botCfg.optLong("user_id");
         this.botId = botCfg.optLong("id");
@@ -178,6 +181,7 @@ public final class BotSession {
         this.scriptCategory = scriptCategory == null ? "" : scriptCategory;
         this.commands = commands == null ? new JSONArray() : commands;
         this.onFinished = onFinished;
+        this.onPurchaseChanged = onPurchaseChanged;
 
         String sl = this.scriptName.toLowerCase(Locale.ROOT);
         this.isRepScript = "Reputation".equals(this.scriptCategory) || sl.startsWith("rep ") || sl.contains("rep —");
@@ -257,6 +261,7 @@ public final class BotSession {
                 this.purchaseDecisionFuture = null;
             }
             if (future != null) future.complete(approve);
+            if (onPurchaseChanged != null) onPurchaseChanged.run();
             lastProgressAt = SystemClock.elapsedRealtime();
             updateSummary(summary.optInt("step", 1), pending.optString("item"), "running");
             return out.put("ok", true).put("approved", approve).put("purchase_id", pending.optString("purchase_id"));
@@ -374,6 +379,10 @@ public final class BotSession {
 
     private void requireBankSnapshot(SmartFoxClient c) throws Exception {
         if (requestBankLoad()) return;
+        if (!stopping && c.isConnected() && client == c) {
+            sleepSafe(1000);
+            if (requestBankLoad()) return;
+        }
         if (stopping || !c.isConnected()) throw new java.io.IOException("Socket terputus saat meminta Bank.");
         throw new ScriptControlError("Bank belum merespons. Langkah yang membutuhkan Bank dihentikan.");
     }
@@ -423,7 +432,7 @@ public final class BotSession {
                 } catch (Exception failure) {
                     if (stopping) break;
                     String message = failure.getMessage() == null ? "Koneksi gagal." : failure.getMessage();
-                    log("[net] terputus: " + message);
+                    log((failure instanceof ScriptControlError ? "[script] dihentikan: " : "[net] terputus: ") + message);
                     if (!autoReconnect || failure instanceof ScriptControlError) throw failure;
                     reconnects = ++attempt;
                     long waitMs = Math.min(30_000L, 2000L * attempt);
@@ -1449,6 +1458,7 @@ public final class BotSession {
             log("[shop] JEDA PERSETUJUAN AC: \"" + pending.optString("item") + "\" harga " + price + " AC (Shop #" + shopId + "). Pilih Setujui atau Batal di panel.");
             updateSummary(summary.optInt("step", 1), "Menunggu konfirmasi beli " + pending.optString("item") + " (" + price + " AC)", "running");
 
+            if (onPurchaseChanged != null) onPurchaseChanged.run();
             boolean approved = false;
             try {
                 approved = Boolean.TRUE.equals(decisionFut.get(15, TimeUnit.MINUTES));
@@ -1459,6 +1469,7 @@ public final class BotSession {
                     if (this.pendingPurchase == pending) this.pendingPurchase = null;
                     this.purchaseDecisionFuture = null;
                 }
+                if (onPurchaseChanged != null) onPurchaseChanged.run();
                 updateSummary(summary.optInt("step", 1), cmd.optString("label", "buy_item"), "running");
             }
             if (stopping || !c.isConnected()) return;
@@ -1592,7 +1603,8 @@ public final class BotSession {
             if (roomMonsters.isEmpty()) return null;
             if (targetName != null && !targetName.isEmpty() && !"*".equals(targetName)) {
                 String t = ConditionEngine.itemKey(targetName);
-                for (Mob m : roomMonsters) if (m.state != 0 && m.hp > 0 && m.name.toLowerCase(Locale.ROOT).contains(t)) return m;
+                for (Mob m : roomMonsters) if (m.state != 0 && m.hp > 0 && ConditionEngine.itemKey(m.name).equals(t)) return m;
+                for (Mob m : roomMonsters) if (ConditionEngine.itemKey(m.name).equals(t)) return m;
                 return null;
             }
             for (Mob m : roomMonsters) if (m.state != 0 && m.hp > 0 && m.frame.equals(currentCell)) return m;
@@ -1603,7 +1615,14 @@ public final class BotSession {
 
     private void fightUntilKill(SmartFoxClient c, String targetName, long maxMs) throws Exception {
         Mob mob = findMob(targetName);
-        if (mob == null) { log("[combat] target tidak ditemukan di " + currentMap + ": " + targetName); sleepSafe(500); return; }
+        if (mob == null) throw new ScriptControlError("Target " + targetName + " tidak ada di " + currentMap + ". Periksa map dan nama monster pada script.");
+        long end = SystemClock.elapsedRealtime() + maxMs;
+        while (!stopping && c.isConnected() && SystemClock.elapsedRealtime() < end && (mob.state == 0 || mob.hp <= 0)) {
+            sleepSafe(400);
+            Mob updated = findMob(targetName);
+            if (updated != null) mob = updated;
+        }
+        if (stopping || !c.isConnected() || SystemClock.elapsedRealtime() >= end) return;
         if (!mob.frame.equals(currentCell)) {
             c.sendXt("moveToCell", roomId, mob.frame, "Left");
             currentCell = mob.frame; sleepSafe(350);
@@ -1614,7 +1633,6 @@ public final class BotSession {
         } catch (Exception ignored) {}
         String mode = ClassProfiles.resolveCombatMode(combatMode, mob.name, mob.frame, mob.hpMax, scriptName);
         log("[combat] (" + classProfile.label + " • " + mode.toUpperCase() + ") serang " + mob.name);
-        long end = SystemClock.elapsedRealtime() + maxMs;
         while (!stopping && c.isConnected() && SystemClock.elapsedRealtime() < end) {
             checkWatchdog(c);
             if (playerDead) { sleepSafe(2000); c.sendXt("resPlayerTimed", roomId, userIdAqw); continue; }
@@ -1622,8 +1640,7 @@ public final class BotSession {
             String sk = ClassProfiles.pickNextSkill(classProfile, mode, skillLastUsed, System.currentTimeMillis());
             actionId++;
             c.sendXt("gar", roomId, actionId, sk + ">m:" + mob.monMapId, "wvz");
-            if (playerMaxHp > 0 && playerHp > 0 && playerHp < playerMaxHp * 0.4) c.sendXt("restPlayer", roomId);
-            sleepSafe(950);
+            sleepSafe(1250);
         }
     }
 
