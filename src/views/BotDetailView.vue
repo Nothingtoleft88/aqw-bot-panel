@@ -174,6 +174,55 @@ const sessionRequirements = computed(() =>
   Array.isArray(summary.value.requirements) ? summary.value.requirements : [],
 )
 
+const playerProgress = computed(() => {
+  const level = summary.value.player_level ?? bot.value?.player_level ?? selectedCharacter.value?.player_level ?? null
+  const exp = summary.value.player_exp ?? bot.value?.player_exp ?? selectedCharacter.value?.player_exp ?? null
+  const expToLevel = summary.value.player_exp_to_level ?? bot.value?.player_exp_to_level ?? selectedCharacter.value?.player_exp_to_level ?? null
+  const sessionExp = Number(summary.value.exp || 0)
+  const hasBar = exp != null && expToLevel != null && Number(expToLevel) > 0
+  const maxLevel = Number(level) >= 100
+  const percent = maxLevel
+    ? 100
+    : (hasBar ? Math.min(100, Math.round((Number(exp) / Number(expToLevel)) * 100)) : null)
+  const remaining = hasBar ? Math.max(0, Number(expToLevel) - Number(exp)) : null
+  return { level, exp, expToLevel, sessionExp, hasBar, maxLevel, percent, remaining }
+})
+
+const classProgress = computed(() => {
+  const direct = summary.value.active_class || bot.value?.active_class || selectedCharacter.value?.active_class
+  if (direct && direct.name) {
+    const currentCp = Number(direct.current_cp ?? 0)
+    const requiredCp = Math.max(1, Number(direct.required_cp ?? 900))
+    const maxed = Boolean(direct.maxed || Number(direct.rank) >= 10)
+    const percent = maxed
+      ? 100
+      : (direct.percent != null ? Number(direct.percent) : Math.min(100, Math.round((currentCp / requiredCp) * 100)))
+    return {
+      ...direct,
+      current_cp: currentCp,
+      required_cp: requiredCp,
+      remaining_cp: maxed ? 0 : Math.max(0, Number(direct.remaining_cp ?? (requiredCp - currentCp))),
+      percent,
+      maxed,
+      gained: Number(direct.gained || 0),
+    }
+  }
+  const invClass =
+    items.value.find((i) => (i.type === 'Class' || String(i.slot || '').toLowerCase() === 'ar') && i.equipped) ||
+    (formClass.value ? items.value.find((i) => i.type === 'Class' && i.name.toLowerCase() === formClass.value.toLowerCase()) : null) ||
+    items.value.find((i) => i.type === 'Class')
+  if (invClass) return deriveClassProgress(invClass.name, invClass.quantity || 0, Boolean(invClass.equipped), 0)
+  const listCls =
+    availableClasses.value.find((c) => c.equipped) ||
+    (formClass.value ? availableClasses.value.find((c) => c.name.toLowerCase() === formClass.value.toLowerCase()) : null) ||
+    availableClasses.value[0]
+  if (listCls) {
+    const rawCp = listCls.cp != null ? listCls.cp : (listCls.rank ? RANK_THRESHOLDS[Math.max(0, Math.min(9, Number(listCls.rank) - 1))] : 0)
+    return deriveClassProgress(listCls.name, rawCp, Boolean(listCls.equipped), 0)
+  }
+  return null
+})
+
 const goldCapPercent = computed(() =>
   Math.min(100, Math.round((Number(gold.value || 0) / Math.max(1, Number(goldCap.value || 100000000))) * 100)),
 )
@@ -195,13 +244,36 @@ const filteredReputation = computed(() => {
 })
 
 function classRankFromValue(qty) {
-  const n = Number(qty) || 1
-  if (n <= 10) return n
+  const n = Math.max(0, Number(qty) || 0)
   let rank = 1
   for (let i = 1; i < RANK_THRESHOLDS.length; i++) {
     if (n >= RANK_THRESHOLDS[i]) rank = i + 1
   }
   return rank
+}
+
+function deriveClassProgress(name, rawCp = 0, equipped = false, gained = 0) {
+  const cp = Math.max(0, Math.min(302500, Math.trunc(Number(rawCp || 0))))
+  const rank = classRankFromValue(cp)
+  const baseCp = RANK_THRESHOLDS[rank - 1] || 0
+  const nextCp = rank >= 10 ? 302500 : RANK_THRESHOLDS[rank]
+  const currentCp = rank >= 10 ? nextCp : Math.max(0, cp - baseCp)
+  const requiredCp = rank >= 10 ? nextCp : Math.max(1, nextCp - baseCp)
+  const maxed = rank >= 10
+  return {
+    name: String(name || 'Unknown Class'),
+    equipped: Boolean(equipped),
+    rank,
+    cp,
+    base_cp: baseCp,
+    next_cp: nextCp,
+    current_cp: currentCp,
+    required_cp: requiredCp,
+    remaining_cp: maxed ? 0 : Math.max(0, requiredCp - currentCp),
+    maxed,
+    percent: maxed ? 100 : Math.min(100, Math.round((currentCp / requiredCp) * 100)),
+    gained: Math.max(0, Math.trunc(Number(gained || 0))),
+  }
 }
 
 const itemCategories = computed(() => {
@@ -888,6 +960,98 @@ onBeforeUnmount(closePage)
               </dd>
             </div>
           </dl>
+
+          <!-- Always-visible Player EXP & Class Rank Progress Bars -->
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3 space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-[#f9db85]">EXP Player</span>
+                <span class="rounded bg-[#3c3120] px-2 py-0.5 text-[11px] font-bold text-[#f9db85]">
+                  Lv. {{ playerProgress.level ?? '—' }}
+                </span>
+              </div>
+              <div class="flex items-baseline justify-between gap-2 text-xs">
+                <span class="font-semibold text-[#f1eadb]">
+                  <template v-if="playerProgress.hasBar">
+                    {{ formatNumber(playerProgress.exp) }} / {{ formatNumber(playerProgress.expToLevel) }} EXP
+                  </template>
+                  <template v-else-if="playerProgress.exp != null">
+                    {{ formatNumber(playerProgress.exp) }} EXP
+                  </template>
+                  <template v-else>
+                    Menunggu data EXP server
+                  </template>
+                </span>
+                <span class="font-semibold text-[#f9db85]">
+                  {{ playerProgress.percent != null ? `${playerProgress.percent}%` : '—' }}
+                </span>
+              </div>
+              <div class="h-2 w-full overflow-hidden rounded-full bg-black/60 border border-[#5d4c32]/40">
+                <div
+                  class="h-full rounded-full bg-gradient-to-r from-[#d49a24] to-[#f9db85] transition-all"
+                  :style="{ width: `${playerProgress.percent ?? 0}%` }"
+                />
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#b8aa97]">
+                <span v-if="playerProgress.maxLevel" class="text-emerald-400 font-medium">Level Maksimal (100)</span>
+                <span v-else-if="playerProgress.remaining != null">Sisa ke Lv. {{ (Number(playerProgress.level || 0) + 1) }}: {{ formatNumber(playerProgress.remaining) }} EXP</span>
+                <span v-else>Tekan Ambil daftar class / Start untuk sync</span>
+                <span v-if="playerProgress.sessionExp > 0" class="font-medium text-emerald-400">
+                  +{{ formatNumber(playerProgress.sessionExp) }} sesi
+                </span>
+              </div>
+            </div>
+
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3 space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-[#f9db85] truncate">
+                  Lv. Class · {{ classProgress?.name || 'Belum dipilih' }}
+                </span>
+                <span
+                  v-if="classProgress"
+                  class="shrink-0 rounded px-2 py-0.5 text-[11px] font-bold"
+                  :class="classProgress.maxed ? 'bg-emerald-900/80 text-emerald-300' : 'bg-[#3c3120] text-[#f9db85]'"
+                >
+                  {{ classProgress.maxed ? 'RANK 10 MAX' : `Rank ${classProgress.rank} / 10` }}
+                </span>
+                <span v-else class="rounded bg-[#3c3120] px-2 py-0.5 text-[11px] font-bold text-[#b8aa97]">
+                  Rank —
+                </span>
+              </div>
+              <div class="flex items-baseline justify-between gap-2 text-xs">
+                <span class="font-semibold text-[#f1eadb]">
+                  <template v-if="classProgress">
+                    {{ formatNumber(classProgress.current_cp) }} / {{ formatNumber(classProgress.required_cp) }} CP
+                  </template>
+                  <template v-else>
+                    Menunggu data class karakter
+                  </template>
+                </span>
+                <span class="font-semibold text-cyan-300">
+                  {{ classProgress ? `${classProgress.percent}%` : '—' }}
+                </span>
+              </div>
+              <div class="h-2 w-full overflow-hidden rounded-full bg-black/60 border border-[#5d4c32]/40">
+                <div
+                  class="h-full rounded-full transition-all"
+                  :class="classProgress?.maxed ? 'bg-emerald-400' : 'bg-gradient-to-r from-cyan-500 to-emerald-400'"
+                  :style="{ width: `${classProgress?.percent ?? 0}%` }"
+                />
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#b8aa97]">
+                <template v-if="classProgress">
+                  <span>Total CP: {{ formatNumber(classProgress.cp) }} / 302.500</span>
+                  <span v-if="classProgress.gained > 0" class="font-medium text-emerald-400">
+                    +{{ formatNumber(classProgress.gained) }} CP sesi
+                  </span>
+                  <span v-else-if="!classProgress.maxed">
+                    Sisa ke Rank {{ classProgress.rank + 1 }}: {{ formatNumber(classProgress.remaining_cp) }} CP
+                  </span>
+                </template>
+                <span v-else>Ambil daftar class untuk menampilkan Rank &amp; CP</span>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- Warning / Error banners -->
@@ -1140,7 +1304,7 @@ onBeforeUnmount(closePage)
                 <select id="bot-class" v-model="formClass" class="field-input flex-1 min-w-0">
                   <option value="">Tidak diganti</option>
                   <option v-for="c in availableClasses" :key="c.name" :value="c.name">
-                    {{ c.name }}{{ c.equipped ? ' · dipakai' : '' }}
+                    {{ c.name }}{{ c.rank ? ` (Rank ${c.rank})` : '' }}{{ c.equipped ? ' · dipakai' : '' }}
                   </option>
                 </select>
                 <button
@@ -1396,27 +1560,80 @@ onBeforeUnmount(closePage)
             </div>
           </div>
 
-          <div
-            v-if="summary.player_exp != null && summary.player_exp_to_level != null"
-            class="grid grid-cols-1 sm:grid-cols-2 gap-3"
-          >
-            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
-              <div class="text-xs text-[#b8aa97]">EXP karakter saat ini</div>
-              <div class="mt-0.5 text-base font-semibold text-[#f1eadb]">{{ formatNumber(summary.player_exp) }}</div>
-            </div>
-            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
-              <div class="flex items-center justify-between text-xs text-[#b8aa97]">
-                <span>Target level berikutnya</span>
-                <span class="text-[#f9db85]">
-                  {{ Math.min(100, Math.round((Number(summary.player_exp || 0) / Math.max(1, Number(summary.player_exp_to_level || 1))) * 100)) }}%
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="font-semibold text-[#f9db85]">EXP Player</span>
+                <span class="text-[#b8aa97]">
+                  Level <strong class="text-[#f1eadb]">{{ playerProgress.level ?? '—' }}</strong> ·
+                  <strong class="text-[#f9db85]">{{ playerProgress.percent != null ? `${playerProgress.percent}%` : '—' }}</strong>
                 </span>
               </div>
-              <div class="mt-0.5 text-base font-semibold text-[#f9db85]">{{ formatNumber(summary.player_exp_to_level) }}</div>
-              <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/50">
+              <div class="grid grid-cols-2 gap-2 text-xs">
+                <div>
+                  <div class="text-[11px] text-[#b8aa97]">EXP saat ini</div>
+                  <div class="font-semibold text-[#f1eadb]">{{ playerProgress.exp != null ? formatNumber(playerProgress.exp) : '—' }}</div>
+                </div>
+                <div>
+                  <div class="text-[11px] text-[#b8aa97]">Target level berikutnya</div>
+                  <div class="font-semibold text-[#f9db85]">{{ playerProgress.expToLevel != null ? formatNumber(playerProgress.expToLevel) : '—' }}</div>
+                </div>
+              </div>
+              <div class="h-1.5 w-full overflow-hidden rounded-full bg-black/50">
                 <div
                   class="h-full rounded-full bg-[#e6b333] transition-all"
-                  :style="{ width: `${Math.min(100, Math.round((Number(summary.player_exp || 0) / Math.max(1, Number(summary.player_exp_to_level || 1))) * 100))}%` }"
+                  :style="{ width: `${playerProgress.percent ?? 0}%` }"
                 />
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#b8aa97]">
+                <span v-if="playerProgress.remaining != null">Sisa: {{ formatNumber(playerProgress.remaining) }} EXP</span>
+                <span v-else>Menunggu paket EXP dari server AQW</span>
+                <span class="text-emerald-400">+{{ formatNumber(playerProgress.sessionExp) }} EXP sesi</span>
+              </div>
+            </div>
+
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="font-semibold text-[#f9db85] truncate">
+                  Bar Lv. Class · {{ classProgress?.name || '—' }}
+                </span>
+                <span class="shrink-0 font-bold" :class="classProgress?.maxed ? 'text-emerald-400' : 'text-cyan-300'">
+                  <template v-if="classProgress">
+                    Rank {{ classProgress.rank }}/10 · {{ classProgress.percent }}%
+                  </template>
+                  <template v-else>—</template>
+                </span>
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-xs">
+                <div>
+                  <div class="text-[11px] text-[#b8aa97]">CP Rank ini</div>
+                  <div class="font-semibold text-[#f1eadb]">
+                    <template v-if="classProgress">{{ formatNumber(classProgress.current_cp) }} / {{ formatNumber(classProgress.required_cp) }}</template>
+                    <template v-else>—</template>
+                  </div>
+                </div>
+                <div>
+                  <div class="text-[11px] text-[#b8aa97]">Total CP</div>
+                  <div class="font-semibold text-cyan-300">
+                    <template v-if="classProgress">{{ formatNumber(classProgress.cp) }} / 302.500</template>
+                    <template v-else>—</template>
+                  </div>
+                </div>
+              </div>
+              <div class="h-1.5 w-full overflow-hidden rounded-full bg-black/50">
+                <div
+                  class="h-full rounded-full transition-all"
+                  :class="classProgress?.maxed ? 'bg-emerald-400' : 'bg-cyan-400'"
+                  :style="{ width: `${classProgress?.percent ?? 0}%` }"
+                />
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#b8aa97]">
+                <span v-if="classProgress?.maxed" class="text-emerald-400 font-medium">MAX RANK 10</span>
+                <span v-else-if="classProgress">Kurang {{ formatNumber(classProgress.remaining_cp) }} CP ke Rank {{ classProgress.rank + 1 }}</span>
+                <span v-else>Belum ada class aktif terbaca</span>
+                <span v-if="classProgress && classProgress.gained > 0" class="text-emerald-400">
+                  +{{ formatNumber(classProgress.gained) }} CP sesi
+                </span>
               </div>
             </div>
           </div>

@@ -1,7 +1,6 @@
 import { aqwHttpLogin } from './aqw-api.js'
+import { CLASS_RANK_THRESHOLDS, normalizeClassProgress } from './condition-engine.js'
 import { SmartFoxClient } from './sfs-client.js'
-
-const RANK_THRESHOLDS = [0, 900, 3600, 10000, 22500, 44100, 78400, 129600, 202500, 302500]
 
 function mapType(raw) {
   const s = String(raw || '').toLowerCase()
@@ -34,11 +33,11 @@ function normalizeItem(raw, idx) {
 function normalizeFaction(raw) {
   const xp = Number(raw.iRep ?? raw.xp ?? 0)
   let rank = 1
-  for (let i = 1; i < RANK_THRESHOLDS.length; i++) {
-    if (xp >= RANK_THRESHOLDS[i]) rank = i + 1
+  for (let i = 1; i < CLASS_RANK_THRESHOLDS.length; i++) {
+    if (xp >= CLASS_RANK_THRESHOLDS[i]) rank = i + 1
   }
-  const baseXp = RANK_THRESHOLDS[rank - 1] || 0
-  const nextXp = rank >= 10 ? 302500 : RANK_THRESHOLDS[rank]
+  const baseXp = CLASS_RANK_THRESHOLDS[rank - 1] || 0
+  const nextXp = rank >= 10 ? 302500 : CLASS_RANK_THRESHOLDS[rank]
   return {
     name: String(raw.sName ?? raw.name ?? 'Unknown'),
     rank,
@@ -95,6 +94,9 @@ export async function fetchAqwCharacterSnapshot({
     let retryTimer = null
     let gold = null
     let acs = null
+    let playerLevel = null
+    let playerExp = null
+    let playerExpToLevel = null
     let factions = null
     let loginMeta = ''
     const seenCmds = new Set()
@@ -237,11 +239,20 @@ export async function fetchAqwCharacterSnapshot({
         const d = obj.data || obj
         if (d.intGold !== undefined) gold = Number(d.intGold)
         if (d.intCoins !== undefined) acs = Number(d.intCoins)
+        const lvlRaw = d.intLevel ?? d.iLvl
+        if (lvlRaw !== undefined && Number.isSafeInteger(Number(lvlRaw)) && Number(lvlRaw) > 0) playerLevel = Number(lvlRaw)
+        const expRaw = d.intExp ?? d.xp
+        if (expRaw !== undefined && Number.isFinite(Number(expRaw)) && Number(expRaw) >= 0) playerExp = Math.trunc(Number(expRaw))
+        if (d.intExpToLevel !== undefined && Number(d.intExpToLevel) > 0) playerExpToLevel = Math.trunc(Number(d.intExpToLevel))
         if (Array.isArray(d.factions)) factions = d.factions.map(normalizeFaction)
       }
 
       if (obj.iGold !== undefined) gold = Number(obj.iGold)
       if (obj.iCoins !== undefined) acs = Number(obj.iCoins)
+      if (obj.iLvl !== undefined && Number(obj.iLvl) > 0) playerLevel = Number(obj.iLvl)
+      if (obj.intLevel !== undefined && Number(obj.intLevel) > 0) playerLevel = Number(obj.intLevel)
+      if (obj.intExp !== undefined && Number(obj.intExp) >= 0) playerExp = Math.trunc(Number(obj.intExp))
+      if (obj.intExpToLevel !== undefined && Number(obj.intExpToLevel) > 0) playerExpToLevel = Math.trunc(Number(obj.intExpToLevel))
       if (Array.isArray(obj.factions)) factions = obj.factions.map(normalizeFaction)
 
       const rawItems = extractItemsList(obj)
@@ -249,13 +260,16 @@ export async function fetchAqwCharacterSnapshot({
         const items = (rawItems || []).map(normalizeItem)
         const classes = items
           .filter((i) => i.type === 'Class' || i.slot.toLowerCase() === 'ar')
-          .map((i) => ({ name: i.name, equipped: i.equipped, rank: i.quantity || 1 }))
+          .map((i) => normalizeClassProgress(i.name, i.quantity || 0, { equipped: i.equipped }))
 
         finish(null, {
           username: auth.username,
           server: chosen.name,
           gold,
           acs,
+          player_level: playerLevel,
+          player_exp: playerExp,
+          player_exp_to_level: playerExpToLevel,
           items,
           reputation: factions,
           classes,

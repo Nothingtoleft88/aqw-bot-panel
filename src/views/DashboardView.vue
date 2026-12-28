@@ -218,19 +218,30 @@ async function removeBot(bot) {
 
           <div
             v-if="bot.latest_run?.summary"
-            class="grid grid-cols-3 gap-2 rounded border border-[#5d4c32]/70 bg-black/35 p-2 text-center"
+            class="space-y-2 rounded border border-[#5d4c32]/70 bg-black/35 p-2"
           >
-            <div>
-              <div class="text-[10px] uppercase text-[#b8aa97]">Gold</div>
-              <div class="text-xs font-semibold text-[#f9db85]">{{ formatNumber(bot.latest_run.summary.gold) }}</div>
+            <div class="grid grid-cols-3 gap-2 text-center">
+              <div>
+                <div class="text-[10px] uppercase text-[#b8aa97]">Gold</div>
+                <div class="text-xs font-semibold text-[#f9db85]">{{ formatNumber(bot.latest_run.summary.gold) }}</div>
+              </div>
+              <div>
+                <div class="text-[10px] uppercase text-[#b8aa97]">Kill</div>
+                <div class="text-xs font-semibold text-[#f1eadb]">{{ formatNumber(bot.latest_run.summary.kills) }}</div>
+              </div>
+              <div>
+                <div class="text-[10px] uppercase text-[#b8aa97]">Quest</div>
+                <div class="text-xs font-semibold text-[#f1eadb]">{{ formatNumber(bot.latest_run.summary.quests_completed) }}</div>
+              </div>
             </div>
-            <div>
-              <div class="text-[10px] uppercase text-[#b8aa97]">Kill</div>
-              <div class="text-xs font-semibold text-[#f1eadb]">{{ formatNumber(bot.latest_run.summary.kills) }}</div>
-            </div>
-            <div>
-              <div class="text-[10px] uppercase text-[#b8aa97]">Quest</div>
-              <div class="text-xs font-semibold text-[#f1eadb]">{{ formatNumber(bot.latest_run.summary.quests_completed) }}</div>
+            <div
+              v-if="bot.player_level || bot.active_class"
+              class="flex flex-wrap items-center justify-between gap-2 border-t border-[#5d4c32]/40 pt-1.5 text-[11px] text-[#b8aa97]"
+            >
+              <span>Lv. <strong class="text-[#f1eadb]">{{ bot.player_level ?? '—' }}</strong></span>
+              <span v-if="bot.active_class" class="truncate text-cyan-300">
+                {{ bot.active_class.name }} · R{{ bot.active_class.rank }}
+              </span>
             </div>
           </div>
 

@@ -122,6 +122,14 @@ final class AndroidEngineRegression {
         JSONObject lvlCmd = GbotParser.parse("label L\nif_level >= 80 goto L").commands.getJSONObject(1);
         check(ConditionEngine.evaluate(lvlCmd, inventory, bank, temp, null, null, 0, "town-2", 80, qStrings, qMeta).matched, "Level 80 matches");
         check(!ConditionEngine.evaluate(lvlCmd, inventory, bank, temp, null, null, 0, "town-2", 79, qStrings, qMeta).matched, "Level 79 below 80");
+
+        // Class Rank/CP progression helper
+        JSONObject cp1 = ConditionEngine.normalizeClassProgress("Mage", 450, true, 0);
+        check(cp1.getInt("rank") == 1 && cp1.getLong("current_cp") == 450 && cp1.getLong("required_cp") == 900 && cp1.getInt("percent") == 50, "Class rank 1 progress");
+        JSONObject cp4 = ConditionEngine.normalizeClassProgress("Ninja", 15250, true, 120);
+        check(cp4.getInt("rank") == 4 && cp4.getLong("current_cp") == 5250 && cp4.getLong("required_cp") == 12500 && cp4.getLong("gained") == 120, "Class rank 4 progress");
+        JSONObject cp10 = ConditionEngine.normalizeClassProgress("Legion Revenant", 302500, true, 0);
+        check(cp10.getInt("rank") == 10 && cp10.getBoolean("maxed") && cp10.getInt("percent") == 100, "Class rank 10 maxed");
         check("get_map_item".equals(GbotParser.parse("map_item 5681").commands.getJSONObject(0).getString("type")), "Parse map_item");
         check("buy_item".equals(GbotParser.parse("buy_item 215 Undead Warrior").commands.getJSONObject(0).getString("type")), "Parse buy_item");
         reject("{\"Commands\":{\"$values\":[{\"$type\":\"Grimoire.Botting.Commands.Misc.CmdIndex, Grimoire\",\"Index\":2}]}}");

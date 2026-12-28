@@ -162,6 +162,9 @@ export function initDatabase() {
   if (!charCols.has('temp_inventory_json')) db.exec("ALTER TABLE characters ADD COLUMN temp_inventory_json TEXT NOT NULL DEFAULT '[]';")
   if (!charCols.has('bag_slots')) db.exec('ALTER TABLE characters ADD COLUMN bag_slots INTEGER NOT NULL DEFAULT 60;')
   if (!charCols.has('bank_slots')) db.exec('ALTER TABLE characters ADD COLUMN bank_slots INTEGER NOT NULL DEFAULT 100;')
+  if (!charCols.has('level')) db.exec('ALTER TABLE characters ADD COLUMN level INTEGER;')
+  if (!charCols.has('exp')) db.exec('ALTER TABLE characters ADD COLUMN exp INTEGER;')
+  if (!charCols.has('exp_to_level')) db.exec('ALTER TABLE characters ADD COLUMN exp_to_level INTEGER;')
 
   const scriptCols = new Set(db.prepare('PRAGMA table_info(scripts)').all().map((c) => c.name))
   if (!scriptCols.has('category')) {

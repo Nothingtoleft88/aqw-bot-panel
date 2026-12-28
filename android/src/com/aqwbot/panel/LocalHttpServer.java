@@ -446,10 +446,22 @@ public final class LocalHttpServer {
                         db.getWritableDatabase().update("bots", cv, "id = ? AND user_id = ?", new String[]{String.valueOf(botId), String.valueOf(userId)});
                     }
                 }
+                JSONArray snapClasses = snap.optJSONArray("classes");
+                JSONObject activeCls = null;
+                if (snapClasses != null) {
+                    for (int ci = 0; ci < snapClasses.length(); ci++) {
+                        JSONObject ce = snapClasses.optJSONObject(ci);
+                        if (ce != null && (ce.optBoolean("equipped") || activeCls == null)) activeCls = ce;
+                    }
+                }
                 sendJson(out, 200, new JSONObject()
                     .put("live", true).put("character_id", chId).put("username", snap.optString("username"))
                     .put("server", snap.optString("server")).put("gold", snap.optLong("gold")).put("acs", snap.optLong("acs"))
-                    .put("items_count", snap.optJSONArray("items").length()).put("classes", snap.optJSONArray("classes")));
+                    .put("player_level", snap.isNull("player_level") ? JSONObject.NULL : snap.opt("player_level"))
+                    .put("player_exp", snap.isNull("player_exp") ? JSONObject.NULL : snap.opt("player_exp"))
+                    .put("player_exp_to_level", snap.isNull("player_exp_to_level") ? JSONObject.NULL : snap.opt("player_exp_to_level"))
+                    .put("active_class", activeCls != null ? activeCls : JSONObject.NULL)
+                    .put("items_count", snap.optJSONArray("items").length()).put("classes", snapClasses));
             } catch (Exception e) {
                 sendJson(out, 502, new JSONObject().put("error", "Gagal login/ambil class dari AQW: " + e.getMessage()));
             }
@@ -1111,6 +1123,9 @@ public final class LocalHttpServer {
             cv.put("username", un);
             cv.put("gold", snap.optLong("gold", 0));
             cv.put("acs", snap.optLong("acs", 0));
+            if (!snap.isNull("player_level")) cv.put("level", snap.optInt("player_level"));
+            if (!snap.isNull("player_exp")) cv.put("exp", snap.optLong("player_exp"));
+            if (!snap.isNull("player_exp_to_level")) cv.put("exp_to_level", snap.optLong("player_exp_to_level"));
             cv.put("inventory_json", snap.optJSONArray("items").toString());
             cv.put("reputation_json", snap.optJSONArray("reputation").toString());
             cv.put("updated_at", now);
@@ -1160,7 +1175,7 @@ public final class LocalHttpServer {
 
     private JSONArray listCharactersWithClasses(long userId) {
         JSONArray out = new JSONArray();
-        try (Cursor c = db.getReadableDatabase().rawQuery("SELECT id, username, note, gold, acs, password_enc, inventory_json, updated_at FROM characters WHERE user_id = ? ORDER BY username ASC", new String[]{String.valueOf(userId)})) {
+        try (Cursor c = db.getReadableDatabase().rawQuery("SELECT id, username, note, gold, acs, password_enc, inventory_json, updated_at, level, exp, exp_to_level FROM characters WHERE user_id = ? ORDER BY username ASC", new String[]{String.valueOf(userId)})) {
             while (c.moveToNext()) {
                 try {
                     JSONArray inv = new JSONArray(c.getString(6));
@@ -1168,12 +1183,22 @@ public final class LocalHttpServer {
                     for (int i = 0; i < inv.length(); i++) {
                         JSONObject it = inv.optJSONObject(i);
                         if (it != null && ("Class".equals(it.optString("type")) || "ar".equalsIgnoreCase(it.optString("slot")))) {
-                            classes.put(new JSONObject().put("name", it.optString("name")).put("equipped", it.optBoolean("equipped")).put("rank", it.optInt("quantity", 1)));
+                            classes.put(ConditionEngine.normalizeClassProgress(
+                                it.optString("name"),
+                                it.optLong("quantity", 0L),
+                                it.optBoolean("equipped"),
+                                0L));
                         }
                     }
                     String savedPassword = c.getString(5);
+                    JSONObject activeCls = ConditionEngine.pickActiveClass(inv, "", null);
                     out.put(new JSONObject().put("id", c.getLong(0)).put("username", c.getString(1)).put("note", c.getString(2))
-                        .put("gold", c.getLong(3)).put("acs", c.getLong(4)).put("has_password", !savedPassword.isEmpty())
+                        .put("gold", c.getLong(3)).put("acs", c.getLong(4))
+                        .put("player_level", c.isNull(8) ? JSONObject.NULL : c.getInt(8))
+                        .put("player_exp", c.isNull(9) ? JSONObject.NULL : c.getLong(9))
+                        .put("player_exp_to_level", c.isNull(10) ? JSONObject.NULL : c.getLong(10))
+                        .put("active_class", activeCls != null ? activeCls : JSONObject.NULL)
+                        .put("has_password", !savedPassword.isEmpty())
                         .put("classes", classes).put("updated_at", c.getString(7)));
                 } catch (Exception ignored) {}
             }

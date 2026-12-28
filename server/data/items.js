@@ -18,10 +18,10 @@ export const INVENTORY_CATEGORIES = [
 
 export function buildInitialInventory() {
   return [
-    { char_item_id: 'ci-101', item_id: '1001', name: 'Legion Revenant', type: 'Class', slot: 'ar', ac: true, equipped: true, member: false, level: 100, quantity: 10, max_stack: 1, rarity: 40 },
-    { char_item_id: 'ci-102', item_id: '1002', name: 'Void Highlord', type: 'Class', slot: 'ar', ac: true, equipped: false, member: false, level: 100, quantity: 10, max_stack: 1, rarity: 40 },
-    { char_item_id: 'ci-103', item_id: '1003', name: 'ArchPaladin', type: 'Class', slot: 'ar', ac: false, equipped: false, member: false, level: 85, quantity: 8, max_stack: 1, rarity: 30 },
-    { char_item_id: 'ci-104', item_id: '1004', name: 'StoneCrusher', type: 'Class', slot: 'ar', ac: false, equipped: false, member: false, level: 70, quantity: 10, max_stack: 1, rarity: 30 },
+    { char_item_id: 'ci-101', item_id: '1001', name: 'Legion Revenant', type: 'Class', slot: 'ar', ac: true, equipped: true, member: false, level: 100, quantity: 302500, max_stack: 1, rarity: 40 },
+    { char_item_id: 'ci-102', item_id: '1002', name: 'Void Highlord', type: 'Class', slot: 'ar', ac: true, equipped: false, member: false, level: 100, quantity: 302500, max_stack: 1, rarity: 40 },
+    { char_item_id: 'ci-103', item_id: '1003', name: 'ArchPaladin', type: 'Class', slot: 'ar', ac: false, equipped: false, member: false, level: 85, quantity: 85000, max_stack: 1, rarity: 30 },
+    { char_item_id: 'ci-104', item_id: '1004', name: 'StoneCrusher', type: 'Class', slot: 'ar', ac: false, equipped: false, member: false, level: 70, quantity: 302500, max_stack: 1, rarity: 30 },
     { char_item_id: 'ci-105', item_id: '2001', name: 'Shadowed Naval Commander', type: 'Armor', slot: 'co', ac: true, equipped: true, member: false, level: 1, quantity: 1, max_stack: 1, rarity: 10 },
     { char_item_id: 'ci-106', item_id: '2002', name: 'Plate of the Fallen', type: 'Armor', slot: 'co', ac: false, equipped: false, member: true, level: 55, quantity: 1, max_stack: 1, rarity: 25 },
     { char_item_id: 'ci-107', item_id: '3001', name: 'Hollowborn Crest Helm', type: 'Helm', slot: 'he', ac: true, equipped: true, member: false, level: 1, quantity: 1, max_stack: 1, rarity: 20 },

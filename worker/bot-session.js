@@ -18,6 +18,10 @@ import {
   getItemQtyFromList,
   isBagNearFull,
   isNearGoldCap,
+  normalizeClassProgress,
+  pickActiveClass,
+  CLASS_RANK_THRESHOLDS,
+  CLASS_MAX_CP,
   updateQuestSlotValue,
 } from './condition-engine.js'
 
@@ -176,8 +180,11 @@ export class BotSession {
     this.playerHp = 0
     this.playerMaxHp = 0
     this.playerLevel = 1
+    this.playerLevelKnown = false
     this.playerExp = null
     this.playerExpToLevel = null
+    this.activeClassCp = 0
+    this.classGainedCp = new Map()
     this.bagSlots = 60
     this.bankSlots = 100
     this.goldCapWarned = false
@@ -225,6 +232,7 @@ export class BotSession {
       player_level: null,
       player_exp: null,
       player_exp_to_level: null,
+      active_class: null,
       gold: 0,
       exp: 0,
       kills: 0,
@@ -357,7 +365,32 @@ export class BotSession {
     return { ok: true, approved: accepted, purchase_id: pending.purchase_id }
   }
 
+  _refreshActiveClass() {
+    if (Array.isArray(this.inventory)) {
+      this.summary.classes = this.inventory
+        .filter((i) => i.type === 'Class' || String(i.slot || '').toLowerCase() === 'ar')
+        .map((i) => normalizeClassProgress(i.name, i.quantity || 0, {
+          equipped: i.equipped,
+          gained: this.classGainedCp.get(normalizeName(i.name)) || 0,
+        }))
+      const picked = pickActiveClass(this.inventory, this.activeClassName, this.classGainedCp)
+      if (picked) {
+        this.activeClassName = picked.name
+        this.activeClassCp = picked.cp
+        this.summary.active_class = picked
+        return
+      }
+    }
+    if (this.activeClassName) {
+      this.summary.active_class = normalizeClassProgress(this.activeClassName, this.activeClassCp, {
+        equipped: true,
+        gained: this.classGainedCp.get(normalizeName(this.activeClassName)) || 0,
+      })
+    }
+  }
+
   _refreshRequirements() {
+    this._refreshActiveClass()
     this.summary.requirements = buildRequirements(this.commands, this.scriptName, this._getConditionState())
     this.summary.bag_slots = this.bagSlots
     this.summary.bank_slots = this.bankSlots
@@ -412,6 +445,9 @@ export class BotSession {
       if (this.dirtyInventory || this.dirtyBank) {
         if (this.gold !== null) body.gold = this.gold
         if (this.acs !== null) body.acs = this.acs
+        if (this.playerLevelKnown && this.playerLevel > 0) body.player_level = this.playerLevel
+        if (this.playerExp !== null) body.player_exp = this.playerExp
+        if (this.playerExpToLevel !== null) body.player_exp_to_level = this.playerExpToLevel
         if (Array.isArray(this.inventory)) body.inventory = this.inventory
         if (Array.isArray(this.reputation)) body.reputation = this.reputation
         if (this.dirtyBank && Array.isArray(this.bank)) body.bank = this.bank
@@ -845,14 +881,26 @@ export class BotSession {
         if (clsItem && !clsItem.equipped) {
           client.sendXt('equipItem', this.roomId, clsItem.item_id)
           this.log(`[class] equip ${clsItem.name} (id=${clsItem.item_id})`)
+          for (const item of this.inventory) {
+            if (item.type === 'Class' || String(item.slot || '').toLowerCase() === 'ar') {
+              item.equipped = item === clsItem
+            }
+          }
           this.activeClassName = clsItem.name
+          this.activeClassCp = Number(clsItem.quantity || 0)
+          this._refreshActiveClass()
+          this.dirtyInventory = true
           await this._abortableSleep(500)
         } else if (clsItem?.equipped) {
           this.activeClassName = clsItem.name
+          this.activeClassCp = Number(clsItem.quantity || 0)
+          this._refreshActiveClass()
           this.log(`[class] ${clsItem.name} sudah dipakai`)
         }
       } else if (equippedClass) {
         this.activeClassName = equippedClass.name
+        this.activeClassCp = Number(equippedClass.quantity || 0)
+        this._refreshActiveClass()
       }
 
       this.classProfile = getClassProfile(this.activeClassName)
@@ -1074,15 +1122,8 @@ export class BotSession {
       const expGain = Number(pkt.args[1] || 0)
       const repGain = Number(pkt.args[2] || 0)
       const factionName = pkt.args[3] || this.targetFaction || ''
-      if (goldGain > 0) this.summary.gold += goldGain
-      if (expGain > 0) this.summary.exp += expGain
-      if (repGain > 0 && factionName) {
-        this._recordRepGain(factionName, repGain)
-      }
-      if (goldGain > 0 || expGain > 0 || repGain > 0) {
-        this._touchProgress()
-        this.log(`[reward] +${goldGain} gold, +${expGain} exp${repGain > 0 ? `, +${repGain} rep (${factionName})` : ''}`)
-      }
+      const cpGain = Number(pkt.args[4] || 0)
+      this._applyGoldExpReward({ goldGain, expGain, cpGain, repGain, factionName })
       return
     }
 
@@ -1090,22 +1131,88 @@ export class BotSession {
     this.log(`[rx] ${pkt.raw}`)
   }
 
+  _applyGoldExpReward({ goldGain = 0, expGain = 0, cpGain = 0, repGain = 0, factionName = '' }) {
+    const g = Math.max(0, Math.trunc(Number(goldGain || 0)))
+    const e = Math.max(0, Math.trunc(Number(expGain || 0)))
+    const cp = Math.max(0, Math.trunc(Number(cpGain || 0)))
+    const r = Math.max(0, Math.trunc(Number(repGain || 0)))
+
+    if (g > 0) {
+      this.summary.gold += g
+    }
+    if (e > 0) {
+      this.summary.exp += e
+      if (this.playerExp !== null) {
+        this.playerExp += e
+        this.summary.player_exp = this.playerExp
+        this.dirtyInventory = true
+      }
+    }
+    if (cp > 0) {
+      const eq = Array.isArray(this.inventory)
+        ? (this.inventory.find((i) => (i.type === 'Class' || String(i.slot || '').toLowerCase() === 'ar') && i.equipped) ||
+          this.inventory.find((i) => (i.type === 'Class' || String(i.slot || '').toLowerCase() === 'ar') && normalizeName(i.name) === normalizeName(this.activeClassName)))
+        : null
+      const clsName = eq?.name || this.activeClassName || 'Class'
+      const curCp = eq ? Number(eq.quantity || 0) : Number(this.activeClassCp || 0)
+      const prevRank = normalizeClassProgress(clsName, curCp).rank
+      const nextCp = Math.min(CLASS_MAX_CP, curCp + cp)
+      if (eq) eq.quantity = nextCp
+      this.activeClassCp = nextCp
+      const clsKey = normalizeName(clsName)
+      this.classGainedCp.set(clsKey, (this.classGainedCp.get(clsKey) || 0) + cp)
+      this.dirtyInventory = true
+      this._refreshActiveClass()
+      const newRank = normalizeClassProgress(clsName, nextCp).rank
+      if (newRank > prevRank) {
+        this.log(`[class] ${clsName} naik ke Rank ${newRank}!`)
+      }
+    }
+    if (r > 0 && factionName) {
+      this._recordRepGain(factionName, r)
+    }
+    if (g > 0 || e > 0 || cp > 0 || r > 0) {
+      this._touchProgress()
+      const parts = []
+      if (g > 0) parts.push(`+${g} gold`)
+      if (e > 0) parts.push(`+${e} exp`)
+      if (cp > 0) parts.push(`+${cp} cp`)
+      if (r > 0 && factionName) parts.push(`+${r} rep (${factionName})`)
+      this.log(`[reward] ${parts.join(', ')}`)
+    }
+  }
+
   _applyLevelExp(data) {
     if (!data || typeof data !== 'object') return
+    const prevLevel = this.playerLevelKnown ? this.playerLevel : 0
     const lvlRaw = data.intLevel ?? data.iLvl
     if (lvlRaw !== undefined && Number.isSafeInteger(Number(lvlRaw)) && Number(lvlRaw) > 0) {
       this.playerLevel = Number(lvlRaw)
+      this.playerLevelKnown = true
       this.summary.player_level = this.playerLevel
+      this.dirtyInventory = true
     }
     const expRaw = data.intExp ?? data.xp
     if (expRaw !== undefined && Number.isFinite(Number(expRaw)) && Number(expRaw) >= 0) {
       this.playerExp = Math.trunc(Number(expRaw))
       this.summary.player_exp = this.playerExp
+      this.dirtyInventory = true
     }
     const nextExpRaw = data.intExpToLevel
     if (nextExpRaw !== undefined && Number.isFinite(Number(nextExpRaw)) && Number(nextExpRaw) > 0) {
       this.playerExpToLevel = Math.trunc(Number(nextExpRaw))
       this.summary.player_exp_to_level = this.playerExpToLevel
+      this.dirtyInventory = true
+    }
+    if (typeof data.strClassName === 'string' && data.strClassName.trim() && !Array.isArray(this.inventory)) {
+      this.activeClassName = data.strClassName.trim()
+      if (data.iCP !== undefined && Number.isFinite(Number(data.iCP))) {
+        this.activeClassCp = Math.max(0, Math.trunc(Number(data.iCP)))
+      }
+      this._refreshActiveClass()
+    }
+    if (prevLevel > 0 && this.playerLevel > prevLevel && data.cmd === 'levelUp') {
+      this.log(`[level] Level Up! Level ${this.playerLevel} (EXP ${this.playerExp ?? 0}/${this.playerExpToLevel ?? '-'})`)
     }
   }
 
@@ -1158,6 +1265,22 @@ export class BotSession {
         this._refreshRequirements()
         this.log(`[quest] progres update slot=${slot} nilai=${val}`)
       }
+      return
+    }
+
+    if (cmd === 'addGoldExp') {
+      const goldGain = Number(obj.intGold ?? obj.iGold ?? 0)
+      const expGain = Number(obj.intExp ?? obj.iExp ?? 0)
+      const cpGain = Number(obj.iCP ?? 0)
+      const repGain = Number(obj.iRep ?? 0)
+      let factionName = String(obj.sFaction || '').trim()
+      if (!factionName && obj.FactionID !== undefined && Array.isArray(this.reputation)) {
+        const fid = String(obj.FactionID)
+        const matched = this.reputation.find((f) => String(f.faction_id || '') === fid)
+        if (matched?.name) factionName = matched.name
+      }
+      if (!factionName && repGain > 0) factionName = this.targetFaction || ''
+      this._applyGoldExpReward({ goldGain, expGain, cpGain, repGain, factionName })
       return
     }
 
@@ -1217,9 +1340,7 @@ export class BotSession {
       if (Array.isArray(obj.factions)) {
         this.reputation = obj.factions.map(normalizeFaction)
       }
-      this.summary.classes = this.inventory
-        .filter((i) => i.type === 'Class' || i.slot.toLowerCase() === 'ar')
-        .map((i) => ({ name: i.name, equipped: i.equipped }))
+      this._refreshActiveClass()
       this.inventoryLoaded = true
       this.dirtyInventory = true
       if (previousInventory !== JSON.stringify(this.inventory)) this._touchProgress()
@@ -1406,7 +1527,30 @@ export class BotSession {
       return
     }
 
-    if (cmd === 'uotls' || cmd === 'equipItem' || cmd === 'updateClass' || cmd === 'wearItem' || cmd === 'sars') return
+    if (cmd === 'equipItem' || cmd === 'updateClass') {
+      const isSelf = !obj?.uid || !this.userId || String(obj.uid) === String(this.userId)
+      const itemId = obj?.ItemID !== undefined ? String(obj.ItemID) : ''
+      if (isSelf && itemId && Array.isArray(this.inventory)) {
+        const clsItem = this.inventory.find(
+          (i) => (i.type === 'Class' || String(i.slot || '').toLowerCase() === 'ar') && String(i.item_id) === itemId,
+        )
+        if (clsItem) {
+          for (const item of this.inventory) {
+            if (item.type === 'Class' || String(item.slot || '').toLowerCase() === 'ar') {
+              item.equipped = item === clsItem
+            }
+          }
+          this.activeClassName = clsItem.name
+          this.activeClassCp = Number(clsItem.quantity || 0)
+          this.classProfile = getClassProfile(clsItem.name)
+          this.dirtyInventory = true
+          this._refreshActiveClass()
+        }
+      }
+      return
+    }
+
+    if (cmd === 'uotls' || cmd === 'wearItem' || cmd === 'sars') return
     if (obj?.cmd) this.log(`[json] cmd=${obj.cmd}`)
   }
 

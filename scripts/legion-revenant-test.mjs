@@ -7,6 +7,8 @@ import {
   evaluateCondition,
   evaluateQuestProgress,
   getQuestSlotValue,
+  normalizeClassProgress,
+  pickActiveClass,
   updateQuestSlotValue,
 } from '../worker/condition-engine.js'
 import { STARTER_SCRIPTS, parseGbot } from '../server/gbot.js'
@@ -203,7 +205,7 @@ async function runMockSfsScenarios() {
     assert.ok(!sfs.txLog.some((x) => x.includes('%buyItem%')), 'Must NOT buy Undead Warrior when #793 already done')
     assert.equal(ingest.latest.terminal.error ?? null, null)
     assert.equal(ingest.latest.summary.player_level, 85)
-    assert.equal(ingest.latest.summary.player_exp, 123456)
+    assert.equal(ingest.latest.summary.player_exp, 123506)
     assert.equal(ingest.latest.summary.player_exp_to_level, 500000)
     assert.equal(ingest.latest.summary.exp, 50)
   }
@@ -423,6 +425,63 @@ async function runMockSfsScenarios() {
     })
     assert.ok(!sfs.txLog.some((x) => x.includes('%buyItem%')))
     assert.match(ingest.latest.terminal.error || '', /Harga .* berubah/)
+  }
+
+  // Scenario G: Player EXP + Active Class Rank/CP progression via loadInventoryBig, json addGoldExp, updateClass, levelUp
+  {
+    const rank1 = normalizeClassProgress('Mage', 450, { equipped: true })
+    assert.equal(rank1.rank, 1)
+    assert.equal(rank1.current_cp, 450)
+    assert.equal(rank1.required_cp, 900)
+    assert.equal(rank1.percent, 50)
+    const rank4 = normalizeClassProgress('Ninja', 15250, { equipped: true, gained: 250 })
+    assert.equal(rank4.rank, 4)
+    assert.equal(rank4.current_cp, 5250)
+    assert.equal(rank4.required_cp, 12500)
+    assert.equal(rank4.gained, 250)
+    const rank10 = normalizeClassProgress('Legion Revenant', 302500, { equipped: true })
+    assert.equal(rank10.rank, 10)
+    assert.equal(rank10.maxed, true)
+    assert.equal(rank10.percent, 100)
+
+    const { ingest } = await runSession({
+      commands: [{ type: 'delay', ms: 60 }, { type: 'delay', ms: 60 }],
+      sfsHandler({ frame, send }) {
+        if (frame.includes('%firstJoin%')) {
+          send(deflateJson({ cmd: 'moveToArea', areaId: 10, areaName: 'battleon-1', mondef: [], monmap: [], monBranch: [] }))
+          send(deflateJson({
+            cmd: 'initUserData',
+            data: { strUsername: 'MockLR', intLevel: 50, intExp: 9000, intExpToLevel: 10000 },
+          }))
+        } else if (frame.includes('%retrieveInventory%')) {
+          send(deflateJson({
+            cmd: 'loadInventoryBig',
+            iGold: 1000,
+            iCoins: 0,
+            iLvl: 50,
+            items: [
+              { CharItemID: '1', ItemID: '10', sName: 'Mage', sType: 'Class', sES: 'ar', bEquip: 1, iLvl: 50, iQty: 850 },
+              { CharItemID: '2', ItemID: '20', sName: 'Legion Revenant', sType: 'Class', sES: 'ar', bEquip: 0, iLvl: 50, iQty: 302500 },
+            ],
+            factions: [],
+          }))
+          // Gain 100 CP (850 -> 950 Rank 2!) and 500 EXP via AQW JSON addGoldExp
+          send(deflateJson({ cmd: 'addGoldExp', intGold: 120, intExp: 500, iCP: 100 }))
+          // Level up event
+          send(deflateJson({ cmd: 'levelUp', intLevel: 51, xp: 200, intExpToLevel: 12500 }))
+        }
+      },
+    })
+    assert.equal(ingest.latest.summary.player_level, 51)
+    assert.equal(ingest.latest.summary.player_exp, 200)
+    assert.equal(ingest.latest.summary.player_exp_to_level, 12500)
+    assert.equal(ingest.latest.summary.exp, 500)
+    assert.equal(ingest.latest.summary.active_class?.name, 'Mage')
+    assert.equal(ingest.latest.summary.active_class?.rank, 2)
+    assert.equal(ingest.latest.summary.active_class?.cp, 950)
+    assert.equal(ingest.latest.summary.active_class?.current_cp, 50)
+    assert.equal(ingest.latest.summary.active_class?.required_cp, 2700)
+    assert.equal(ingest.latest.summary.active_class?.gained, 100)
   }
 }
 

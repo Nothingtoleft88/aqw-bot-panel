@@ -20,7 +20,7 @@ import org.json.JSONObject;
 
 public final class PanelDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "panel.db";
-    private static final int DB_VERSION = 2;
+    private static final int DB_VERSION = 3;
     private static final String BOOTSTRAP_PREFS = "panel_bootstrap";
     private static final String BOOTSTRAP_PASSWORD = "initial_password";
     private static final String BOOTSTRAP_USER = "initial_user";
@@ -93,7 +93,8 @@ public final class PanelDb extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE IF NOT EXISTS characters ("
             + "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, username TEXT NOT NULL, "
             + "password_enc TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', gold INTEGER NOT NULL DEFAULT 0, "
-            + "acs INTEGER NOT NULL DEFAULT 0, inventory_json TEXT NOT NULL DEFAULT '[]', reputation_json TEXT NOT NULL DEFAULT '[]', "
+            + "acs INTEGER NOT NULL DEFAULT 0, level INTEGER, exp INTEGER, exp_to_level INTEGER, "
+            + "inventory_json TEXT NOT NULL DEFAULT '[]', reputation_json TEXT NOT NULL DEFAULT '[]', "
             + "bank_json TEXT NOT NULL DEFAULT '[]', temp_inventory_json TEXT NOT NULL DEFAULT '[]', "
             + "bag_slots INTEGER NOT NULL DEFAULT 60, bank_slots INTEGER NOT NULL DEFAULT 100, "
             + "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
@@ -145,6 +146,15 @@ public final class PanelDb extends SQLiteOpenHelper {
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         if (oldVersion < 2) addReferenceCleanup(db);
+        if (oldVersion < 3) {
+            java.util.Set<String> cols = new java.util.HashSet<>();
+            try (Cursor tc = db.rawQuery("PRAGMA table_info(characters)", null)) {
+                while (tc.moveToNext()) cols.add(tc.getString(1));
+            }
+            if (!cols.contains("level")) db.execSQL("ALTER TABLE characters ADD COLUMN level INTEGER");
+            if (!cols.contains("exp")) db.execSQL("ALTER TABLE characters ADD COLUMN exp INTEGER");
+            if (!cols.contains("exp_to_level")) db.execSQL("ALTER TABLE characters ADD COLUMN exp_to_level INTEGER");
+        }
     }
 
     private static void addReferenceCleanup(SQLiteDatabase db) {
@@ -357,16 +367,26 @@ public final class PanelDb extends SQLiteOpenHelper {
             String aqwUser = "-";
             long gold = 0, acs = 0;
             int bagSlots = 60, bankSlots = 100, bagCount = 0, bankCount = 0;
+            Integer charLevel = null;
+            Long charExp = null, charExpToLevel = null;
+            JSONObject fallbackActiveClass = null;
             if (charId != null) {
-                try (Cursor cc = getReadableDatabase().rawQuery("SELECT username, gold, acs, bag_slots, bank_slots, inventory_json, bank_json FROM characters WHERE id = ?", new String[]{String.valueOf(charId)})) {
+                try (Cursor cc = getReadableDatabase().rawQuery("SELECT username, gold, acs, bag_slots, bank_slots, inventory_json, bank_json, level, exp, exp_to_level FROM characters WHERE id = ?", new String[]{String.valueOf(charId)})) {
                     if (cc.moveToFirst()) {
                         aqwUser = cc.getString(0);
                         gold = cc.getLong(1);
                         acs = cc.getLong(2);
                         bagSlots = cc.getInt(3);
                         bankSlots = cc.getInt(4);
-                        try { bagCount = new JSONArray(cc.getString(5)).length(); } catch (Exception ignored) {}
+                        try {
+                            JSONArray inv = new JSONArray(cc.getString(5));
+                            bagCount = inv.length();
+                            fallbackActiveClass = ConditionEngine.pickActiveClass(inv, c.getString(c.getColumnIndexOrThrow("selected_class")), null);
+                        } catch (Exception ignored) {}
                         try { bankCount = new JSONArray(cc.getString(6)).length(); } catch (Exception ignored) {}
+                        if (!cc.isNull(7)) charLevel = cc.getInt(7);
+                        if (!cc.isNull(8)) charExp = cc.getLong(8);
+                        if (!cc.isNull(9)) charExpToLevel = cc.getLong(9);
                     }
                 }
             }
@@ -375,10 +395,12 @@ public final class PanelDb extends SQLiteOpenHelper {
             if ("-".equals(aqwUser) && latestRun != null) aqwUser = latestRun.optString("aqw_user", "-");
 
             long uptime = 0;
-            if (latestRun != null) {
-                JSONObject sum = latestRun.optJSONObject("summary");
-                if (sum != null) uptime = sum.optLong("duration_seconds", 0);
-            }
+            JSONObject runSum = latestRun != null ? latestRun.optJSONObject("summary") : null;
+            if (runSum != null) uptime = runSum.optLong("duration_seconds", 0);
+            Object runLvl = (runSum != null && !runSum.isNull("player_level")) ? runSum.opt("player_level") : charLevel;
+            Object runExp = (runSum != null && !runSum.isNull("player_exp")) ? runSum.opt("player_exp") : charExp;
+            Object runExpNext = (runSum != null && !runSum.isNull("player_exp_to_level")) ? runSum.opt("player_exp_to_level") : charExpToLevel;
+            JSONObject activeCls = (runSum != null && !runSum.isNull("active_class")) ? runSum.optJSONObject("active_class") : fallbackActiveClass;
 
             JSONObject o = new JSONObject();
             o.put("id", id);
@@ -412,6 +434,10 @@ public final class PanelDb extends SQLiteOpenHelper {
             o.put("bag_slots", bagSlots);
             o.put("bank_count", bankCount);
             o.put("bank_slots", bankSlots);
+            o.put("player_level", runLvl == null ? JSONObject.NULL : runLvl);
+            o.put("player_exp", runExp == null ? JSONObject.NULL : runExp);
+            o.put("player_exp_to_level", runExpNext == null ? JSONObject.NULL : runExpNext);
+            o.put("active_class", activeCls == null ? JSONObject.NULL : activeCls);
             o.put("uptime_seconds", uptime);
             o.put("engine_mode", "live");
             o.put("created_at", c.getString(c.getColumnIndexOrThrow("created_at")));

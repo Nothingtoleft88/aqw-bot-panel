@@ -99,6 +99,7 @@ public final class BotSession {
     private volatile String currentCell = "Enter";
     private int actionId = 0;
     private volatile int playerLevel;
+    private volatile boolean playerLevelKnown = false;
     private volatile int playerHp = 0;
     private volatile int playerMaxHp = 0;
     private volatile boolean playerDead = false;
@@ -125,6 +126,9 @@ public final class BotSession {
     private volatile boolean userDataLoaded = false;
     private volatile Long playerExp = null;
     private volatile Long playerExpToLevel = null;
+    private volatile String activeClassName = "";
+    private volatile long activeClassCp = 0L;
+    private final Map<String, Long> classGainedCp = new ConcurrentHashMap<>();
     private final List<Mob> roomMonsters = new ArrayList<>();
     private ClassProfiles.Profile classProfile;
 
@@ -198,6 +202,7 @@ public final class BotSession {
         this.watchdogTimeoutSec = Math.max(30, botCfg.optInt("watchdog_timeout_sec", 180));
         this.autoServerHop = botCfg.optBoolean("auto_server_hop", true);
         this.scriptNeededItems = ConditionEngine.extractScriptItemNames(this.commands);
+        this.activeClassName = this.selectedClass;
         this.classProfile = ClassProfiles.getClassProfile(this.selectedClass);
 
         for (int i = 0; i < this.commands.length(); i++) {
@@ -549,24 +554,38 @@ public final class BotSession {
 
             // Class equip & auto-enhance
             String activeCls = selectedClass;
+            JSONObject equippedEntry = null;
+            JSONObject targetEntry = null;
             for (int i = 0; i < inventory.length(); i++) {
                 JSONObject it = inventory.optJSONObject(i);
                 if (it == null) continue;
                 boolean isCls = "Class".equals(it.optString("type")) || "ar".equalsIgnoreCase(it.optString("slot"));
                 if (!isCls) continue;
+                if (it.optBoolean("equipped")) equippedEntry = it;
                 if (!selectedClass.isEmpty() && it.optString("name").equalsIgnoreCase(selectedClass)) {
-                    if (!it.optBoolean("equipped")) {
-                        c.sendXt("equipItem", roomId, it.optString("item_id"));
-                        log("[class] equip " + it.optString("name"));
-                        sleepSafe(500);
-                    }
-                    activeCls = it.optString("name");
-                    break;
-                } else if (selectedClass.isEmpty() && it.optBoolean("equipped")) {
-                    activeCls = it.optString("name");
+                    targetEntry = it;
                 }
             }
+            JSONObject chosenCls = targetEntry != null ? targetEntry : equippedEntry;
+            if (chosenCls != null) {
+                activeCls = chosenCls.optString("name", activeCls);
+                activeClassCp = chosenCls.optLong("quantity", 0L);
+                if (targetEntry != null && !targetEntry.optBoolean("equipped")) {
+                    c.sendXt("equipItem", roomId, targetEntry.optString("item_id"));
+                    log("[class] equip " + activeCls);
+                    for (int i = 0; i < inventory.length(); i++) {
+                        JSONObject it = inventory.optJSONObject(i);
+                        if (it != null && ("Class".equals(it.optString("type")) || "ar".equalsIgnoreCase(it.optString("slot")))) {
+                            try { it.put("equipped", it == targetEntry); } catch (Exception ignored) {}
+                        }
+                    }
+                    persistCharacter();
+                    sleepSafe(500);
+                }
+            }
+            activeClassName = activeCls;
             classProfile = ClassProfiles.getClassProfile(activeCls);
+            updateSummary(1, "Memulai script...", "running");
             log("[class] profile=" + classProfile.label + " | mode=" + combatMode);
             if (autoEnhance && !stopping) runAutoEnhance(c);
             if (autoBankAc && !stopping) autoBankAcItems();
@@ -649,10 +668,60 @@ public final class BotSession {
             long g = parseLong(args[0]), e = parseLong(args[1]);
             long r = args.length > 2 ? parseLong(args[2]) : 0;
             String f = args.length > 3 ? args[3] : targetFaction;
-            if (g > 0) sessionGold += g;
-            if (e > 0) sessionExp += e;
-            if (r > 0 && !f.isEmpty()) recordRepGain(f, r);
-            if (g > 0 || e > 0 || r > 0) log("[reward] +" + g + " gold, +" + e + " exp" + (r > 0 ? ", +" + r + " rep (" + f + ")" : ""));
+            long cp = args.length > 4 ? parseLong(args[4]) : 0;
+            applyGoldExpReward(g, e, cp, r, f);
+        }
+    }
+
+    private void applyGoldExpReward(long g, long e, long cp, long r, String factionName) {
+        if (g > 0) {
+            sessionGold += g;
+        }
+        if (e > 0) {
+            sessionExp += e;
+            if (playerExp != null) playerExp += e;
+        }
+        boolean classChanged = false;
+        if (cp > 0) {
+            JSONObject eq = null;
+            JSONObject named = null;
+            synchronized (this) {
+                for (int i = 0; i < inventory.length(); i++) {
+                    JSONObject it = inventory.optJSONObject(i);
+                    if (it == null) continue;
+                    boolean isCls = "Class".equalsIgnoreCase(it.optString("type")) || "ar".equalsIgnoreCase(it.optString("slot"));
+                    if (!isCls) continue;
+                    if (it.optBoolean("equipped") && eq == null) eq = it;
+                    if (!activeClassName.isEmpty() && it.optString("name").equalsIgnoreCase(activeClassName) && named == null) named = it;
+                }
+                JSONObject targetCls = eq != null ? eq : named;
+                String clsName = targetCls != null ? targetCls.optString("name", activeClassName) : (activeClassName.isEmpty() ? "Class" : activeClassName);
+                long curCp = targetCls != null ? targetCls.optLong("quantity", activeClassCp) : activeClassCp;
+                int prevRank = ConditionEngine.normalizeClassProgress(clsName, curCp, true, 0L).optInt("rank", 1);
+                long nextCp = Math.min(ConditionEngine.CLASS_MAX_CP, curCp + cp);
+                if (targetCls != null) {
+                    try { targetCls.put("quantity", nextCp); } catch (Exception ignored) {}
+                }
+                activeClassCp = nextCp;
+                String clsKey = ConditionEngine.itemKey(clsName);
+                classGainedCp.put(clsKey, classGainedCp.getOrDefault(clsKey, 0L) + cp);
+                classChanged = true;
+                int newRank = ConditionEngine.normalizeClassProgress(clsName, nextCp, true, 0L).optInt("rank", 1);
+                if (newRank > prevRank) log("[class] " + clsName + " naik ke Rank " + newRank + "!");
+            }
+        }
+        if (r > 0 && factionName != null && !factionName.isEmpty()) recordRepGain(factionName, r);
+        if ((e > 0 && playerExp != null) || classChanged) {
+            if (sessionReady) persistCharacter();
+        }
+        if (g > 0 || e > 0 || cp > 0 || r > 0) {
+            lastProgressAt = SystemClock.elapsedRealtime();
+            StringBuilder sb = new StringBuilder("[reward]");
+            if (g > 0) sb.append(" +").append(g).append(" gold");
+            if (e > 0) sb.append(" +").append(e).append(" exp");
+            if (cp > 0) sb.append(" +").append(cp).append(" cp");
+            if (r > 0 && factionName != null && !factionName.isEmpty()) sb.append(" +").append(r).append(" rep (").append(factionName).append(")");
+            log(sb.toString());
         }
     }
 
@@ -699,8 +768,60 @@ public final class BotSession {
             }
             return;
         }
+        if ("addGoldExp".equals(cmd)) {
+            long g = obj.optLong("intGold", obj.optLong("iGold", 0));
+            long e = obj.optLong("intExp", obj.optLong("iExp", 0));
+            long cp = obj.optLong("iCP", 0);
+            long r = obj.optLong("iRep", 0);
+            String facName = obj.optString("sFaction", "").trim();
+            if (facName.isEmpty() && obj.has("FactionID")) {
+                String fid = obj.optString("FactionID", "");
+                for (int i = 0; i < reputation.length(); i++) {
+                    JSONObject f = reputation.optJSONObject(i);
+                    if (f != null && fid.equals(f.optString("faction_id", ""))) {
+                        facName = f.optString("name", "");
+                        break;
+                    }
+                }
+            }
+            if (facName.isEmpty() && r > 0) facName = targetFaction;
+            applyGoldExpReward(g, e, cp, r, facName);
+            return;
+        }
         if ("levelUp".equals(cmd) || "balance".equals(cmd)) {
             applyLevelExp(obj);
+            if (sessionReady) persistCharacter();
+            return;
+        }
+        if ("equipItem".equals(cmd) || "updateClass".equals(cmd)) {
+            String uid = obj.optString("uid", "");
+            String itemId = obj.optString("ItemID", "");
+            boolean isSelf = uid.isEmpty() || userIdAqw.isEmpty() || uid.equals(userIdAqw);
+            if (isSelf && !itemId.isEmpty()) {
+                synchronized (this) {
+                    JSONObject matched = null;
+                    for (int i = 0; i < inventory.length(); i++) {
+                        JSONObject it = inventory.optJSONObject(i);
+                        if (it != null && ("Class".equalsIgnoreCase(it.optString("type")) || "ar".equalsIgnoreCase(it.optString("slot")))
+                                && itemId.equals(it.optString("item_id"))) {
+                            matched = it;
+                            break;
+                        }
+                    }
+                    if (matched != null) {
+                        for (int i = 0; i < inventory.length(); i++) {
+                            JSONObject it = inventory.optJSONObject(i);
+                            if (it != null && ("Class".equalsIgnoreCase(it.optString("type")) || "ar".equalsIgnoreCase(it.optString("slot")))) {
+                                try { it.put("equipped", it == matched); } catch (Exception ignored) {}
+                            }
+                        }
+                        activeClassName = matched.optString("name", activeClassName);
+                        activeClassCp = matched.optLong("quantity", 0L);
+                        classProfile = ClassProfiles.getClassProfile(activeClassName);
+                    }
+                }
+                if (sessionReady) persistCharacter();
+            }
             return;
         }
         if ("getQuests".equals(cmd) && obj.opt("quests") != null) {
@@ -749,6 +870,11 @@ public final class BotSession {
             }
             synchronized (this) {
                 inventory = normInv;
+                JSONObject activeCls = ConditionEngine.pickActiveClass(normInv, activeClassName, classGainedCp);
+                if (activeCls != null) {
+                    activeClassName = activeCls.optString("name", activeClassName);
+                    activeClassCp = activeCls.optLong("cp", activeClassCp);
+                }
                 updateBalances(obj);
                 applyLevelExp(obj);
                 if (obj.has("iBagSlots")) bagSlots = Math.max(10, obj.optInt("iBagSlots", bagSlots));
@@ -1395,8 +1521,12 @@ public final class BotSession {
 
     private void applyLevelExp(JSONObject data) {
         if (data == null) return;
+        int prevLevel = playerLevelKnown ? playerLevel : 0;
         Integer lvl = AqwApi.intField(data, "intLevel", "iLvl");
-        if (lvl != null && lvl > 0) playerLevel = lvl;
+        if (lvl != null && lvl > 0) {
+            playerLevel = lvl;
+            playerLevelKnown = true;
+        }
         if (data.has("intExp") || data.has("xp")) {
             long expVal = data.optLong("intExp", data.optLong("xp", -1));
             if (expVal >= 0) playerExp = expVal;
@@ -1404,6 +1534,14 @@ public final class BotSession {
         if (data.has("intExpToLevel")) {
             long nextVal = data.optLong("intExpToLevel", -1);
             if (nextVal > 0) playerExpToLevel = nextVal;
+        }
+        String clsNm = data.optString("strClassName", "").trim();
+        if (!clsNm.isEmpty() && inventory.length() == 0) {
+            activeClassName = clsNm;
+            if (data.has("iCP")) activeClassCp = Math.max(0L, data.optLong("iCP", 0L));
+        }
+        if (prevLevel > 0 && playerLevel > prevLevel && "levelUp".equals(data.optString("cmd"))) {
+            log("[level] Level Up! Level " + playerLevel + " (EXP " + (playerExp != null ? playerExp : 0) + "/" + (playerExpToLevel != null ? playerExpToLevel : 0) + ")");
         }
     }
 
@@ -1571,6 +1709,9 @@ public final class BotSession {
         ContentValues v = new ContentValues();
         if (goldKnown) v.put("gold", gold);
         if (acsKnown) v.put("acs", acs);
+        if (playerLevelKnown && playerLevel > 0) v.put("level", playerLevel);
+        if (playerExp != null) v.put("exp", playerExp);
+        if (playerExpToLevel != null) v.put("exp_to_level", playerExpToLevel);
         v.put("bag_slots", bagSlots);
         v.put("bank_slots", bankSlots);
         v.put("inventory_json", inventory.toString());
@@ -1589,11 +1730,17 @@ public final class BotSession {
     private synchronized void updateSummary(int step, String stage, String state) {
         if (stopping && "running".equals(state)) return;
         try {
+            JSONObject activeClsJson = ConditionEngine.pickActiveClass(inventory, activeClassName, classGainedCp);
+            if (activeClsJson == null && activeClassName != null && !activeClassName.isEmpty()) {
+                long gained = classGainedCp.getOrDefault(ConditionEngine.itemKey(activeClassName), 0L);
+                activeClsJson = ConditionEngine.normalizeClassProgress(activeClassName, activeClassCp, true, gained);
+            }
             summary.put("id", "run-" + runId).put("state", state).put("stage", stage)
                 .put("step", step).put("steps", Math.max(1, commands.length())).put("loop", loopScript)
                 .put("player_level", playerLevel > 0 ? playerLevel : JSONObject.NULL)
                 .put("player_exp", playerExp != null ? playerExp : JSONObject.NULL)
                 .put("player_exp_to_level", playerExpToLevel != null ? playerExpToLevel : JSONObject.NULL)
+                .put("active_class", activeClsJson != null ? activeClsJson : JSONObject.NULL)
                 .put("pending_purchase", pendingPurchase != null ? pendingPurchase : JSONObject.NULL)
                 .put("gold", sessionGold).put("exp", sessionExp).put("kills", kills).put("deaths", deaths)
                 .put("quests_completed", questsDone)

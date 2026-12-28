@@ -3,7 +3,7 @@ import { config } from './config.js'
 import { decryptSecret } from './crypto.js'
 import { SERVERS, fetchLiveServers } from './data/servers.js'
 import { BotSession } from '../worker/bot-session.js'
-import { GOLD_CAP, buildRequirements, decideDropAction, evaluateCondition, extractScriptItemNames } from '../worker/condition-engine.js'
+import { GOLD_CAP, buildRequirements, decideDropAction, evaluateCondition, extractScriptItemNames, normalizeClassProgress, pickActiveClass } from '../worker/condition-engine.js'
 import { emitBotEvent } from './events.js'
 import { notifyEvent } from './notifier.js'
 
@@ -107,11 +107,12 @@ export function buildBotPayload(botRow) {
     ? db.prepare('SELECT id, name, command_count FROM scripts WHERE id = ? AND user_id = ?').get(botRow.script_id, botRow.user_id)
     : null
   const character = botRow.character_id
-    ? db.prepare('SELECT id, username, gold, acs, bag_slots, bank_slots, bank_json, inventory_json FROM characters WHERE id = ? AND user_id = ?').get(botRow.character_id, botRow.user_id)
+    ? db.prepare('SELECT id, username, gold, acs, level, exp, exp_to_level, bag_slots, bank_slots, bank_json, inventory_json FROM characters WHERE id = ? AND user_id = ?').get(botRow.character_id, botRow.user_id)
     : null
   const bankItems = character ? parseJsonSafe(character.bank_json, []) : []
   const invItems = character ? parseJsonSafe(character.inventory_json, []) : []
   const latestRun = getLatestRun(botRow.id)
+  const fallbackActiveClass = pickActiveClass(invItems, botRow.selected_class || '')
   const runningSeconds =
     botRow.status === 'running' && latestRun?.started_at
       ? Math.max(0, Math.floor((Date.now() - Date.parse(latestRun.started_at)) / 1000))
@@ -149,6 +150,10 @@ export function buildBotPayload(botRow) {
     bag_slots: Number(character?.bag_slots || 60),
     bank_count: bankItems.length,
     bank_slots: Number(character?.bank_slots || 100),
+    player_level: latestRun?.summary?.player_level ?? character?.level ?? null,
+    player_exp: latestRun?.summary?.player_exp ?? character?.exp ?? null,
+    player_exp_to_level: latestRun?.summary?.player_exp_to_level ?? character?.exp_to_level ?? null,
+    active_class: latestRun?.summary?.active_class || fallbackActiveClass,
     uptime_seconds: runningSeconds,
     engine_mode: config.engineMode,
     created_at: botRow.created_at,
@@ -193,8 +198,13 @@ function createInitialSummary(runId, commands, character, scriptName = '', botRo
   const tempInventory = character ? parseJsonSafe(character.temp_inventory_json, []) : []
   const reputation = character ? parseJsonSafe(character.reputation_json, []) : []
   const classes = inventory
-    .filter((i) => i.type === 'Class')
-    .map((i) => ({ name: i.name, equipped: Boolean(i.equipped) }))
+    .filter((i) => i.type === 'Class' || String(i.slot || '').toLowerCase() === 'ar')
+    .map((i) => normalizeClassProgress(i.name, i.quantity || 0, { equipped: i.equipped }))
+  const activeClass = pickActiveClass(inventory, botRow?.selected_class || '')
+  const isSim = config.engineMode === 'simulator'
+  const initLevel = character?.level ?? (isSim ? 85 : null)
+  const initExp = character?.exp ?? (isSim ? 412500 : null)
+  const initExpToLevel = character?.exp_to_level ?? (isSim ? 625000 : null)
 
   const requirements = buildRequirements(commands, scriptName, {
     inventory,
@@ -213,9 +223,10 @@ function createInitialSummary(runId, commands, character, scriptName = '', botRo
     step: 1,
     steps: Math.max(1, commands.length),
     loop: true,
-    player_level: null,
-    player_exp: null,
-    player_exp_to_level: null,
+    player_level: initLevel,
+    player_exp: initExp,
+    player_exp_to_level: initExpToLevel,
+    active_class: activeClass,
     gold: 0,
     exp: 0,
     kills: 0,
@@ -372,6 +383,27 @@ function runSimulationTick(botId, runId) {
 
   summary.gold = (summary.gold || 0) + goldDelta
   summary.exp = (summary.exp || 0) + expDelta
+  if (expDelta > 0 && summary.player_exp != null && summary.player_exp_to_level != null) {
+    let nextExp = Number(summary.player_exp) + expDelta
+    let nextLvl = Number(summary.player_level || 85)
+    let nextCap = Number(summary.player_exp_to_level)
+    while (nextLvl < 100 && nextExp >= nextCap) {
+      nextExp -= nextCap
+      nextLvl += 1
+      nextCap = Math.round(nextCap * 1.15)
+    }
+    summary.player_level = nextLvl
+    summary.player_exp = nextExp
+    summary.player_exp_to_level = nextCap
+  }
+  if (expDelta > 0 && summary.active_class) {
+    const cpGain = Math.max(80, Math.round(expDelta * 0.22))
+    const prev = summary.active_class
+    summary.active_class = normalizeClassProgress(prev.name, Number(prev.cp || 0) + cpGain, {
+      equipped: true,
+      gained: Number(prev.gained || 0) + cpGain,
+    })
+  }
   summary.step = nextStep
   summary.steps = totalSteps
   summary.stage = nextCmd?.label || cmd.label

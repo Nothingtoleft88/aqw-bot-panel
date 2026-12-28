@@ -14,6 +14,61 @@ import org.json.JSONObject;
 public final class ConditionEngine {
     public static final long GOLD_CAP = 100_000_000L;
     public static final long GOLD_CAP_WARN = 95_000_000L;
+    public static final int[] RANK_TABLE = {0, 900, 3600, 10000, 22500, 44100, 78400, 129600, 202500, 302500};
+    public static final int CLASS_MAX_CP = 302500;
+
+    public static JSONObject normalizeClassProgress(String name, long rawCp, boolean equipped, long gained) {
+        long cp = Math.max(0L, Math.min(CLASS_MAX_CP, rawCp));
+        int rank = 1;
+        for (int i = 1; i < RANK_TABLE.length; i++) {
+            if (cp >= RANK_TABLE[i]) rank = i + 1;
+        }
+        int baseCp = RANK_TABLE[rank - 1];
+        int nextCp = rank >= 10 ? CLASS_MAX_CP : RANK_TABLE[rank];
+        long currentCp = rank >= 10 ? nextCp : Math.max(0L, cp - baseCp);
+        long requiredCp = rank >= 10 ? nextCp : Math.max(1L, nextCp - baseCp);
+        long remainingCp = rank >= 10 ? 0L : Math.max(0L, requiredCp - currentCp);
+        int percent = rank >= 10 ? 100 : (int) Math.min(100L, Math.round((currentCp * 100.0) / Math.max(1L, requiredCp)));
+        JSONObject out = new JSONObject();
+        try {
+            out.put("name", (name == null || name.trim().isEmpty()) ? "Unknown Class" : name);
+            out.put("equipped", equipped);
+            out.put("rank", rank);
+            out.put("cp", cp);
+            out.put("base_cp", baseCp);
+            out.put("next_cp", nextCp);
+            out.put("current_cp", currentCp);
+            out.put("required_cp", requiredCp);
+            out.put("remaining_cp", remainingCp);
+            out.put("maxed", rank >= 10);
+            out.put("percent", percent);
+            out.put("gained", Math.max(0L, gained));
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public static JSONObject pickActiveClass(JSONArray inv, String preferredName, Map<String, Long> gainedByName) {
+        if (inv == null) return null;
+        JSONObject equippedMatch = null;
+        JSONObject prefMatch = null;
+        JSONObject firstMatch = null;
+        String pref = itemKey(preferredName);
+        for (int i = 0; i < inv.length(); i++) {
+            JSONObject it = inv.optJSONObject(i);
+            if (it == null) continue;
+            boolean isCls = "Class".equalsIgnoreCase(it.optString("type")) || "ar".equalsIgnoreCase(it.optString("slot"));
+            if (!isCls) continue;
+            if (firstMatch == null) firstMatch = it;
+            if (it.optBoolean("equipped", false) && equippedMatch == null) equippedMatch = it;
+            if (!pref.isEmpty() && itemKey(it.optString("name")).equals(pref) && prefMatch == null) prefMatch = it;
+        }
+        JSONObject chosen = equippedMatch != null ? equippedMatch : (prefMatch != null ? prefMatch : firstMatch);
+        if (chosen == null) return null;
+        String clsName = chosen.optString("name", "Unknown Class");
+        long gained = gainedByName != null ? gainedByName.getOrDefault(itemKey(clsName), 0L) : 0L;
+        long cp = chosen.has("cp") ? chosen.optLong("cp", 0L) : chosen.optLong("quantity", 0L);
+        return normalizeClassProgress(clsName, cp, chosen.optBoolean("equipped", false), gained);
+    }
 
     public static final class DropDecision {
         public final boolean accept;

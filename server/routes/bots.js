@@ -10,6 +10,7 @@ import { openBotStream } from '../events.js'
 import { ingestWorkerBatch } from '../ingest.js'
 import { encryptSecret, decryptSecret } from '../crypto.js'
 import { fetchAqwCharacterSnapshot } from '../../worker/fetch-classes.js'
+import { normalizeClassProgress, pickActiveClass } from '../../worker/condition-engine.js'
 import { parseGbot } from '../gbot.js'
 import { requireAuth } from './auth.js'
 
@@ -111,13 +112,13 @@ router.get('/:id', async (req, res) => {
     }))
 
   const characters = db
-    .prepare('SELECT id, username, note, gold, acs, password_enc, inventory_json, updated_at FROM characters WHERE user_id = ? ORDER BY username ASC')
+    .prepare('SELECT id, username, note, gold, acs, level, exp, exp_to_level, password_enc, inventory_json, updated_at FROM characters WHERE user_id = ? ORDER BY username ASC')
     .all(req.user.id)
     .map((ch) => {
       const inv = parseJsonSafe(ch.inventory_json, [])
       const classes = inv
-        .filter((i) => i.type === 'Class')
-        .map((i) => ({ name: i.name, equipped: Boolean(i.equipped), rank: i.quantity || 1 }))
+        .filter((i) => i.type === 'Class' || String(i.slot || '').toLowerCase() === 'ar')
+        .map((i) => normalizeClassProgress(i.name, i.quantity || 0, { equipped: i.equipped }))
       const decrypted = ch.password_enc ? (() => { try { return decryptSecret(ch.password_enc) } catch { return '' } })() : ''
       return {
         id: ch.id,
@@ -125,6 +126,10 @@ router.get('/:id', async (req, res) => {
         note: ch.note,
         gold: ch.gold,
         acs: ch.acs,
+        player_level: ch.level ?? null,
+        player_exp: ch.exp ?? null,
+        player_exp_to_level: ch.exp_to_level ?? null,
+        active_class: pickActiveClass(inv),
         has_password: Boolean(decrypted && decrypted !== 'placeholder-not-real'),
         classes,
         updated_at: ch.updated_at,
@@ -201,6 +206,9 @@ function upsertCharacterFromSnapshot(userId, snapshot, plainPassword = '', saveT
   const repJson = snapshot.reputation ? JSON.stringify(snapshot.reputation) : (existing?.reputation_json || '[]')
   const gold = snapshot.gold !== null && snapshot.gold !== undefined ? Number(snapshot.gold) : (existing?.gold || 0)
   const acs = snapshot.acs !== null && snapshot.acs !== undefined ? Number(snapshot.acs) : (existing?.acs || 0)
+  const level = snapshot.player_level ?? existing?.level ?? null
+  const exp = snapshot.player_exp ?? existing?.exp ?? null
+  const expToLevel = snapshot.player_exp_to_level ?? existing?.exp_to_level ?? null
 
   if (existing) {
     const passEnc = saveToVault && plainPassword ? encryptSecret(plainPassword) : existing.password_enc
@@ -212,17 +220,17 @@ function upsertCharacterFromSnapshot(userId, snapshot, plainPassword = '', saveT
     } else {
       db.prepare(`
         UPDATE characters
-        SET username = ?, password_enc = ?, gold = ?, acs = ?, inventory_json = ?, reputation_json = ?, updated_at = ?
+        SET username = ?, password_enc = ?, gold = ?, acs = ?, level = ?, exp = ?, exp_to_level = ?, inventory_json = ?, reputation_json = ?, updated_at = ?
         WHERE id = ?
-      `).run(snapshot.username, passEnc, gold, acs, itemsJson, repJson, now, existing.id)
+      `).run(snapshot.username, passEnc, gold, acs, level, exp, expToLevel, itemsJson, repJson, now, existing.id)
     }
     return existing.id
   }
 
   const info = db
     .prepare(`
-      INSERT INTO characters (user_id, username, password_enc, note, gold, acs, inventory_json, reputation_json, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO characters (user_id, username, password_enc, note, gold, acs, level, exp, exp_to_level, inventory_json, reputation_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     .run(
       userId,
@@ -231,6 +239,9 @@ function upsertCharacterFromSnapshot(userId, snapshot, plainPassword = '', saveT
       'Sinkron otomatis dari AQW',
       gold,
       acs,
+      level,
+      exp,
+      expToLevel,
       itemsJson,
       repJson,
       now,
@@ -286,6 +297,10 @@ router.post('/:id/classes', async (req, res) => {
         server: snapshot.server,
         gold: snapshot.gold,
         acs: snapshot.acs,
+        player_level: snapshot.player_level ?? null,
+        player_exp: snapshot.player_exp ?? null,
+        player_exp_to_level: snapshot.player_exp_to_level ?? null,
+        active_class: snapshot.classes?.find((c) => c.equipped) || snapshot.classes?.[0] || null,
         items_count: snapshot.items?.length || 0,
         classes: snapshot.classes || [],
       })
@@ -345,6 +360,10 @@ router.post('/:id/classes', async (req, res) => {
         server: snapshot.server,
         gold: snapshot.gold,
         acs: snapshot.acs,
+        player_level: snapshot.player_level ?? null,
+        player_exp: snapshot.player_exp ?? null,
+        player_exp_to_level: snapshot.player_exp_to_level ?? null,
+        active_class: snapshot.classes?.find((c) => c.equipped) || snapshot.classes?.[0] || null,
         items_count: snapshot.items?.length || 0,
         classes: snapshot.classes || [],
       })
@@ -355,9 +374,18 @@ router.post('/:id/classes', async (req, res) => {
 
   const inv = parseJsonSafe(character.inventory_json, [])
   const classes = inv
-    .filter((i) => i.type === 'Class')
-    .map((i) => ({ name: i.name, equipped: Boolean(i.equipped), rank: i.quantity || 1 }))
-  res.json({ live: false, character_id: character.id, username: character.username, classes })
+    .filter((i) => i.type === 'Class' || String(i.slot || '').toLowerCase() === 'ar')
+    .map((i) => normalizeClassProgress(i.name, i.quantity || 0, { equipped: i.equipped }))
+  res.json({
+    live: false,
+    character_id: character.id,
+    username: character.username,
+    player_level: character.level ?? null,
+    player_exp: character.exp ?? null,
+    player_exp_to_level: character.exp_to_level ?? null,
+    active_class: pickActiveClass(inv),
+    classes,
+  })
 })
 
 router.post('/:id/start', async (req, res) => {

@@ -218,6 +218,9 @@ public final class AqwApi {
         final CompletableFuture<JSONObject> inventory = new CompletableFuture<>();
         final AtomicReference<String> requestedUser = new AtomicReference<>();
         final AtomicLong inventoryAfterBatch = new AtomicLong(Long.MAX_VALUE);
+        final AtomicReference<Integer> playerLevel = new AtomicReference<>();
+        final AtomicReference<Long> playerExp = new AtomicReference<>();
+        final AtomicReference<Long> playerExpToLevel = new AtomicReference<>();
         final SmartFoxClient[] active = new SmartFoxClient[1];
         SmartFoxClient client = new SmartFoxClient(chosen.ip, chosen.port, new SmartFoxClient.Listener() {
             @Override public void onApiOk() {}
@@ -227,6 +230,22 @@ public final class AqwApi {
             @Override public void onXt(String cmd, String roomId, String[] args, String raw) {}
             @Override public void onJson(JSONObject json) {
                 JSONObject obj = SmartFoxClient.payload(json);
+                if (obj != null) {
+                    String cmd = obj.optString("cmd", "");
+                    if ("initUserData".equals(cmd) || "retrieveUserData".equals(cmd)) {
+                        JSONObject d = obj.optJSONObject("data") != null ? obj.optJSONObject("data") : obj;
+                        Integer lvl = intField(d, "intLevel", "iLvl");
+                        if (lvl != null && lvl > 0) playerLevel.set(lvl);
+                        if (d.has("intExp") || d.has("xp")) {
+                            long e = d.optLong("intExp", d.optLong("xp", -1));
+                            if (e >= 0) playerExp.set(e);
+                        }
+                        if (d.has("intExpToLevel")) {
+                            long nx = d.optLong("intExpToLevel", -1);
+                            if (nx > 0) playerExpToLevel.set(nx);
+                        }
+                    }
+                }
                 String user = requestedUser.get();
                 if (user != null && active[0].frameAfter(inventoryAfterBatch.get()) && isInventorySnapshot(obj, user)) inventory.complete(obj);
             }
@@ -244,7 +263,18 @@ public final class AqwApi {
             inventoryAfterBatch.set(client.receivedBatch());
             requestedUser.set(userId);
             if (!client.sendXtChecked("retrieveInventory", room, userId)) throw new java.io.IOException("Gagal meminta inventory.");
+            client.sendXt("retrieveUserData", room, userId);
             JSONObject obj = SmartFoxClient.await(inventory, 12, "inventory/class dari " + chosen.name);
+            Integer invLvl = intField(obj, "intLevel", "iLvl");
+            if (invLvl != null && invLvl > 0) playerLevel.set(invLvl);
+            if (obj.has("intExp")) {
+                long e = obj.optLong("intExp", -1);
+                if (e >= 0) playerExp.set(e);
+            }
+            if (obj.has("intExpToLevel")) {
+                long nx = obj.optLong("intExpToLevel", -1);
+                if (nx > 0) playerExpToLevel.set(nx);
+            }
             JSONArray rawItems = itemArray(obj, "items");
             if (rawItems == null) rawItems = new JSONArray();
             JSONArray items = new JSONArray();
@@ -255,10 +285,11 @@ public final class AqwApi {
                 JSONObject norm = BotSession.normalizeItem(raw, i);
                 items.put(norm);
                 if ("Class".equals(norm.optString("type")) || "ar".equalsIgnoreCase(norm.optString("slot"))) {
-                    classes.put(new JSONObject()
-                        .put("name", norm.optString("name"))
-                        .put("equipped", norm.optBoolean("equipped"))
-                        .put("rank", norm.optInt("quantity", 1)));
+                    classes.put(ConditionEngine.normalizeClassProgress(
+                        norm.optString("name"),
+                        norm.optLong("quantity", 0L),
+                        norm.optBoolean("equipped"),
+                        0L));
                 }
             }
             JSONArray rep = new JSONArray();
@@ -273,6 +304,9 @@ public final class AqwApi {
             out.put("server", chosen.name);
             out.put("gold", obj.optLong("iGold", 0));
             out.put("acs", obj.optLong("iCoins", 0));
+            out.put("player_level", playerLevel.get() != null ? playerLevel.get() : JSONObject.NULL);
+            out.put("player_exp", playerExp.get() != null ? playerExp.get() : JSONObject.NULL);
+            out.put("player_exp_to_level", playerExpToLevel.get() != null ? playerExpToLevel.get() : JSONObject.NULL);
             out.put("items", items);
             out.put("classes", classes);
             out.put("reputation", rep);

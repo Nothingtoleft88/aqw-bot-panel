@@ -1,5 +1,54 @@
 export const GOLD_CAP = 100_000_000
 export const GOLD_CAP_WARN_THRESHOLD = 95_000_000
+export const CLASS_RANK_THRESHOLDS = [0, 900, 3600, 10000, 22500, 44100, 78400, 129600, 202500, 302500]
+export const CLASS_MAX_CP = 302500
+
+export function normalizeClassProgress(name, rawCp = 0, options = {}) {
+  const cp = Math.max(0, Math.min(CLASS_MAX_CP, Math.trunc(Number(rawCp || 0))))
+  let rank = 1
+  for (let i = 1; i < CLASS_RANK_THRESHOLDS.length; i += 1) {
+    if (cp >= CLASS_RANK_THRESHOLDS[i]) rank = i + 1
+  }
+  const baseCp = CLASS_RANK_THRESHOLDS[rank - 1] || 0
+  const nextCp = rank >= 10 ? CLASS_MAX_CP : CLASS_RANK_THRESHOLDS[rank]
+  const currentCp = rank >= 10 ? nextCp : Math.max(0, cp - baseCp)
+  const requiredCp = rank >= 10 ? nextCp : Math.max(1, nextCp - baseCp)
+  const remainingCp = rank >= 10 ? 0 : Math.max(0, requiredCp - currentCp)
+  return {
+    name: String(name || 'Unknown Class'),
+    equipped: Boolean(options.equipped),
+    rank,
+    cp,
+    base_cp: baseCp,
+    next_cp: nextCp,
+    current_cp: currentCp,
+    required_cp: requiredCp,
+    remaining_cp: remainingCp,
+    maxed: rank >= 10,
+    percent: rank >= 10 ? 100 : Math.min(100, Math.round((currentCp / requiredCp) * 100)),
+    gained: Math.max(0, Math.trunc(Number(options.gained || 0))),
+  }
+}
+
+export function pickActiveClass(inventory, preferredName = '', gainedByName = null) {
+  if (!Array.isArray(inventory)) return null
+  const classes = inventory.filter(
+    (i) => i && (i.type === 'Class' || String(i.slot || '').toLowerCase() === 'ar'),
+  )
+  if (!classes.length) return null
+  const pref = String(preferredName || '').trim().toLowerCase()
+  const active =
+    classes.find((c) => c.equipped) ||
+    (pref ? classes.find((c) => String(c.name || '').trim().toLowerCase() === pref) : null) ||
+    classes[0]
+  if (!active) return null
+  const key = String(active.name || '').trim().toLowerCase()
+  const gained = gainedByName instanceof Map ? (gainedByName.get(key) || 0) : 0
+  return normalizeClassProgress(active.name, active.quantity ?? active.cp ?? 0, {
+    equipped: Boolean(active.equipped),
+    gained,
+  })
+}
 
 export function parseDropList(raw) {
   if (Array.isArray(raw)) {
