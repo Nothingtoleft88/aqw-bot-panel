@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT_DIR = path.resolve(__dirname, '..', '..')
-const STORY_REF_DIR = path.join(ROOT_DIR, 'docs', 'akiwek-scripts', 'Scripts', 'Story')
+const SCRIPTS_REF_DIR = path.join(ROOT_DIR, 'docs', 'akiwek-scripts', 'Scripts')
+const OPTIONS_CACHE_FILE = path.join(__dirname, 'akiwek-options-cache.json')
 
 export const STORY_SAGA_ORDER = [
   'All Stories & Utama',
@@ -33,7 +34,32 @@ export const STORY_SAGA_ORDER = [
   'Side Stories & Zone',
 ]
 
-const FOLDER_TO_SAGA = {
+export const CATEGORY_GROUP_ORDER = {
+  Story: STORY_SAGA_ORDER,
+  Class: [
+    'All Classes & Master',
+    'God Tier & Endgame',
+    'Rep-Based Classes',
+    'Daily & Story Classes',
+    'Member & Seasonal Classes',
+  ],
+  Reputation: [
+    'All Reputations',
+    'F2P Factions',
+    'Craft & Minigame',
+    'Member Factions',
+  ],
+  Legion: [
+    'Join & Unlock',
+    'Legion Classes',
+    'Legion Tokens',
+    'Legion Materials',
+    'Legion Quests & Exercises',
+    'Legion Merge Shops & Gear',
+  ],
+}
+
+const STORY_FOLDER_TO_SAGA = {
   '7deadlydragons': '7 Deadly Dragons',
   'ageofruin': 'Age of Ruin',
   'doomwood': 'Doomwood',
@@ -56,6 +82,18 @@ const FOLDER_TO_SAGA = {
   'summer2015adventuremap': 'Summer 2015',
   'sunsetsaga': 'Sunset Saga',
   'throneofdarkness': 'Throne of Darkness',
+}
+
+function loadOptionsCache() {
+  try {
+    if (fs.existsSync(OPTIONS_CACHE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(OPTIONS_CACHE_FILE, 'utf8'))
+      if (parsed && typeof parsed === 'object') return parsed
+    }
+  } catch {
+    // fallback empty cache
+  }
+  return {}
 }
 
 function parseAkiwekHeader(raw) {
@@ -91,6 +129,12 @@ function prettyFromFilename(file) {
     .trim()
 }
 
+function isMemberEntry(filename, tags = [], relPosix = '') {
+  if (/\[(mem|member|upholder|\d+y\s*mem|600kac)\]/i.test(filename)) return true
+  if (/members-classes/i.test(relPosix)) return true
+  return Array.isArray(tags) && tags.some((t) => /^(mem|member|upholder)$/i.test(String(t || '').trim()))
+}
+
 export function inferScriptSaga(script) {
   const metaSaga = script?.akiwek_meta?.saga || script?.saga
   if (metaSaga) return metaSaga
@@ -101,8 +145,157 @@ export function inferScriptSaga(script) {
   return ''
 }
 
-export function loadAkiwekStoryScripts() {
-  if (!fs.existsSync(STORY_REF_DIR)) return []
+export function inferScriptSubGroup(script) {
+  const metaGroup = script?.akiwek_meta?.sub_group || script?.sub_group || script?.akiwek_meta?.saga || script?.saga
+  if (metaGroup) return metaGroup
+  const cat = String(script?.category || '').trim()
+  const n = String(script?.name || '').toLowerCase()
+
+  if (cat === 'Story') return inferScriptSaga(script) || 'Side Stories & Zone'
+
+  if (cat === 'Class') {
+    if (n.startsWith('class all') || n.includes('all classes') || n.includes('class lengkap')) return 'All Classes & Master'
+    if (/(void highlord|legion revenant|archmage|dragon of time|lord of order|chaos avenger|archpaladin|arcana invoker|verus doomknight|lightcaster|frost spirit|lich|sovereign|kings echo|kathool)/i.test(n)) {
+      return 'God Tier & Endgame'
+    }
+    if (/(shaman|stonecrusher|chaos slayer|blaze binder|arachno|bard|darkblood|eternal inversionist|evolved shaman|glacial berserker|horc evader|imperial chunin|lycan|master ranger|royal battlemage|thief of hours|troll spellsmith)/i.test(n)) {
+      return 'Rep-Based Classes'
+    }
+    if (/\[(mem|member)\]/i.test(n) || /\(mem\)/i.test(n)) return 'Member & Seasonal Classes'
+    return 'Daily & Story Classes'
+  }
+
+  if (cat === 'Reputation') {
+    if (n.startsWith('rep all') || n.includes('get all ranks')) return 'All Reputations'
+    if (/(alchemy|blacksmithing|spellcrafting|fishing|blade of awe|grimskull|treasurehunter)/i.test(n)) return 'Craft & Minigame'
+    if (/\[(mem|member)\]/i.test(n) || /\(mem\)/i.test(n)) return 'Member Factions'
+    return 'F2P Factions'
+  }
+
+  if (cat === 'Legion') {
+    if (/(revenant|fealty|yami no ronin|swordmaster|dark caster)/i.test(n)) return 'Legion Classes'
+    if (/(token|paragon|dreadrock|first class|uw3017|spring cleaning|castle legion)/i.test(n)) return 'Legion Tokens'
+    if (/(join|head of the legion)/i.test(n)) return 'Join & Unlock'
+    if (/(material|approval|bone sigil|dark token|diamond token|emblem|obsidian|soul|pvp|max legion)/i.test(n)) return 'Legion Materials'
+    if (/exercise/i.test(n)) return 'Legion Quests & Exercises'
+    return 'Legion Merge Shops & Gear'
+  }
+
+  return ''
+}
+
+function classifyStoryEntry(relParts, filename, header) {
+  const topFolder = (relParts[0] || '').toLowerCase()
+  let saga = 'Side Stories & Zone'
+  if (relParts.length === 0 && filename.toLowerCase() === '0allstories.cs') {
+    saga = 'All Stories & Utama'
+  } else if (STORY_FOLDER_TO_SAGA[topFolder]) {
+    saga = STORY_FOLDER_TO_SAGA[topFolder]
+  }
+  const subPart = relParts.length > 1 ? ` (${relParts.slice(1).join(' / ')})` : ''
+  const baseTitle = header.name || prettyFromFilename(filename)
+  const numMatch = filename.match(/^(\d+[a-z]?)(?=[A-Za-z])/i)
+  const chapterPrefix = numMatch && !baseTitle.startsWith(numMatch[1]) ? `${numMatch[1]}. ` : ''
+
+  let displayName
+  if (saga === 'All Stories & Utama') displayName = `Story All — ${baseTitle} (.cs)`
+  else if (saga === 'Side Stories & Zone') displayName = `Story — ${chapterPrefix}${baseTitle} (.cs)`
+  else displayName = `Story [${saga}] — ${chapterPrefix}${baseTitle}${subPart} (.cs)`
+
+  return {
+    category: 'Story',
+    subGroup: saga,
+    displayName,
+    description: header.description || `Skrip C# Akiwek Story (${[...relParts, filename].join('/')}) untuk saga ${saga}.`,
+  }
+}
+
+function classifyRepEntry(relParts, filename, header) {
+  const low = filename.toLowerCase()
+  let subGroup = 'F2P Factions'
+  if (low === '1getallranks.cs') {
+    subGroup = 'All Reputations'
+  } else if (/^(alchemy|blacksmithing|spellcrafting|fishing|bladeofawe|grimskulltrolling|treasurehunter)/i.test(low)) {
+    subGroup = 'Craft & Minigame'
+  } else if (isMemberEntry(filename, header.tags, relParts.join('/'))) {
+    subGroup = 'Member Factions'
+  }
+  const baseTitle = header.name || prettyFromFilename(filename)
+  const displayName = subGroup === 'All Reputations'
+    ? `Rep All — ${baseTitle} (.cs)`
+    : `Rep [${subGroup}] — ${baseTitle} (.cs)`
+  return {
+    category: 'Reputation',
+    subGroup,
+    displayName,
+    description: header.description || `Skrip C# Akiwek Reputation (${filename}) — ${subGroup}.`,
+  }
+}
+
+function classifyLegionEntry(relParts, filename, header) {
+  const top = (relParts[0] || '').toLowerCase()
+  const low = filename.toLowerCase()
+  let subGroup = 'Legion Merge Shops & Gear'
+  if (low === 'joinlegion.cs' || low === 'headofthelegionbeast.cs') {
+    subGroup = 'Join & Unlock'
+  } else if (top === 'revenant' || top === 'yaminoronin' || low === 'swordmaster.cs' || low === 'infinitelegiondarkcaster.cs') {
+    subGroup = 'Legion Classes'
+  } else if (top === 'legiontokens') {
+    subGroup = 'Legion Tokens'
+  } else if (top === 'legionmaterials') {
+    subGroup = 'Legion Materials'
+  } else if (top === 'legionexcercise') {
+    subGroup = 'Legion Quests & Exercises'
+  }
+  const baseTitle = header.name || prettyFromFilename(filename)
+  const displayName = `Legion [${subGroup}] — ${baseTitle} (.cs)`
+  return {
+    category: 'Legion',
+    subGroup,
+    displayName,
+    description: header.description || `Skrip C# Akiwek Legion (${[...relParts, filename].join('/')}) — ${subGroup}.`,
+  }
+}
+
+function classifyClassEntry(relParts, filename, header) {
+  const top = (relParts[0] || '').toLowerCase()
+  const low = filename.toLowerCase()
+  const relPosix = [...relParts, filename].join('/')
+  let subGroup = 'Daily & Story Classes'
+  if (low === '0allclasses.cs' || low === 'classlengkap.cs') {
+    subGroup = 'All Classes & Master'
+  } else if (
+    top === 'archmage' ||
+    /^(arcanainvoker|dragonoftime|verusdoomknight|lightcaster|lightmage|frostspiritreaver|lich|sovereignofstorms|kingsecho|kathooladept)/i.test(low)
+  ) {
+    subGroup = 'God Tier & Endgame'
+  } else if (top === 'rep-based') {
+    subGroup = isMemberEntry(filename, header.tags, relPosix) ? 'Member & Seasonal Classes' : 'Rep-Based Classes'
+  } else if (top === 'members-classes' || isMemberEntry(filename, header.tags, relPosix)) {
+    subGroup = 'Member & Seasonal Classes'
+  }
+  const baseTitle = header.name || prettyFromFilename(filename)
+  const displayName = subGroup === 'All Classes & Master'
+    ? `Class All — ${baseTitle} (.cs)`
+    : `Class [${subGroup}] — ${baseTitle} (.cs)`
+  return {
+    category: 'Class',
+    subGroup,
+    displayName,
+    description: header.description || `Skrip C# Akiwek Class (${relPosix}) — ${subGroup}.`,
+  }
+}
+
+const FOLDER_SPECS = [
+  { rootRel: 'Story', classify: classifyStoryEntry, skipFiles: new Set() },
+  { rootRel: 'Farm/REP', classify: classifyRepEntry, skipFiles: new Set() },
+  { rootRel: 'Legion', classify: classifyLegionEntry, skipFiles: new Set() },
+  { rootRel: 'Other/Classes', classify: classifyClassEntry, skipFiles: new Set(['class lengkap.cs']) },
+]
+
+function scanFolderSpec(spec, optionsCache) {
+  const baseDir = path.join(SCRIPTS_REF_DIR, ...spec.rootRel.split('/'))
+  if (!fs.existsSync(baseDir)) return []
   const items = []
 
   const walk = (dir, relParts) => {
@@ -115,6 +308,7 @@ export function loadAkiwekStoryScripts() {
         continue
       }
       if (!entry.isFile() || !entry.name.endsWith('.cs')) continue
+      if (spec.skipFiles.has(entry.name.toLowerCase())) continue
       // Skip Core* helper libraries and placeholder templates from runnable catalog (kept in Library Akiwek .cs)
       if (/^Core/i.test(entry.name) || /\[Place\s*Holder\]/i.test(entry.name)) continue
 
@@ -122,54 +316,53 @@ export function loadAkiwekStoryScripts() {
       if (/Core\.RunCore\s*\(\s*\)/.test(raw)) continue
 
       const header = parseAkiwekHeader(raw)
-      const relPosix = [...relParts, entry.name].join('/')
-      const topFolder = (relParts[0] || '').toLowerCase()
-      let saga = 'Side Stories & Zone'
-      if (relParts.length === 0 && entry.name.toLowerCase() === '0allstories.cs') {
-        saga = 'All Stories & Utama'
-      } else if (FOLDER_TO_SAGA[topFolder]) {
-        saga = FOLDER_TO_SAGA[topFolder]
-      }
+      const relPosix = `${spec.rootRel}/${[...relParts, entry.name].join('/')}`
+      const info = spec.classify(relParts, entry.name, header)
+      const memberOnly = isMemberEntry(entry.name, header.tags, relPosix)
+      const cached = optionsCache[relPosix] || optionsCache[relPosix.toLowerCase()] || null
 
-      const subPart = relParts.length > 1 ? ` (${relParts.slice(1).join(' / ')})` : ''
-      const baseTitle = header.name || prettyFromFilename(entry.name)
-      const numMatch = entry.name.match(/^(\d+[a-z]?)(?=[A-Za-z])/i)
-      const chapterPrefix = numMatch && !baseTitle.startsWith(numMatch[1]) ? `${numMatch[1]}. ` : ''
-
-      let displayName
-      if (saga === 'All Stories & Utama') {
-        displayName = `Story All — ${baseTitle} (.cs)`
-      } else if (saga === 'Side Stories & Zone') {
-        displayName = `Story — ${chapterPrefix}${baseTitle} (.cs)`
-      } else {
-        displayName = `Story [${saga}] — ${chapterPrefix}${baseTitle}${subPart} (.cs)`
-      }
-
-      const desc = header.description || `Skrip C# Akiwek Story (${relPosix}) untuk saga ${saga}.`
       items.push({
-        name: displayName,
-        category: 'Story',
-        saga,
-        description: desc,
+        name: info.displayName,
+        category: info.category,
+        saga: info.subGroup,
+        sub_group: info.subGroup,
+        description: info.description,
         source_format: 'akiwek-cs',
         raw_content: raw,
         commands: [],
         command_count: 1,
         akiwek_meta: {
-          saga,
-          rel_path: `Story/${relPosix}`,
+          saga: info.subGroup,
+          sub_group: info.subGroup,
+          rel_path: relPosix,
           filename: entry.name,
+          member_only: memberOnly,
           tags: header.tags,
           includes: header.includes,
-          options: [],
+          mainType: cached?.mainType || '',
+          dontPreconfigure: Boolean(cached?.dontPreconfigure),
+          options: Array.isArray(cached?.options) ? cached.options : [],
         },
       })
     }
   }
 
-  walk(STORY_REF_DIR, [])
+  walk(baseDir, [])
+  return items
+}
 
-  // Ensure zero duplicate display names cleanly
+export function loadAkiwekCatalogScripts(onlyRoots = null) {
+  const optionsCache = loadOptionsCache()
+  const specs = onlyRoots
+    ? FOLDER_SPECS.filter((s) => onlyRoots.includes(s.rootRel))
+    : FOLDER_SPECS
+
+  const items = []
+  for (const spec of specs) {
+    items.push(...scanFolderSpec(spec, optionsCache))
+  }
+
+  // Ensure zero duplicate display names across entire catalog
   const seen = new Map()
   for (const item of items) {
     const k = item.name.toLowerCase()
@@ -181,13 +374,23 @@ export function loadAkiwekStoryScripts() {
     }
   }
 
+  const catOrder = ['Story', 'Class', 'Reputation', 'Legion']
   items.sort((a, b) => {
-    const ia = STORY_SAGA_ORDER.indexOf(a.saga)
-    const ib = STORY_SAGA_ORDER.indexOf(b.saga)
+    if (a.category !== b.category) {
+      return (catOrder.indexOf(a.category) >>> 0) - (catOrder.indexOf(b.category) >>> 0)
+    }
+    const orderList = CATEGORY_GROUP_ORDER[a.category] || []
+    const ia = orderList.indexOf(a.sub_group)
+    const ib = orderList.indexOf(b.sub_group)
     if (ia !== ib) return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib)
     return a.akiwek_meta.rel_path.localeCompare(b.akiwek_meta.rel_path)
   })
   return items
 }
 
+export function loadAkiwekStoryScripts() {
+  return loadAkiwekCatalogScripts(['Story'])
+}
+
 export const AKIWEK_STORY_SCRIPTS = loadAkiwekStoryScripts()
+export const AKIWEK_CATALOG_SCRIPTS = loadAkiwekCatalogScripts()

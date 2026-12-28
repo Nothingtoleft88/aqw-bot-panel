@@ -31,6 +31,8 @@ public final class PanelDb extends SQLiteOpenHelper {
     public final JSONArray defaultDailyWeekly;
     public final JSONArray defaultClassRoutes;
     public final JSONArray defaultStorySagas;
+    public final JSONObject defaultCategoryGroups;
+    public final JSONArray defaultScriptCategories;
 
     public PanelDb(Context ctx) {
         super(ctx.getApplicationContext(), DB_NAME, null, DB_VERSION);
@@ -41,6 +43,10 @@ public final class PanelDb extends SQLiteOpenHelper {
         this.defaultDailyWeekly = readAssetJsonArray("seed/daily-weekly.json");
         this.defaultClassRoutes = readAssetJsonArray("seed/class-routes.json");
         this.defaultStorySagas = readAssetJsonArray("seed/story-sagas.json");
+        this.defaultCategoryGroups = readAssetJsonObject("seed/category-groups.json");
+        this.defaultScriptCategories = new JSONArray(java.util.Arrays.asList(
+            "Story", "Class", "Reputation", "Legion", "Farming", "Endgame", "Daily", "Custom"
+        ));
         ensureSeeded();
     }
 
@@ -52,6 +58,20 @@ public final class PanelDb extends SQLiteOpenHelper {
                 byte[] chunk = new byte[8192];
                 for (int count; (count = is.read(chunk)) != -1;) bytes.write(chunk, 0, count);
                 return new JSONArray(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("Aset seed tidak terbaca: " + path, e);
+        }
+    }
+
+    private JSONObject readAssetJsonObject(String path) {
+        try {
+            AssetManager am = appCtx.getAssets();
+            try (InputStream is = am.open(path)) {
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                byte[] chunk = new byte[8192];
+                for (int count; (count = is.read(chunk)) != -1;) bytes.write(chunk, 0, count);
+                return new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
             }
         } catch (Exception e) {
             throw new IllegalStateException("Aset seed tidak terbaca: " + path, e);
@@ -251,7 +271,7 @@ public final class PanelDb extends SQLiteOpenHelper {
         }
     }
 
-    private static final int BUNDLED_SCRIPTS_REV = 3;
+    private static final int BUNDLED_SCRIPTS_REV = 4;
 
     public java.io.File getAkiwekScriptsDir() {
         java.io.File dir = new java.io.File(appCtx.getFilesDir(), "akiwek-scripts");

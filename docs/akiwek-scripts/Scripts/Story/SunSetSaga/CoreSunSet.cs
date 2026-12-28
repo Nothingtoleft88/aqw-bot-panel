@@ -8,7 +8,7 @@ tags: null
 //cs_include Scripts/CoreFarms.cs
 //cs_include Scripts/CoreAdvanced.cs
 //cs_include Scripts/Story/LordsofChaos/Core13LoC.cs
-//cs_include Scripts/Story/Oasis/CoreOasis.cs 
+//cs_include Scripts/Story/Oasis/CoreOasis.cs
 using Akiwek.Core.Interfaces;
 using Akiwek.Core.Models.Items;
 using Akiwek.Core.Models.Skills;

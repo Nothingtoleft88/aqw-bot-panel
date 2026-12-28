@@ -8,7 +8,7 @@ tags: templeofdoom, story, quests, templeofdoom
 //cs_include Scripts/CoreFarms.cs
 //cs_include Scripts/CoreAdvanced.cs
 //cs_include Scripts/Story/LordsofChaos/Core13LoC.cs
-//cs_include Scripts/Story/Oasis/CoreOasis.cs 
+//cs_include Scripts/Story/Oasis/CoreOasis.cs
 //cs_include Scripts/Story/SunSetSaga/CoreSunSet.cs
 using Akiwek.Core.Interfaces;
 

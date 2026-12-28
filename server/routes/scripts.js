@@ -4,7 +4,7 @@ import { decryptSecret } from '../crypto.js'
 import { verifyQuestIdsLive } from '../../worker/verify-quests.js'
 import { DAILY_WEEKLY_CATALOG } from '../data/daily-weekly.js'
 import { CLASS_UNLOCK_ROUTES } from '../data/class-routes.js'
-import { analyzeGbotReport, inferScriptCategory, inferScriptSaga, parseGbot, SCRIPT_CATEGORIES, STORY_SAGA_ORDER } from '../gbot.js'
+import { analyzeGbotReport, CATEGORY_GROUP_ORDER, inferScriptCategory, inferScriptSubGroup, parseGbot, SCRIPT_CATEGORIES, STORY_SAGA_ORDER } from '../gbot.js'
 import {
   checkAkiwekScript,
   deleteAkiwekLibraryFile,
@@ -35,14 +35,14 @@ function formatScript(row, includeRaw = false) {
     akiwekMeta = {}
   }
   const category = row.category || inferScriptCategory(row.name, row.description)
-  const saga = category === 'Story'
-    ? inferScriptSaga({ name: row.name, akiwek_meta: akiwekMeta })
-    : (akiwekMeta.saga || '')
+  const subGroup = inferScriptSubGroup({ name: row.name, category, akiwek_meta: akiwekMeta })
   const base = {
     id: row.id,
     name: row.name,
     category,
-    saga,
+    saga: subGroup,
+    sub_group: subGroup,
+    member_only: Boolean(akiwekMeta.member_only || /\[(mem|member|upholder|\d+y\s*mem)\]/i.test(row.name || '')),
     description: row.description,
     source_format: row.source_format,
     command_count: row.command_count,
@@ -63,6 +63,7 @@ router.get('/', (req, res) => {
     scripts: rows.map((r) => formatScript(r, false)),
     categories: SCRIPT_CATEGORIES,
     story_sagas: STORY_SAGA_ORDER,
+    category_groups: CATEGORY_GROUP_ORDER,
   })
 })
 

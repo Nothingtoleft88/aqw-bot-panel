@@ -6,14 +6,17 @@ import VisualScriptBuilder from '@/components/VisualScriptBuilder.vue'
 import { apiFetch } from '@/lib/api'
 import { pushToast } from '@/lib/toast'
 
-const CATEGORY_ORDER = ['Story', 'Class', 'Reputation', 'Farming', 'Endgame', 'Daily', 'Custom']
+const CATEGORY_ORDER = ['Story', 'Class', 'Reputation', 'Legion', 'Farming', 'Endgame', 'Daily', 'Custom']
 
 const scripts = ref([])
 const categories = ref(CATEGORY_ORDER)
 const storySagas = ref([])
+const categoryGroups = ref({})
 const activeCategory = ref('Semua')
-const activeSaga = ref('Semua Saga')
-const collapsedSagas = ref({})
+const activeSubGroup = ref('Semua Grup')
+const formatFilter = ref('all') // 'all' | 'akiwek-cs' | 'gbot'
+const f2pOnly = ref(false)
+const collapsedGroups = ref({})
 const searchQuery = ref('')
 
 const loading = ref(true)
@@ -83,21 +86,41 @@ const categoryTabs = computed(() => {
   ]
 })
 
-const storySagaTabs = computed(() => {
+function scriptSubGroupOf(sc) {
+  const cat = sc?.category || 'Custom'
+  const raw = sc?.sub_group || sc?.saga || sc?.akiwek_meta?.sub_group || sc?.akiwek_meta?.saga || ''
+  if (raw) return raw
+  if (cat === 'Story') return 'Side Stories & Zone'
+  return cat || 'Umum'
+}
+
+function isMemberScript(sc) {
+  return Boolean(sc?.member_only || sc?.akiwek_meta?.member_only || /\[(mem|member|upholder|\d+y\s*mem)\]/i.test(sc?.name || ''))
+}
+
+function scriptOptionCount(sc) {
+  return Array.isArray(sc?.akiwek_meta?.options) ? sc.akiwek_meta.options.length : 0
+}
+
+const activeSubGroupTabs = computed(() => {
+  if (activeCategory.value === 'Semua') return []
   const counts = new Map()
   let total = 0
   for (const sc of scripts.value) {
-    if ((sc.category || 'Custom') !== 'Story') continue
+    if ((sc.category || 'Custom') !== activeCategory.value) continue
     total += 1
-    const sg = sc.saga || sc.akiwek_meta?.saga || 'Side Stories & Zone'
+    const sg = scriptSubGroupOf(sc)
     counts.set(sg, (counts.get(sg) || 0) + 1)
   }
-  const ordered = storySagas.value.filter((sg) => counts.has(sg))
-  for (const sg of counts.keys()) {
+  const refOrder = Array.isArray(categoryGroups.value[activeCategory.value])
+    ? categoryGroups.value[activeCategory.value]
+    : (activeCategory.value === 'Story' ? storySagas.value : [])
+  const ordered = refOrder.filter((sg) => counts.has(sg))
+  for (const sg of Array.from(counts.keys()).sort((a, b) => a.localeCompare(b))) {
     if (!ordered.includes(sg)) ordered.push(sg)
   }
   return [
-    { name: 'Semua Saga', count: total },
+    { name: 'Semua Grup', count: total },
     ...ordered.map((name) => ({ name, count: counts.get(name) || 0 })),
   ]
 })
@@ -134,39 +157,45 @@ const filteredAkiwekLibFiles = computed(() => {
   })
 })
 
-watch(activeCategory, (cat) => {
-  if (cat !== 'Story' && cat !== 'Semua') activeSaga.value = 'Semua Saga'
+watch(activeCategory, () => {
+  activeSubGroup.value = 'Semua Grup'
 })
 
-function toggleSagaCollapse(sagaName) {
-  collapsedSagas.value = {
-    ...collapsedSagas.value,
-    [sagaName]: !collapsedSagas.value[sagaName],
+function toggleGroupCollapse(groupKey) {
+  collapsedGroups.value = {
+    ...collapsedGroups.value,
+    [groupKey]: !collapsedGroups.value[groupKey],
   }
 }
 
-function setAllSagasCollapsed(sagas, collapsed) {
-  const next = { ...collapsedSagas.value }
-  for (const sg of sagas) next[sg.saga] = collapsed
-  collapsedSagas.value = next
+function setAllGroupsCollapsed(category, subGroups, collapsed) {
+  const next = { ...collapsedGroups.value }
+  for (const sg of subGroups) next[`${category}::${sg.subGroup}`] = collapsed
+  collapsedGroups.value = next
 }
 
 const groupedScripts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   const filtered = scripts.value.filter((sc) => {
     const cat = sc.category || 'Custom'
-    const saga = sc.saga || sc.akiwek_meta?.saga || (cat === 'Story' ? 'Side Stories & Zone' : '')
+    const sg = scriptSubGroupOf(sc)
     const matchCat = activeCategory.value === 'Semua' || cat === activeCategory.value
-    const matchSaga =
-      activeSaga.value === 'Semua Saga' ||
-      (cat === 'Story' && saga === activeSaga.value)
+    const matchSub =
+      activeCategory.value === 'Semua' ||
+      activeSubGroup.value === 'Semua Grup' ||
+      sg === activeSubGroup.value
+    const matchFormat =
+      formatFilter.value === 'all' ||
+      (formatFilter.value === 'akiwek-cs' ? sc.source_format === 'akiwek-cs' : sc.source_format !== 'akiwek-cs')
+    const matchF2p = !f2pOnly.value || !isMemberScript(sc)
     const matchQ =
       !q ||
       sc.name.toLowerCase().includes(q) ||
       (sc.description || '').toLowerCase().includes(q) ||
       cat.toLowerCase().includes(q) ||
-      saga.toLowerCase().includes(q)
-    return matchCat && matchSaga && matchQ
+      sg.toLowerCase().includes(q) ||
+      String(sc.akiwek_meta?.rel_path || '').toLowerCase().includes(q)
+    return matchCat && matchSub && matchFormat && matchF2p && matchQ
   })
 
   const map = new Map()
@@ -187,24 +216,27 @@ const groupedScripts = computed(() => {
     })
     .map(([category, list]) => {
       const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name))
-      if (category !== 'Story') return { category, scripts: sorted, sagaGroups: null }
-      const bySaga = new Map()
+      const bySub = new Map()
       for (const sc of sorted) {
-        const sg = sc.saga || sc.akiwek_meta?.saga || 'Side Stories & Zone'
-        if (!bySaga.has(sg)) bySaga.set(sg, [])
-        bySaga.get(sg).push(sc)
+        const sg = scriptSubGroupOf(sc)
+        if (!bySub.has(sg)) bySub.set(sg, [])
+        bySub.get(sg).push(sc)
       }
-      const sagaGroups = Array.from(bySaga.entries())
+      const order = Array.isArray(categoryGroups.value[category])
+        ? categoryGroups.value[category]
+        : (category === 'Story' ? storySagas.value : [])
+      const subGroups = Array.from(bySub.entries())
         .sort(([a], [b]) => {
-          const ia = storySagas.value.indexOf(a)
-          const ib = storySagas.value.indexOf(b)
+          const ia = order.indexOf(a)
+          const ib = order.indexOf(b)
           if (ia !== -1 && ib !== -1) return ia - ib
           if (ia !== -1) return -1
           if (ib !== -1) return 1
           return a.localeCompare(b)
         })
-        .map(([saga, items]) => ({
-          saga,
+        .map(([subGroup, items]) => ({
+          key: `${category}::${subGroup}`,
+          subGroup,
           scripts: items.sort((a, b) => {
             const pa = a.akiwek_meta?.rel_path || ''
             const pb = b.akiwek_meta?.rel_path || ''
@@ -212,7 +244,8 @@ const groupedScripts = computed(() => {
             return a.name.localeCompare(b.name)
           }),
         }))
-      return { category, scripts: sorted, sagaGroups }
+      const useSubGroups = subGroups.length > 1 || (subGroups.length === 1 && subGroups[0].subGroup !== category)
+      return { category, scripts: sorted, subGroups: useSubGroups ? subGroups : null }
     })
 })
 
@@ -224,6 +257,8 @@ function badgeClass(cat) {
       return 'border-purple-500/60 bg-purple-950/60 text-purple-300'
     case 'Reputation':
       return 'border-teal-500/60 bg-teal-950/60 text-teal-300'
+    case 'Legion':
+      return 'border-indigo-500/60 bg-indigo-950/60 text-indigo-300'
     case 'Farming':
       return 'border-emerald-600/60 bg-emerald-950/60 text-emerald-300'
     case 'Endgame':
@@ -258,6 +293,9 @@ async function loadScripts() {
     }
     if (Array.isArray(res.story_sagas) && res.story_sagas.length > 0) {
       storySagas.value = res.story_sagas
+    }
+    if (res.category_groups && typeof res.category_groups === 'object') {
+      categoryGroups.value = res.category_groups
     }
   } catch (err) {
     error.value = err.message
@@ -852,58 +890,86 @@ async function createDailyQueueScript() {
         </div>
       </section>
 
-      <!-- Category filter pills + search -->
-      <div class="panel p-3.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div class="flex flex-wrap gap-1.5">
-          <button
-            v-for="tab in categoryTabs"
-            :key="tab.name"
-            type="button"
-            class="rounded-full border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer"
-            :class="
-              activeCategory === tab.name
-                ? 'border-[#e6b333] bg-[#e6b333] text-[#1c120c]'
-                : 'border-[#5d4c32]/70 bg-[#130f0c] text-[#b8aa97] hover:text-[#f1eadb]'
-            "
-            @click="activeCategory = tab.name"
-          >
-            {{ tab.name }} ({{ tab.count }})
-          </button>
-        </div>
+      <!-- Category filter pills + format/F2P + search -->
+      <div class="panel p-3.5 space-y-2.5">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="tab in categoryTabs"
+              :key="tab.name"
+              type="button"
+              class="rounded-full border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer"
+              :class="
+                activeCategory === tab.name
+                  ? 'border-[#e6b333] bg-[#e6b333] text-[#1c120c]'
+                  : 'border-[#5d4c32]/70 bg-[#130f0c] text-[#b8aa97] hover:text-[#f1eadb]'
+              "
+              @click="activeCategory = tab.name"
+            >
+              {{ tab.name }} ({{ tab.count }})
+            </button>
+          </div>
 
-        <div class="relative shrink-0">
-          <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#b8aa97] pointer-events-none" />
-          <input
-            v-model="searchQuery"
-            type="text"
-            class="field-input pl-8 py-1.5 text-xs w-full sm:w-56"
-            placeholder="Cari script..."
-          />
+          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              class="rounded border px-2 py-1 text-[11px] font-semibold cursor-pointer"
+              :class="formatFilter === 'akiwek-cs' ? 'border-emerald-500 bg-emerald-950/60 text-emerald-300' : 'border-[#5d4c32]/70 bg-[#130f0c] text-[#b8aa97]'"
+              @click="formatFilter = formatFilter === 'akiwek-cs' ? 'all' : 'akiwek-cs'"
+            >
+              .CS
+            </button>
+            <button
+              type="button"
+              class="rounded border px-2 py-1 text-[11px] font-semibold cursor-pointer"
+              :class="formatFilter === 'gbot' ? 'border-[#e6b333] bg-[#3c3120] text-[#f9db85]' : 'border-[#5d4c32]/70 bg-[#130f0c] text-[#b8aa97]'"
+              @click="formatFilter = formatFilter === 'gbot' ? 'all' : 'gbot'"
+            >
+              .GBOT
+            </button>
+            <button
+              type="button"
+              class="rounded border px-2 py-1 text-[11px] font-semibold cursor-pointer"
+              :class="f2pOnly ? 'border-sky-500 bg-sky-950/60 text-sky-300' : 'border-[#5d4c32]/70 bg-[#130f0c] text-[#b8aa97]'"
+              @click="f2pOnly = !f2pOnly"
+            >
+              F2P Only
+            </button>
+            <div class="relative">
+              <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#b8aa97] pointer-events-none" />
+              <input
+                v-model="searchQuery"
+                type="text"
+                class="field-input pl-8 py-1.5 text-xs w-full sm:w-52"
+                placeholder="Cari script..."
+              />
+            </div>
+          </div>
         </div>
       </div>
 
-      <!-- Story Saga Sub-filter -->
-      <div v-if="(activeCategory === 'Story' || activeCategory === 'Semua') && storySagaTabs.length > 2" class="panel p-3 space-y-2">
+      <!-- Universal Sub-group Filter -->
+      <div v-if="activeSubGroupTabs.length > 2" class="panel p-3 space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="text-[11px] font-semibold uppercase tracking-wider text-sky-300">Filter Saga Story ({{ storySagaTabs.length - 1 }} Saga)</span>
-          <div v-if="activeSaga !== 'Semua Saga'" class="flex items-center gap-2">
-            <button type="button" class="text-[11px] text-[#f9db85] hover:underline cursor-pointer" @click="activeSaga = 'Semua Saga'">
-              Reset Saga
-            </button>
-          </div>
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-[#f9db85]">
+            Sub-grup {{ activeCategory }} ({{ activeSubGroupTabs.length - 1 }} Grup)
+          </span>
+          <button v-if="activeSubGroup !== 'Semua Grup'" type="button" class="text-[11px] text-[#f9db85] hover:underline cursor-pointer" @click="activeSubGroup = 'Semua Grup'">
+            Reset Sub-grup
+          </button>
         </div>
         <div class="flex flex-wrap gap-1.5 max-h-28 overflow-auto">
           <button
-            v-for="sg in storySagaTabs"
+            v-for="sg in activeSubGroupTabs"
             :key="sg.name"
             type="button"
             class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer"
             :class="
-              activeSaga === sg.name
-                ? 'border-sky-400 bg-sky-400 text-[#0c1620] font-semibold'
+              activeSubGroup === sg.name
+                ? 'border-[#e6b333] bg-[#e6b333] text-[#1c120c] font-semibold'
                 : 'border-[#5d4c32]/70 bg-[#130f0c] text-[#b8aa97] hover:text-[#f1eadb]'
             "
-            @click="activeSaga = sg.name; if (activeCategory === 'Semua' && sg.name !== 'Semua Saga') activeCategory = 'Story'"
+            @click="activeSubGroup = sg.name"
           >
             {{ sg.name }} ({{ sg.count }})
           </button>
@@ -930,29 +996,29 @@ async function createDailyQueueScript() {
                 {{ group.category }}
               </h2>
               <div class="flex items-center gap-2">
-                <template v-if="group.sagaGroups && group.sagaGroups.length > 1">
-                  <button type="button" class="text-[11px] text-sky-300 hover:underline cursor-pointer" @click="setAllSagasCollapsed(group.sagaGroups, false)">Buka</button>
-                  <button type="button" class="text-[11px] text-[#b8aa97] hover:underline cursor-pointer" @click="setAllSagasCollapsed(group.sagaGroups, true)">Tutup</button>
+                <template v-if="group.subGroups && group.subGroups.length > 1">
+                  <button type="button" class="text-[11px] text-[#f9db85] hover:underline cursor-pointer" @click="setAllGroupsCollapsed(group.category, group.subGroups, false)">Buka</button>
+                  <button type="button" class="text-[11px] text-[#b8aa97] hover:underline cursor-pointer" @click="setAllGroupsCollapsed(group.category, group.subGroups, true)">Tutup</button>
                 </template>
                 <span class="text-[11px] text-[#b8aa97]">{{ group.scripts.length }} script</span>
               </div>
             </div>
 
-            <template v-if="group.sagaGroups">
-              <div v-for="sg in group.sagaGroups" :key="sg.saga" class="space-y-1.5 rounded border border-sky-900/40 bg-black/20 p-2">
+            <template v-if="group.subGroups">
+              <div v-for="sg in group.subGroups" :key="sg.key" class="space-y-1.5 rounded border border-[#5d4c32]/50 bg-black/25 p-2">
                 <button
                   type="button"
                   class="flex w-full items-center justify-between text-left px-1 py-0.5 cursor-pointer"
-                  @click="toggleSagaCollapse(sg.saga)"
+                  @click="toggleGroupCollapse(sg.key)"
                 >
-                  <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300">
-                    <ChevronRight v-if="collapsedSagas[sg.saga]" class="h-3.5 w-3.5" />
-                    <ChevronDown v-else class="h-3.5 w-3.5" />
-                    <span>{{ sg.saga }}</span>
+                  <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#f1eadb]">
+                    <ChevronRight v-if="collapsedGroups[sg.key]" class="h-3.5 w-3.5 text-[#b8aa97]" />
+                    <ChevronDown v-else class="h-3.5 w-3.5 text-[#e6b333]" />
+                    <span class="rounded border px-1.5 py-0.5 text-[10px]" :class="badgeClass(group.category)">{{ sg.subGroup }}</span>
                   </span>
                   <span class="text-[11px] text-[#b8aa97]">{{ sg.scripts.length }} script</span>
                 </button>
-                <div v-if="!collapsedSagas[sg.saga]" class="space-y-1.5 pt-1">
+                <div v-if="!collapsedGroups[sg.key]" class="space-y-1.5 pt-1">
                   <div
                     v-for="sc in sg.scripts"
                     :key="sc.id"
@@ -971,7 +1037,7 @@ async function createDailyQueueScript() {
                         </p>
                         <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#b8aa97]">
                           <span class="rounded border px-1.5 py-0.5 font-semibold" :class="badgeClass(sc.category)">
-                            {{ sg.saga }}
+                            {{ sg.subGroup }}
                           </span>
                           <span
                             class="rounded border px-1.5 py-0.5"
@@ -979,6 +1045,8 @@ async function createDailyQueueScript() {
                           >
                             {{ sc.source_format === 'akiwek-cs' ? 'AKIWEK .CS' : sc.source_format }}
                           </span>
+                          <span v-if="isMemberScript(sc)" class="rounded border border-amber-500/60 bg-amber-950/60 px-1.5 py-0.5 font-semibold text-amber-300">Mem</span>
+                          <span v-if="scriptOptionCount(sc) > 0" class="rounded border border-violet-500/60 bg-violet-950/60 px-1.5 py-0.5 font-semibold text-violet-300">{{ scriptOptionCount(sc) }} Opsi</span>
                           <span v-if="sc.source_format !== 'akiwek-cs'">{{ sc.command_count }} step</span>
                         </div>
                       </div>
@@ -1023,7 +1091,9 @@ async function createDailyQueueScript() {
                       >
                         {{ sc.source_format === 'akiwek-cs' ? 'AKIWEK .CS' : sc.source_format }}
                       </span>
-                      <span>{{ sc.command_count }} step</span>
+                      <span v-if="isMemberScript(sc)" class="rounded border border-amber-500/60 bg-amber-950/60 px-1.5 py-0.5 font-semibold text-amber-300">Mem</span>
+                      <span v-if="scriptOptionCount(sc) > 0" class="rounded border border-violet-500/60 bg-violet-950/60 px-1.5 py-0.5 font-semibold text-violet-300">{{ scriptOptionCount(sc) }} Opsi</span>
+                      <span v-if="sc.source_format !== 'akiwek-cs'">{{ sc.command_count }} step</span>
                     </div>
                   </div>
                   <button

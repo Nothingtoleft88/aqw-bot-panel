@@ -402,7 +402,8 @@ public final class LocalHttpServer {
                     .put("scripts", listScripts(userId))
                     .put("characters", listCharactersWithClasses(userId))
                     .put("categories", db.defaultCategories)
-                    .put("story_sagas", db.defaultStorySagas));
+                    .put("story_sagas", db.defaultStorySagas)
+                    .put("category_groups", db.defaultCategoryGroups));
                 return;
             }
             if ("PATCH".equals(m)) {
@@ -979,8 +980,9 @@ public final class LocalHttpServer {
         if ("GET".equals(m) && "/api/scripts".equals(p)) {
             sendJson(out, 200, new JSONObject()
                 .put("scripts", listScripts(userId))
-                .put("categories", db.defaultCategories)
-                .put("story_sagas", db.defaultStorySagas));
+                .put("categories", db.defaultScriptCategories)
+                .put("story_sagas", db.defaultStorySagas)
+                .put("category_groups", db.defaultCategoryGroups));
             return;
         }
         if ("POST".equals(m) && ("/api/scripts/validate".equals(p) || "/api/scripts/check".equals(p))) {
@@ -1823,14 +1825,40 @@ public final class LocalHttpServer {
         sendJson(out, 404, new JSONObject().put("ok", false));
     }
 
-    private static String resolveScriptSaga(String category, String name, JSONObject sm) {
+    private static String resolveScriptSubGroup(String category, String name, JSONObject sm) {
+        String subGroup = sm == null ? "" : sm.optString("sub_group", "");
+        if (!subGroup.isEmpty()) return subGroup;
         String saga = sm == null ? "" : sm.optString("saga", "");
-        if (!saga.isEmpty() || !"Story".equalsIgnoreCase(category)) return saga;
+        if (!saga.isEmpty()) return saga;
         String nl = name == null ? "" : name.toLowerCase(Locale.US);
-        if (nl.contains("all stories") || nl.contains("13 lords of chaos (full route)")) return "All Stories & Utama";
-        if (nl.contains("chaos lord") || nl.contains("oaklore") || nl.contains("drakath")) return "Lords of Chaos";
-        if (nl.contains("seraphic war")) return "Legion";
+        if ("Story".equalsIgnoreCase(category)) {
+            if (nl.contains("all stories") || nl.contains("13 lords of chaos (full route)")) return "All Stories & Utama";
+            if (nl.contains("chaos lord") || nl.contains("oaklore") || nl.contains("drakath")) return "Lords of Chaos";
+            if (nl.contains("seraphic war")) return "Legion";
+            return "";
+        }
+        if ("Reputation".equalsIgnoreCase(category)) {
+            if (nl.contains("master")) return "Master / All-In-One";
+            if (nl.contains("saga") || nl.contains("story")) return "Story & Saga Factions";
+            return "Standard Factions";
+        }
+        if ("Legion".equalsIgnoreCase(category)) {
+            if (nl.contains("revenant")) return "Legion Revenant";
+            if (nl.contains("token") || nl.contains("dage") || nl.contains("undead legion")) return "Legion Token & Core";
+            return "Legion Gear & Quests";
+        }
+        if ("Class".equalsIgnoreCase(category)) {
+            if (nl.contains("calendar") || nl.contains("chronomancer") || nl.contains("chrono")) return "Calendar & Chrono";
+            if (nl.contains("endgame") || nl.contains("revenant") || nl.contains("highlord") || nl.contains("archmage") || nl.contains("dragon of time")) return "Endgame & Special";
+            return "Class & Faction Unlock";
+        }
         return "";
+    }
+
+    private static boolean isMemberOnlyScript(String name, JSONObject sm) {
+        if (sm != null && sm.optBoolean("member_only", false)) return true;
+        String nl = name == null ? "" : name.toLowerCase(Locale.US);
+        return nl.contains("[mem]") || nl.contains("[member]") || nl.contains("upholder");
     }
 
     private JSONArray listScripts(long userId) {
@@ -1842,9 +1870,12 @@ public final class LocalHttpServer {
                     try { if (!c.isNull(7) && !c.getString(7).isEmpty()) sm = new JSONObject(c.getString(7)); } catch (Exception ignored) {}
                     String cat = c.getString(2);
                     String name = c.getString(1);
+                    String subGroup = resolveScriptSubGroup(cat, name, sm);
                     out.put(new JSONObject()
                         .put("id", c.getLong(0)).put("name", name).put("category", cat)
-                        .put("saga", resolveScriptSaga(cat, name, sm))
+                        .put("saga", subGroup)
+                        .put("sub_group", subGroup)
+                        .put("member_only", isMemberOnlyScript(name, sm))
                         .put("description", c.getString(3)).put("source_format", c.getString(4))
                         .put("command_count", c.getInt(5)).put("commands", new JSONArray(c.getString(6)))
                         .put("akiwek_meta", sm)
@@ -1863,8 +1894,11 @@ public final class LocalHttpServer {
                     try { if (!c.isNull(8) && !c.getString(8).isEmpty()) sm = new JSONObject(c.getString(8)); } catch (Exception ignored) {}
                     String cat = c.getString(2);
                     String name = c.getString(1);
+                    String subGroup = resolveScriptSubGroup(cat, name, sm);
                     return new JSONObject().put("id", c.getLong(0)).put("name", name).put("category", cat)
-                        .put("saga", resolveScriptSaga(cat, name, sm))
+                        .put("saga", subGroup)
+                        .put("sub_group", subGroup)
+                        .put("member_only", isMemberOnlyScript(name, sm))
                         .put("description", c.getString(3)).put("source_format", c.getString(4))
                         .put("command_count", c.getInt(5)).put("commands", new JSONArray(c.getString(6)))
                         .put("raw_content", c.getString(7)).put("akiwek_meta", sm).put("updated_at", c.getString(9));

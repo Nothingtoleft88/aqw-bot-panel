@@ -1,7 +1,13 @@
 import { REPUTATION_SCRIPTS } from './data/reputation-scripts.js'
-import { inferScriptSaga, AKIWEK_STORY_SCRIPTS, STORY_SAGA_ORDER } from './data/akiwek-story-catalog.js'
+import {
+  AKIWEK_CATALOG_SCRIPTS,
+  CATEGORY_GROUP_ORDER,
+  inferScriptSaga,
+  inferScriptSubGroup,
+  STORY_SAGA_ORDER,
+} from './data/akiwek-story-catalog.js'
 
-export { inferScriptSaga, STORY_SAGA_ORDER }
+export { CATEGORY_GROUP_ORDER, inferScriptSaga, inferScriptSubGroup, STORY_SAGA_ORDER }
 
 const CONDITIONS = new Set(['if_item', 'if_qty', 'if_bank', 'if_rep', 'if_faction', 'if_class', 'if_map', 'if_gold', 'if_quest', 'if_level'])
 const SCOPES = new Set(['available', 'total', 'inv', 'inventory', 'temp', 'bank'])
@@ -447,6 +453,7 @@ export const SCRIPT_CATEGORIES = [
   'Story',
   'Class',
   'Reputation',
+  'Legion',
   'Farming',
   'Endgame',
   'Daily',
@@ -457,6 +464,7 @@ export function inferScriptCategory(name = '', description = '') {
   const n = String(name || '').toLowerCase()
   if (n.startsWith('story ') || n.startsWith('story —') || n.startsWith('story all')) return 'Story'
   if (n.startsWith('rep ') || n.startsWith('rep —') || n.startsWith('rep all')) return 'Reputation'
+  if (n.startsWith('legion ') || n.startsWith('legion —')) return 'Legion'
   if (n.startsWith('daily ') || n.startsWith('daily —')) return 'Daily'
   if (n.startsWith('class ') || n.startsWith('class —') || n.startsWith('class all')) return 'Class'
   if (n.startsWith('endgame ') || n.startsWith('endgame —')) return 'Endgame'
@@ -1927,14 +1935,19 @@ export const STARTER_SCRIPTS = [
 ]
 
 export function getAllStarterScripts() {
-  return [...STARTER_SCRIPTS, ...AKIWEK_STORY_SCRIPTS]
+  return [...STARTER_SCRIPTS, ...AKIWEK_CATALOG_SCRIPTS]
 }
 
 export function resolveStarterScriptRecord(s) {
   const cat = s.category || inferScriptCategory(s.name, s.description)
+  const memberOnly = Boolean(s.akiwek_meta?.member_only || /\[(mem|member|upholder|\d+y\s*mem)\]/i.test(s.name || ''))
   if (s.source_format === 'akiwek-cs') {
-    const saga = s.saga || s.akiwek_meta?.saga || inferScriptSaga(s)
-    const akiwekMeta = { ...(s.akiwek_meta || {}), ...(saga ? { saga } : {}) }
+    const subGroup = s.sub_group || s.saga || s.akiwek_meta?.sub_group || s.akiwek_meta?.saga || inferScriptSubGroup({ ...s, category: cat })
+    const akiwekMeta = {
+      ...(s.akiwek_meta || {}),
+      ...(subGroup ? { saga: subGroup, sub_group: subGroup } : {}),
+      member_only: memberOnly,
+    }
     return {
       name: s.name,
       category: cat,
@@ -1944,12 +1957,16 @@ export function resolveStarterScriptRecord(s) {
       commands: Array.isArray(s.commands) ? s.commands : [],
       command_count: Number.isInteger(s.command_count) ? s.command_count : 1,
       akiwek_meta: akiwekMeta,
-      saga,
+      saga: subGroup,
+      sub_group: subGroup,
     }
   }
   const parsed = parseGbot(s.raw_content)
-  const saga = cat === 'Story' ? inferScriptSaga(s) : ''
-  const akiwekMeta = saga ? { saga } : {}
+  const subGroup = inferScriptSubGroup({ name: s.name, category: cat, description: s.description })
+  const akiwekMeta = {
+    ...(subGroup ? { saga: subGroup, sub_group: subGroup } : {}),
+    ...(memberOnly ? { member_only: true } : {}),
+  }
   return {
     name: s.name,
     category: cat,
@@ -1959,7 +1976,8 @@ export function resolveStarterScriptRecord(s) {
     commands: parsed.commands,
     command_count: parsed.commands.length,
     akiwek_meta: akiwekMeta,
-    saga,
+    saga: subGroup,
+    sub_group: subGroup,
   }
 }
 

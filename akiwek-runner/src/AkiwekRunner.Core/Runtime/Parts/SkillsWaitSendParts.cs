@@ -139,6 +139,7 @@ internal sealed class WaitPart(AkiwekBot bot) : IScriptWait
 {
     public int WAIT_SLEEP { get; set; } = 100;
     public bool OverrideTimeout { get; set; }
+    public int QuestActionTimeout { get; set; } = 15;
 
     public bool ForTrue(Func<bool> predicate, int timeout, int sleepOverride = -1)
         => ForTrue(predicate, null, timeout, sleepOverride);

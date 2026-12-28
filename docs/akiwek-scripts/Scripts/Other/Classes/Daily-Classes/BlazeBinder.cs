@@ -1,0 +1,77 @@
+/*
+name: BlazeBinder
+description: null
+tags: null
+*/
+//cs_include Scripts/CoreBots.cs
+//cs_include Scripts/CoreFarms.cs
+//cs_include Scripts/CoreStory.cs
+//cs_include Scripts/CoreDailies.cs
+//cs_include Scripts/CoreAdvanced.cs
+using Akiwek.Core.Interfaces;
+using Akiwek.Core.Models.Items;
+
+public class BlazeBinder
+{
+    public IScriptInterface Bot => IScriptInterface.Instance;
+    public CoreBots Core => CoreBots.Instance;
+    private static CoreFarms Farm
+    {
+        get => _Farm ??= new CoreFarms();
+        set => _Farm = value;
+    }
+    private static CoreFarms _Farm;
+    private static CoreDailies Dailies
+    {
+        get => _Dailies ??= new CoreDailies();
+        set => _Dailies = value;
+    }
+    private static CoreDailies _Dailies;
+    private static CoreAdvanced Adv
+    {
+        get => _Adv ??= new CoreAdvanced();
+        set => _Adv = value;
+    }
+    private static CoreAdvanced _Adv;
+
+    public void ScriptMain(IScriptInterface bot)
+    {
+        Core.SetOptions();
+
+        GetClass();
+
+        Core.SetOptions(false);
+    }
+
+    public void GetClass(bool rankUpClass = true)
+    {
+        if (Core.CheckInventory("Blaze Binder"))
+        {
+            if (rankUpClass)
+                Adv.RankUpClass("Blaze Binder");
+            return;
+        }
+
+        //Aquire the Pyromancer Class
+        Dailies.Pyromancer();
+
+        // Get atlest one ClassPoint
+        InventoryItem itemInv = Bot.Inventory.Items.First(i =>
+            i.Name.ToLower() == ("Pyromancer").ToLower() && i.Category == ItemCategory.Class
+        );
+        if (itemInv.Quantity < 1)
+        {
+            Adv.GearStore(EnhAfter: true);
+            Core.Equip("Pyromancer");
+            Core.Logger("Getting *1* point in Pyro for Blaze Binder");
+            Core.Join("Noobshire");
+            Bot.Kill.Monster("*");
+            Adv.GearStore(true, EnhAfter: true);
+        }
+        Adv.BuyItem("fireforge", 1142, "Darkness Sigil");
+        Adv.BuyItem("fireforge", 1142, "Flame Sigil");
+        Adv.BuyItem("fireforge", 1140, "Blaze Binder");
+        Core.Sleep();
+        Adv.RankUpClass("Blaze Binder");
+    }
+}

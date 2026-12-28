@@ -5,6 +5,7 @@ import {
   RefreshCw, Play, Square, Search, ArrowLeft, Terminal, Coins, Shield, Package,
   Upload, X, Check, AlertTriangle, FileCode, Zap, FlaskConical, Swords, ShoppingBag,
   Radio, TrendingUp, ExternalLink, Trash2, Pause, CheckCircle2, Compass, Layers, Clock,
+  ChevronDown, ChevronRight, Maximize2,
 } from 'lucide-vue-next'
 import AppShell from '@/components/AppShell.vue'
 import BotStage from '@/components/BotStage.vue'
@@ -62,8 +63,13 @@ let sseSource = null
 // Start form state
 const scriptMode = ref('saved') // 'saved' | 'file'
 const scriptCategory = ref('Semua')
-const scriptSaga = ref('Semua Saga')
+const scriptSubGroup = ref('Semua Grup')
 const storySagas = ref([])
+const categoryGroups = ref({})
+const scriptFormatFilter = ref('all') // 'all' | 'akiwek-cs' | 'gbot'
+const scriptF2pOnly = ref(false)
+const collapsedPickGroups = ref({})
+const scriptBrowserModal = ref(false)
 const scriptSearch = ref('')
 const formServer = ref('')
 const formScriptId = ref(null)
@@ -180,54 +186,172 @@ const statusLabel = computed(() => {
   return 'Berhenti'
 })
 
-const scriptCategories = computed(() => {
-  const order = ['Story', 'Class', 'Reputation', 'Farming', 'Endgame', 'Daily', 'Custom']
-  const present = Array.from(new Set(scripts.value.map((s) => s.category || 'Custom')))
-  present.sort((a, b) => {
-    const ia = order.indexOf(a)
-    const ib = order.indexOf(b)
+const SCRIPT_CATEGORY_ORDER = ['Story', 'Class', 'Reputation', 'Legion', 'Farming', 'Endgame', 'Daily', 'Custom']
+
+function scriptSubGroupOf(sc) {
+  const cat = sc?.category || 'Custom'
+  const raw = sc?.sub_group || sc?.saga || sc?.akiwek_meta?.sub_group || sc?.akiwek_meta?.saga || ''
+  if (raw) return raw
+  if (cat === 'Story') return 'Side Stories & Zone'
+  return cat || 'Umum'
+}
+
+function isMemberScript(sc) {
+  return Boolean(sc?.member_only || sc?.akiwek_meta?.member_only || /\[(mem|member|upholder|\d+y\s*mem)\]/i.test(sc?.name || ''))
+}
+
+function scriptOptionCount(sc) {
+  return Array.isArray(sc?.akiwek_meta?.options) ? sc.akiwek_meta.options.length : 0
+}
+
+function scriptCategoryBadgeClass(cat) {
+  switch (cat) {
+    case 'Story':
+      return 'border-sky-600/60 bg-sky-950/60 text-sky-300'
+    case 'Class':
+      return 'border-purple-500/60 bg-purple-950/60 text-purple-300'
+    case 'Reputation':
+      return 'border-teal-500/60 bg-teal-950/60 text-teal-300'
+    case 'Legion':
+      return 'border-indigo-500/60 bg-indigo-950/60 text-indigo-300'
+    case 'Farming':
+      return 'border-emerald-600/60 bg-emerald-950/60 text-emerald-300'
+    case 'Endgame':
+      return 'border-amber-500/60 bg-amber-950/60 text-amber-300'
+    case 'Daily':
+      return 'border-cyan-600/60 bg-cyan-950/60 text-cyan-300'
+    default:
+      return 'border-[#5d4c32] bg-black/40 text-[#b8aa97]'
+  }
+}
+
+const scriptCategoryTabs = computed(() => {
+  const counts = new Map()
+  for (const s of scripts.value) {
+    const c = s.category || 'Custom'
+    counts.set(c, (counts.get(c) || 0) + 1)
+  }
+  const present = Array.from(counts.keys()).sort((a, b) => {
+    const ia = SCRIPT_CATEGORY_ORDER.indexOf(a)
+    const ib = SCRIPT_CATEGORY_ORDER.indexOf(b)
     if (ia !== -1 && ib !== -1) return ia - ib
     if (ia !== -1) return -1
     if (ib !== -1) return 1
     return a.localeCompare(b)
   })
-  return ['Semua', ...present]
+  return [
+    { name: 'Semua', count: scripts.value.length },
+    ...present.map((name) => ({ name, count: counts.get(name) || 0 })),
+  ]
 })
 
-const availableStorySagas = computed(() => {
+const availableSubGroups = computed(() => {
+  if (scriptCategory.value === 'Semua') return []
   const counts = new Map()
   for (const s of scripts.value) {
-    if ((s.category || 'Custom') !== 'Story') continue
-    const sg = s.saga || s.akiwek_meta?.saga || 'Side Stories & Zone'
+    if ((s.category || 'Custom') !== scriptCategory.value) continue
+    const sg = scriptSubGroupOf(s)
     counts.set(sg, (counts.get(sg) || 0) + 1)
   }
-  const ordered = storySagas.value.filter((sg) => counts.has(sg))
-  for (const sg of counts.keys()) {
+  const refOrder = Array.isArray(categoryGroups.value[scriptCategory.value])
+    ? categoryGroups.value[scriptCategory.value]
+    : (scriptCategory.value === 'Story' ? storySagas.value : [])
+  const ordered = refOrder.filter((sg) => counts.has(sg))
+  for (const sg of Array.from(counts.keys()).sort((a, b) => a.localeCompare(b))) {
     if (!ordered.includes(sg)) ordered.push(sg)
   }
   return ordered.map((name) => ({ name, count: counts.get(name) || 0 }))
 })
 
-watch(scriptCategory, (cat) => {
-  if (cat !== 'Story') scriptSaga.value = 'Semua Saga'
+watch(scriptCategory, () => {
+  scriptSubGroup.value = 'Semua Grup'
 })
 
 const filteredScripts = computed(() => {
   const q = scriptSearch.value.trim().toLowerCase()
   return scripts.value.filter((s) => {
     const cat = s.category || 'Custom'
-    const saga = s.saga || s.akiwek_meta?.saga || ''
+    const sg = scriptSubGroupOf(s)
     const matchCat = scriptCategory.value === 'Semua' || cat === scriptCategory.value
-    const matchSaga = scriptCategory.value !== 'Story' || scriptSaga.value === 'Semua Saga' || saga === scriptSaga.value
+    const matchSub =
+      scriptCategory.value === 'Semua' ||
+      scriptSubGroup.value === 'Semua Grup' ||
+      sg === scriptSubGroup.value
+    const matchFormat =
+      scriptFormatFilter.value === 'all' ||
+      (scriptFormatFilter.value === 'akiwek-cs' ? s.source_format === 'akiwek-cs' : s.source_format !== 'akiwek-cs')
+    const matchF2p = !scriptF2pOnly.value || !isMemberScript(s)
     const matchQ =
       !q ||
       s.name.toLowerCase().includes(q) ||
       cat.toLowerCase().includes(q) ||
-      saga.toLowerCase().includes(q) ||
+      sg.toLowerCase().includes(q) ||
       (s.description || '').toLowerCase().includes(q)
-    return matchCat && matchSaga && matchQ
+    return matchCat && matchSub && matchFormat && matchF2p && matchQ
   })
 })
+
+const groupedPickerScripts = computed(() => {
+  const bySection = new Map()
+  for (const s of filteredScripts.value) {
+    const cat = s.category || 'Custom'
+    const sub = scriptSubGroupOf(s)
+    const key = `${cat}::${sub}`
+    if (!bySection.has(key)) bySection.set(key, { key, category: cat, subGroup: sub, scripts: [] })
+    bySection.get(key).scripts.push(s)
+  }
+  const sections = Array.from(bySection.values())
+  sections.sort((a, b) => {
+    const ca = SCRIPT_CATEGORY_ORDER.indexOf(a.category)
+    const cb = SCRIPT_CATEGORY_ORDER.indexOf(b.category)
+    if (ca !== cb) {
+      if (ca !== -1 && cb !== -1) return ca - cb
+      if (ca !== -1) return -1
+      if (cb !== -1) return 1
+      return a.category.localeCompare(b.category)
+    }
+    const order = Array.isArray(categoryGroups.value[a.category])
+      ? categoryGroups.value[a.category]
+      : (a.category === 'Story' ? storySagas.value : [])
+    const sa = order.indexOf(a.subGroup)
+    const sb = order.indexOf(b.subGroup)
+    if (sa !== sb) {
+      if (sa !== -1 && sb !== -1) return sa - sb
+      if (sa !== -1) return -1
+      if (sb !== -1) return 1
+    }
+    return a.subGroup.localeCompare(b.subGroup)
+  })
+  for (const sec of sections) {
+    sec.scripts.sort((a, b) => {
+      const pa = a.akiwek_meta?.rel_path || ''
+      const pb = b.akiwek_meta?.rel_path || ''
+      if (pa && pb && pa !== pb) return pa.localeCompare(pb)
+      return a.name.localeCompare(b.name)
+    })
+  }
+  return sections
+})
+
+const selectedScriptRecord = computed(() => scripts.value.find((s) => s.id === formScriptId.value) || null)
+
+function togglePickGroup(key) {
+  collapsedPickGroups.value = {
+    ...collapsedPickGroups.value,
+    [key]: !collapsedPickGroups.value[key],
+  }
+}
+
+function setAllPickGroupsCollapsed(collapsed) {
+  const next = { ...collapsedPickGroups.value }
+  for (const sec of groupedPickerScripts.value) next[sec.key] = collapsed
+  collapsedPickGroups.value = next
+}
+
+function chooseTemplateScript(sc, closeModal = false) {
+  formScriptId.value = sc.id
+  if (closeModal) scriptBrowserModal.value = false
+}
 
 const selectedCharacter = computed(() =>
   characters.value.find(
@@ -1054,6 +1178,7 @@ async function loadInitial(scope) {
     servers.value = res.servers || []
     scripts.value = res.scripts || []
     storySagas.value = Array.isArray(res.story_sagas) ? res.story_sagas : []
+    categoryGroups.value = res.category_groups && typeof res.category_groups === 'object' ? res.category_groups : {}
     characters.value = res.characters || []
     classRoutes.value = routesRes.routes || []
     syncFormFromBot(res.bot)
@@ -1647,90 +1772,382 @@ onBeforeUnmount(closePage)
             </div>
 
             <!-- Template mode -->
-            <div v-if="scriptMode === 'saved'" class="space-y-2">
-              <div v-if="scriptCategories.length > 2" class="flex flex-wrap gap-1.5">
+            <div v-if="scriptMode === 'saved'" class="space-y-2.5">
+              <!-- Active selected script summary -->
+              <div
+                v-if="selectedScriptRecord"
+                class="rounded-md border border-[#e6b333]/60 bg-[#231a12] px-3 py-2.5 space-y-1"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="min-w-0 flex items-center gap-2">
+                    <CheckCircle2 class="h-4 w-4 text-[#e6b333] shrink-0" />
+                    <span class="font-semibold text-xs text-[#f9db85] truncate">{{ selectedScriptRecord.name }}</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded border border-[#5d4c32] bg-black/40 px-2 py-0.5 text-[11px] text-[#f9db85] hover:border-[#e6b333] cursor-pointer"
+                    @click="scriptBrowserModal = true"
+                  >
+                    <Maximize2 class="h-3 w-3" /> Browser Penuh
+                  </button>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <span class="rounded border px-1.5 py-0.5 font-semibold" :class="scriptCategoryBadgeClass(selectedScriptRecord.category)">
+                    {{ selectedScriptRecord.category }} • {{ scriptSubGroupOf(selectedScriptRecord) }}
+                  </span>
+                  <span
+                    class="rounded border px-1.5 py-0.5 font-semibold"
+                    :class="selectedScriptRecord.source_format === 'akiwek-cs' ? 'border-emerald-600/60 bg-emerald-950/60 text-emerald-300' : 'border-[#5d4c32] bg-black/40 text-[#b8aa97]'"
+                  >
+                    {{ selectedScriptRecord.source_format === 'akiwek-cs' ? 'AKIWEK .CS' : `${selectedScriptRecord.command_count} STEP` }}
+                  </span>
+                  <span
+                    v-if="isMemberScript(selectedScriptRecord)"
+                    class="rounded border border-amber-500/60 bg-amber-950/60 px-1.5 py-0.5 font-semibold text-amber-300"
+                  >
+                    Mem Only
+                  </span>
+                  <span
+                    v-if="scriptOptionCount(selectedScriptRecord) > 0"
+                    class="rounded border border-violet-500/60 bg-violet-950/60 px-1.5 py-0.5 font-semibold text-violet-300"
+                  >
+                    {{ scriptOptionCount(selectedScriptRecord) }} Opsi
+                  </span>
+                </div>
+                <p v-if="selectedScriptRecord.description" class="text-[11px] text-[#b8aa97] line-clamp-2">
+                  {{ selectedScriptRecord.description }}
+                </p>
+              </div>
+
+              <!-- Level 1: Category tabs with counts -->
+              <div v-if="scriptCategoryTabs.length > 2" class="flex flex-wrap gap-1.5">
                 <button
-                  v-for="cat in scriptCategories"
-                  :key="cat"
+                  v-for="tab in scriptCategoryTabs"
+                  :key="tab.name"
                   type="button"
-                  class="rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer"
+                  class="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer"
                   :class="
-                    scriptCategory === cat
+                    scriptCategory === tab.name
                       ? 'border-[#e6b333] bg-[#e6b333] text-[#1c120c]'
                       : 'border-[#5d4c32]/70 bg-[#130f0c] text-[#b8aa97] hover:text-[#f1eadb]'
                   "
-                  @click="scriptCategory = cat"
+                  @click="scriptCategory = tab.name"
                 >
-                  {{ cat }}
+                  {{ tab.name }} ({{ tab.count }})
                 </button>
               </div>
 
-              <div v-if="scriptCategory === 'Story' && availableStorySagas.length > 0" class="flex items-center gap-2">
-                <select v-model="scriptSaga" class="field-input py-1.5 text-xs">
-                  <option value="Semua Saga">Semua Saga Story ({{ scripts.filter((x) => x.category === 'Story').length }})</option>
-                  <option v-for="sg in availableStorySagas" :key="sg.name" :value="sg.name">
+              <!-- Level 2: Sub-group filter chips + dropdown when a grouped category is selected -->
+              <div v-if="availableSubGroups.length > 1" class="rounded-md border border-[#5d4c32]/50 bg-black/25 p-2 space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[10px] font-semibold uppercase tracking-wider text-[#f9db85]">
+                    Sub-grup {{ scriptCategory }} ({{ availableSubGroups.length }})
+                  </span>
+                  <button
+                    v-if="scriptSubGroup !== 'Semua Grup'"
+                    type="button"
+                    class="text-[10px] text-[#f9db85] hover:underline cursor-pointer"
+                    @click="scriptSubGroup = 'Semua Grup'"
+                  >
+                    Tampilkan semua
+                  </button>
+                </div>
+                <div class="flex flex-wrap gap-1 max-h-24 overflow-auto">
+                  <button
+                    type="button"
+                    class="rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer"
+                    :class="
+                      scriptSubGroup === 'Semua Grup'
+                        ? 'border-[#e6b333] bg-[#e6b333]/20 text-[#f9db85]'
+                        : 'border-[#5d4c32]/60 bg-[#130f0c] text-[#b8aa97] hover:text-[#f1eadb]'
+                    "
+                    @click="scriptSubGroup = 'Semua Grup'"
+                  >
+                    Semua Grup
+                  </button>
+                  <button
+                    v-for="sg in availableSubGroups"
+                    :key="sg.name"
+                    type="button"
+                    class="rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer"
+                    :class="
+                      scriptSubGroup === sg.name
+                        ? 'border-[#e6b333] bg-[#e6b333] text-[#1c120c] font-semibold'
+                        : 'border-[#5d4c32]/60 bg-[#130f0c] text-[#b8aa97] hover:text-[#f1eadb]'
+                    "
+                    @click="scriptSubGroup = sg.name"
+                  >
                     {{ sg.name }} ({{ sg.count }})
-                  </option>
-                </select>
+                  </button>
+                </div>
               </div>
 
-              <div class="relative">
-                <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#b8aa97] pointer-events-none" />
-                <input
-                  v-model="scriptSearch"
-                  type="text"
-                  class="field-input pl-8 pr-8 py-2 text-xs"
-                  placeholder="Cari script"
-                />
-                <button
-                  v-if="scriptSearch"
-                  type="button"
-                  class="absolute right-2 top-1/2 -translate-y-1/2 text-[#b8aa97] hover:text-[#f1eadb] cursor-pointer"
-                  aria-label="Hapus pencarian"
-                  @click="scriptSearch = ''"
-                >
-                  <X class="h-3.5 w-3.5" />
-                </button>
+              <!-- Search + Format & F2P Quick Filters -->
+              <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <div class="relative flex-1">
+                  <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#b8aa97] pointer-events-none" />
+                  <input
+                    v-model="scriptSearch"
+                    type="text"
+                    class="field-input pl-8 pr-8 py-2 text-xs"
+                    placeholder="Cari nama, grup, atau deskripsi script..."
+                  />
+                  <button
+                    v-if="scriptSearch"
+                    type="button"
+                    class="absolute right-2 top-1/2 -translate-y-1/2 text-[#b8aa97] hover:text-[#f1eadb] cursor-pointer"
+                    aria-label="Hapus pencarian"
+                    @click="scriptSearch = ''"
+                  >
+                    <X class="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div class="flex flex-wrap items-center gap-1 shrink-0 text-[10px]">
+                  <button
+                    type="button"
+                    class="rounded border px-2 py-1 font-semibold cursor-pointer"
+                    :class="scriptFormatFilter === 'all' ? 'border-[#e6b333] bg-[#3c3120] text-[#f9db85]' : 'border-[#5d4c32]/60 bg-[#130f0c] text-[#b8aa97]'"
+                    @click="scriptFormatFilter = 'all'"
+                  >
+                    Semua
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded border px-2 py-1 font-semibold cursor-pointer"
+                    :class="scriptFormatFilter === 'akiwek-cs' ? 'border-emerald-500 bg-emerald-950/60 text-emerald-300' : 'border-[#5d4c32]/60 bg-[#130f0c] text-[#b8aa97]'"
+                    @click="scriptFormatFilter = scriptFormatFilter === 'akiwek-cs' ? 'all' : 'akiwek-cs'"
+                  >
+                    .CS
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded border px-2 py-1 font-semibold cursor-pointer"
+                    :class="scriptFormatFilter === 'gbot' ? 'border-[#e6b333] bg-[#3c3120] text-[#f9db85]' : 'border-[#5d4c32]/60 bg-[#130f0c] text-[#b8aa97]'"
+                    @click="scriptFormatFilter = scriptFormatFilter === 'gbot' ? 'all' : 'gbot'"
+                  >
+                    .GBOT
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded border px-2 py-1 font-semibold cursor-pointer"
+                    :class="scriptF2pOnly ? 'border-sky-500 bg-sky-950/60 text-sky-300' : 'border-[#5d4c32]/60 bg-[#130f0c] text-[#b8aa97]'"
+                    @click="scriptF2pOnly = !scriptF2pOnly"
+                  >
+                    F2P Only
+                  </button>
+                </div>
               </div>
 
-              <div class="max-h-56 overflow-auto rounded-md border border-[#5d4c32]/70 bg-black/35 p-1.5 space-y-1.5">
-                <button
-                  v-for="sc in filteredScripts"
-                  :key="sc.id"
-                  type="button"
-                  class="flex w-full items-center justify-between gap-3 rounded px-3 py-2 text-left text-xs transition-colors cursor-pointer"
-                  :class="
-                    formScriptId === sc.id
-                      ? 'bg-[#3c3120] border border-[#e6b333]/80 text-[#f9db85]'
-                      : 'border border-[#5d4c32]/40 bg-[#130f0c]/60 text-[#f1eadb] hover:bg-[#1f1914]'
-                  "
-                  @click="formScriptId = sc.id"
+              <!-- Grouped collapsible script list -->
+              <div class="flex items-center justify-between text-[11px] text-[#b8aa97] px-0.5">
+                <span>Menampilkan {{ filteredScripts.length }} script dalam {{ groupedPickerScripts.length }} grup</span>
+                <div v-if="groupedPickerScripts.length > 1" class="flex items-center gap-2">
+                  <button type="button" class="text-[#f9db85] hover:underline cursor-pointer" @click="setAllPickGroupsCollapsed(false)">Buka Semua</button>
+                  <button type="button" class="hover:underline cursor-pointer" @click="setAllPickGroupsCollapsed(true)">Tutup Semua</button>
+                </div>
+              </div>
+
+              <div class="max-h-80 overflow-auto rounded-md border border-[#5d4c32]/70 bg-black/35 p-2 space-y-2">
+                <div
+                  v-for="sec in groupedPickerScripts"
+                  :key="sec.key"
+                  class="rounded border border-[#5d4c32]/45 bg-[#120e0b]/90"
                 >
-                  <span class="min-w-0 flex items-center gap-2 truncate">
-                    <span class="shrink-0 rounded border border-[#5d4c32] bg-black/40 px-1.5 py-0.5 text-[10px] text-[#b8aa97]">
-                      {{ sc.saga || sc.category || 'Custom' }}
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs font-semibold hover:bg-[#1e1711] cursor-pointer"
+                    @click="togglePickGroup(sec.key)"
+                  >
+                    <span class="min-w-0 inline-flex items-center gap-1.5 truncate">
+                      <ChevronRight v-if="collapsedPickGroups[sec.key]" class="h-3.5 w-3.5 text-[#b8aa97] shrink-0" />
+                      <ChevronDown v-else class="h-3.5 w-3.5 text-[#e6b333] shrink-0" />
+                      <span class="rounded border px-1.5 py-0.5 text-[10px]" :class="scriptCategoryBadgeClass(sec.category)">
+                        {{ sec.category }}
+                      </span>
+                      <span class="text-[#f1eadb] truncate">{{ sec.subGroup }}</span>
                     </span>
-                    <span
-                      v-if="sc.source_format === 'akiwek-cs'"
-                      class="shrink-0 rounded border border-emerald-600/60 bg-emerald-950/60 px-1 py-0.5 text-[9px] font-semibold text-emerald-300"
+                    <span class="shrink-0 text-[10px] text-[#b8aa97]">{{ sec.scripts.length }} script</span>
+                  </button>
+
+                  <div v-if="!collapsedPickGroups[sec.key]" class="border-t border-[#5d4c32]/30 p-1.5 space-y-1">
+                    <button
+                      v-for="sc in sec.scripts"
+                      :key="sc.id"
+                      type="button"
+                      class="flex w-full items-start justify-between gap-3 rounded px-2.5 py-2 text-left text-xs transition-colors cursor-pointer"
+                      :class="
+                        formScriptId === sc.id
+                          ? 'bg-[#3c3120] border border-[#e6b333]/85 text-[#f9db85]'
+                          : 'border border-transparent bg-[#18130f]/80 text-[#f1eadb] hover:border-[#5d4c32]/70 hover:bg-[#221b15]'
+                      "
+                      @click="chooseTemplateScript(sc, false)"
                     >
-                      .CS
-                    </span>
-                    <span class="font-medium truncate">{{ sc.name }}</span>
-                  </span>
-                  <span class="shrink-0 inline-flex items-center gap-1.5 text-[11px] text-[#b8aa97]">
-                    <span>{{ sc.source_format === 'akiwek-cs' ? 'Akiwek C#' : `${sc.command_count} command` }}</span>
-                    <Check v-if="formScriptId === sc.id" class="h-3.5 w-3.5 text-[#e6b333]" />
-                  </span>
-                </button>
+                      <div class="min-w-0 space-y-0.5">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <span class="font-semibold truncate">{{ sc.name }}</span>
+                          <span
+                            v-if="sc.source_format === 'akiwek-cs'"
+                            class="shrink-0 rounded border border-emerald-600/60 bg-emerald-950/60 px-1 py-0.5 text-[9px] font-semibold text-emerald-300"
+                          >
+                            .CS
+                          </span>
+                          <span
+                            v-else
+                            class="shrink-0 rounded border border-[#5d4c32] bg-black/40 px-1 py-0.5 text-[9px] text-[#b8aa97]"
+                          >
+                            {{ sc.command_count }} step
+                          </span>
+                          <span
+                            v-if="isMemberScript(sc)"
+                            class="shrink-0 rounded border border-amber-500/60 bg-amber-950/60 px-1 py-0.5 text-[9px] font-semibold text-amber-300"
+                          >
+                            Mem
+                          </span>
+                          <span
+                            v-if="scriptOptionCount(sc) > 0"
+                            class="shrink-0 rounded border border-violet-500/60 bg-violet-950/60 px-1 py-0.5 text-[9px] font-semibold text-violet-300"
+                          >
+                            {{ scriptOptionCount(sc) }} Opsi
+                          </span>
+                        </div>
+                        <p v-if="sc.description" class="text-[11px] text-[#b8aa97] line-clamp-1">
+                          {{ sc.description }}
+                        </p>
+                      </div>
+                      <Check v-if="formScriptId === sc.id" class="h-4 w-4 text-[#e6b333] shrink-0 mt-0.5" />
+                    </button>
+                  </div>
+                </div>
+
                 <p v-if="filteredScripts.length === 0" class="p-4 text-center text-xs text-[#b8aa97]">
-                  {{ scripts.length === 0 ? 'Belum ada template. Pakai file dari komputer.' : 'Tidak ada script yang cocok.' }}
+                  {{ scripts.length === 0 ? 'Belum ada template. Pakai file dari komputer.' : 'Tidak ada script yang cocok dengan filter.' }}
                 </p>
               </div>
-              <div class="text-right">
-                <router-link to="/scripts" class="text-xs text-[#f9db85] hover:underline">
+
+              <div class="flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  class="text-[#b8aa97] hover:text-[#f9db85] hover:underline cursor-pointer"
+                  @click="scriptBrowserModal = true"
+                >
+                  Buka pemilih layar penuh →
+                </button>
+                <router-link to="/scripts" class="text-[#f9db85] hover:underline">
                   Kelola template script →
                 </router-link>
+              </div>
+
+              <!-- Fullscreen Script Browser Modal -->
+              <div
+                v-if="scriptBrowserModal"
+                class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5"
+                @click.self="scriptBrowserModal = false"
+              >
+                <div class="panel w-full max-w-4xl max-h-[88vh] flex flex-col p-4 space-y-3 border-[#e6b333]/60">
+                  <div class="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 class="plaque text-sm">Pilih Script ({{ filteredScripts.length }} tersedia)</h3>
+                      <p class="text-[11px] text-[#b8aa97]">Pilih kategori, sub-grup, atau cari script langsung.</p>
+                    </div>
+                    <button type="button" class="text-[#b8aa97] hover:text-[#f1eadb] p-1 cursor-pointer" @click="scriptBrowserModal = false">
+                      <X class="h-5 w-5" />
+                    </button>
+                  </div>
+
+                  <div class="flex flex-wrap gap-1.5">
+                    <button
+                      v-for="tab in scriptCategoryTabs"
+                      :key="`modal-cat-${tab.name}`"
+                      type="button"
+                      class="rounded-full border px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                      :class="scriptCategory === tab.name ? 'border-[#e6b333] bg-[#e6b333] text-[#1c120c]' : 'border-[#5d4c32]/70 bg-[#130f0c] text-[#b8aa97]'"
+                      @click="scriptCategory = tab.name"
+                    >
+                      {{ tab.name }} ({{ tab.count }})
+                    </button>
+                  </div>
+
+                  <div v-if="availableSubGroups.length > 1" class="flex flex-wrap gap-1 max-h-20 overflow-auto">
+                    <button
+                      type="button"
+                      class="rounded-full border px-2 py-0.5 text-[10px] font-semibold cursor-pointer"
+                      :class="scriptSubGroup === 'Semua Grup' ? 'border-[#e6b333] bg-[#e6b333]/20 text-[#f9db85]' : 'border-[#5d4c32]/60 bg-[#130f0c] text-[#b8aa97]'"
+                      @click="scriptSubGroup = 'Semua Grup'"
+                    >
+                      Semua Grup
+                    </button>
+                    <button
+                      v-for="sg in availableSubGroups"
+                      :key="`modal-sg-${sg.name}`"
+                      type="button"
+                      class="rounded-full border px-2 py-0.5 text-[10px] font-medium cursor-pointer"
+                      :class="scriptSubGroup === sg.name ? 'border-[#e6b333] bg-[#e6b333] text-[#1c120c] font-semibold' : 'border-[#5d4c32]/60 bg-[#130f0c] text-[#b8aa97]'"
+                      @click="scriptSubGroup = sg.name"
+                    >
+                      {{ sg.name }} ({{ sg.count }})
+                    </button>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-2">
+                    <div class="relative flex-1 min-w-[180px]">
+                      <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#b8aa97] pointer-events-none" />
+                      <input
+                        v-model="scriptSearch"
+                        type="text"
+                        class="field-input pl-8 py-1.5 text-xs"
+                        placeholder="Cari script..."
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      class="rounded border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                      :class="scriptF2pOnly ? 'border-sky-500 bg-sky-950/60 text-sky-300' : 'border-[#5d4c32]/60 bg-[#130f0c] text-[#b8aa97]'"
+                      @click="scriptF2pOnly = !scriptF2pOnly"
+                    >
+                      F2P Only
+                    </button>
+                  </div>
+
+                  <div class="flex-1 overflow-auto rounded border border-[#5d4c32]/60 bg-black/40 p-2 space-y-2">
+                    <div v-for="sec in groupedPickerScripts" :key="`modal-sec-${sec.key}`" class="rounded border border-[#5d4c32]/40 bg-[#120e0b]">
+                      <div class="flex items-center justify-between px-3 py-1.5 border-b border-[#5d4c32]/30 text-xs font-semibold">
+                        <span class="inline-flex items-center gap-1.5">
+                          <span class="rounded border px-1.5 py-0.5 text-[10px]" :class="scriptCategoryBadgeClass(sec.category)">
+                            {{ sec.category }}
+                          </span>
+                          <span class="text-[#f9db85]">{{ sec.subGroup }}</span>
+                        </span>
+                        <span class="text-[11px] text-[#b8aa97]">{{ sec.scripts.length }}</span>
+                      </div>
+                      <div class="p-1.5 grid gap-1.5 sm:grid-cols-2">
+                        <button
+                          v-for="sc in sec.scripts"
+                          :key="`modal-sc-${sc.id}`"
+                          type="button"
+                          class="flex items-start justify-between gap-2 rounded p-2 text-left text-xs transition-colors cursor-pointer"
+                          :class="
+                            formScriptId === sc.id
+                              ? 'bg-[#3c3120] border border-[#e6b333] text-[#f9db85]'
+                              : 'border border-[#5d4c32]/35 bg-[#18130f] text-[#f1eadb] hover:border-[#e6b333]/60'
+                          "
+                          @click="chooseTemplateScript(sc, true)"
+                        >
+                          <div class="min-w-0">
+                            <div class="font-semibold truncate">{{ sc.name }}</div>
+                            <div class="mt-0.5 flex flex-wrap gap-1 text-[9px]">
+                              <span class="rounded border px-1 py-0.5" :class="sc.source_format === 'akiwek-cs' ? 'border-emerald-600/60 text-emerald-300' : 'border-[#5d4c32] text-[#b8aa97]'">
+                                {{ sc.source_format === 'akiwek-cs' ? 'AKIWEK .CS' : `${sc.command_count} step` }}
+                              </span>
+                              <span v-if="isMemberScript(sc)" class="rounded border border-amber-500/60 text-amber-300 px-1 py-0.5">Mem</span>
+                              <span v-if="scriptOptionCount(sc) > 0" class="rounded border border-violet-500/60 text-violet-300 px-1 py-0.5">{{ scriptOptionCount(sc) }} Opsi</span>
+                            </div>
+                          </div>
+                          <Check v-if="formScriptId === sc.id" class="h-4 w-4 text-[#e6b333] shrink-0" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 

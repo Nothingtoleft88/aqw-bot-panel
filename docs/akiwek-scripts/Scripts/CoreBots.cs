@@ -55,6 +55,7 @@ public class CoreBots
 
     // [Can Change] How many tries to accept/complete the quest will be sent
     public int AcceptandCompleteTries { get; set; } = 20;
+    public bool AutoSkipOnQuestFailure { get; set; } = false;
 
     // [Can Change] How many quests the bot should be able to have loaded at once
     public int LoadedQuestLimit { get; set; } = 150;

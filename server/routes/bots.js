@@ -11,7 +11,7 @@ import { ingestWorkerBatch } from '../ingest.js'
 import { encryptSecret, decryptSecret } from '../crypto.js'
 import { fetchAqwCharacterSnapshot } from '../../worker/fetch-classes.js'
 import { normalizeClassProgress, pickActiveClass } from '../../worker/condition-engine.js'
-import { inferScriptSaga, parseGbot, STORY_SAGA_ORDER } from '../gbot.js'
+import { CATEGORY_GROUP_ORDER, inferScriptSubGroup, parseGbot, STORY_SAGA_ORDER } from '../gbot.js'
 import { checkAkiwekScript, isAkiwekSource } from '../akiwek.js'
 import { requireAuth } from './auth.js'
 
@@ -104,14 +104,14 @@ router.get('/:id', async (req, res) => {
     .map((s) => {
       const category = s.category || 'Custom'
       const akiwekMeta = parseJsonSafe(s.akiwek_meta_json, {})
-      const saga = category === 'Story'
-        ? inferScriptSaga({ name: s.name, akiwek_meta: akiwekMeta })
-        : (akiwekMeta.saga || '')
+      const subGroup = inferScriptSubGroup({ name: s.name, category, akiwek_meta: akiwekMeta })
       return {
         id: s.id,
         name: s.name,
         category,
-        saga,
+        saga: subGroup,
+        sub_group: subGroup,
+        member_only: Boolean(akiwekMeta.member_only || /\[(mem|member|upholder|\d+y\s*mem)\]/i.test(s.name || '')),
         description: s.description,
         source_format: s.source_format,
         command_count: s.command_count,
@@ -154,6 +154,7 @@ router.get('/:id', async (req, res) => {
     characters,
     categories: INVENTORY_CATEGORIES,
     story_sagas: STORY_SAGA_ORDER,
+    category_groups: CATEGORY_GROUP_ORDER,
   })
 })
 

@@ -166,6 +166,7 @@ public interface IScriptWait
     bool ForMonsterSpawn(string name, int timeout = 10);
     bool ForMonsterSpawn(int id, int timeout = 10);
     bool OverrideTimeout { get; set; }
+    int QuestActionTimeout { get; set; }
     bool ForPlayerPosition(int x, int y, int timeout = 10);
     bool ForFullyRested(int timeout = -1);
     bool ForBankLoad(int timeout = 20);

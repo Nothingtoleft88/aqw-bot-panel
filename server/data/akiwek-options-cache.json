@@ -1,0 +1,5641 @@
+{
+  "Other/Classes/0AllClasses.cs": {
+    "mainType": "AllClasses",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "RankALL",
+        "displayName": "Rankup All Classes",
+        "description": "wether to Rankup the class to 10 after acquiring it",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "True"
+      },
+      {
+        "group": "Options",
+        "name": "DoLegion",
+        "displayName": "GetLegionClasses",
+        "description": "Join Legion if not( you'll have to stuck around for this one itll be at the top) -- cost 1200acs",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Other/Classes/ClassLengkap.cs": {
+    "mainType": "ClassLengkap",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "FarmMode",
+        "displayName": "Mode Farming Class",
+        "description": "Pilih mode farming class yang ingin dijalankan",
+        "type": "enum",
+        "enumValues": [
+          "Semua_Class_Gratis_Otomatis",
+          "Kategori_Starter_dan_Gold",
+          "Kategori_Story_Drop_dan_Early",
+          "Kategori_Reputation_Classes",
+          "Kategori_Daily_Classes",
+          "Kategori_Seasonal_Free",
+          "Kategori_Endgame_Tier",
+          "Kategori_Legion_Classes",
+          "Kategori_Member_Classes",
+          "Pilih_Class_Spesifik"
+        ],
+        "defaultValue": "Semua_Class_Gratis_Otomatis"
+      },
+      {
+        "group": "Options",
+        "name": "TargetClass",
+        "displayName": "Target Class Spesifik",
+        "description": "Pilih class target jika mode yang dipilih adalah 'Pilih_Class_Spesifik'",
+        "type": "enum",
+        "enumValues": [
+          "ArchPaladin",
+          "Dragon_of_Time",
+          "Void_Highlord",
+          "Yami_no_Ronin",
+          "ArchMage",
+          "Verus_DoomKnight",
+          "Arcana_Invoker",
+          "Chaos_Avenger",
+          "King_Echo",
+          "Sovereign_of_Storms",
+          "Hollowborn_Vindicator",
+          "Scion_of_Flames",
+          "Frost_SpiritReaver",
+          "Lich",
+          "Lord_of_Order",
+          "Blaze_Binder",
+          "The_Collector",
+          "Cryomancer",
+          "ShadowScythe_General",
+          "Vampire_Lord",
+          "Shaman",
+          "Evolved_Shaman",
+          "StoneCrusher",
+          "Master_Ranger",
+          "Eternal_Inversionist",
+          "Arachnomancer",
+          "Darkblood_StormKing",
+          "Elemental_Dracomancer",
+          "Glacial_Berserker",
+          "Horc_Evader",
+          "Imperial_Chunin",
+          "Lycan",
+          "Paladin",
+          "Royal_BattleMage",
+          "Thief_of_Hours",
+          "Troll_Spellsmith",
+          "Chaos_Slayer_Mystic",
+          "Chaos_Slayer_Berserker",
+          "Chaos_Slayer_Cleric",
+          "Chaos_Slayer_Thief",
+          "Blood_Sorceress",
+          "Scarlet_Sorceress",
+          "Necromancer",
+          "Dragonslayer",
+          "Dragonslayer_General",
+          "DragonSoul_Shinobi",
+          "Enforcer",
+          "Rustbucket",
+          "ProtoSartorium",
+          "Martial_Artist",
+          "MechaJouster",
+          "HighSeas_Commander",
+          "Doom_Metal_Necro",
+          "Neo_Metal_Necro",
+          "Alpha_Pirate",
+          "Pirate",
+          "Dark_Lord",
+          "Evolved_Leprechaun",
+          "Frostval_Barbarian",
+          "Northlands_Monk",
+          "Shadow_Dragon_Shinobi",
+          "Pumpkin_Lord",
+          "Legion_Revenant",
+          "SwordMaster",
+          "Infinite_Legion_Dark_Caster",
+          "Exalted_Harbinger",
+          "Legion_SwordMaster_Assassin",
+          "Warrior",
+          "Mage",
+          "Healer",
+          "Rogue",
+          "Ninja",
+          "Barber",
+          "Oracle"
+        ],
+        "defaultValue": "ArchPaladin"
+      },
+      {
+        "group": "Options",
+        "name": "RankALL",
+        "displayName": "Rank Up ke Rank 10",
+        "description": "Otomatis menaikkan rank class ke Rank 10 setelah berhasil didapatkan",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "True"
+      },
+      {
+        "group": "Options",
+        "name": "BankAfterFarm",
+        "displayName": "Simpan ke Bank Selesai Farm",
+        "description": "Pindahkan class ke Bank setelah didapatkan agar inventory tas tetap lega",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "IncludeEndgameInAuto",
+        "displayName": "Sertakan Endgame Hardcore di Auto",
+        "description": "Ikutkan class Endgame berat (VHL, AM, DoT, VDK, AI) saat mode 'Semua Class Gratis Otomatis' (Default false agar bot cepat)",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "IncludeLegion",
+        "displayName": "Sertakan Legion Classes",
+        "description": "Sertakan class Undead Legion (Legion Revenant, SwordMaster, ILDC, dll) jika akun sudah bergabung Legion",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "IncludeMember",
+        "displayName": "Sertakan Member Classes",
+        "description": "Sertakan class khusus Member jika akun memiliki membership aktif",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Other/Classes/ArcanaInvoker[Non-Insignia].cs": {
+    "mainType": "ArcanaInvoker",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "Badge",
+        "displayName": "Badge (For ioda users)",
+        "description": "For those that retardedly ioda-ed this class... you'll have todo enable this so it can go do the quests.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Other/Classes/ArchMage/0ArchMage.cs": {
+    "mainType": "ArchMage",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "lumina_elementi",
+        "displayName": "Lumina Elementi",
+        "description": "Todo the last quest or not, for the 51% wep(takes awhileand will require aditional boss items.) [On by default]",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "True"
+      },
+      {
+        "group": "Options",
+        "name": "cosmetics",
+        "displayName": "Get Cosmetics",
+        "description": "Gets the cosmetic rewards (redoes quests if you don't have them, disable to just get ArchMage and the weapon) [On by default]",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "army",
+        "displayName": "Armying?",
+        "description": "use when running on 4 accounts at once only, will probably get out of sync.) [Off by default]",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Other/Classes/ArchMage/Books/1BookOfMagus.cs": {
+    "mainType": "BookOfMagus",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "cosmetics",
+        "displayName": "Get Cosmetics",
+        "description": "Gets the cosmetic rewards (redoes quests if you don't have them, disable to just get ArchMage and the weapon) [On by default]",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "True"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Other/Classes/ArchMage/Books/2BookOfFire.cs": {
+    "mainType": "BookOfFire",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "cosmetics",
+        "displayName": "Get Cosmetics",
+        "description": "Gets the cosmetic rewards (redoes quests if you don't have them, disable to just get ArchMage and the weapon) [On by default]",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "True"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Other/Classes/ArchMage/Books/3BookOfIce.cs": {
+    "mainType": "BookOfIce",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "cosmetics",
+        "displayName": "Get Cosmetics",
+        "description": "Gets the cosmetic rewards (redoes quests if you don't have them, disable to just get ArchMage and the weapon) [On by default]",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "True"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Other/Classes/ArchMage/Books/4BookOfAether.cs": {
+    "mainType": "BookOfAether",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "cosmetics",
+        "displayName": "Get Cosmetics",
+        "description": "Gets the cosmetic rewards (redoes quests if you don't have them, disable to just get ArchMage and the weapon) [On by default]",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "True"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Other/Classes/ArchMage/Books/5BookOfArcana.cs": {
+    "mainType": "BookOfArcana",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "cosmetics",
+        "displayName": "Get Cosmetics",
+        "description": "Gets the cosmetic rewards (redoes quests if you don't have them, disable to just get ArchMage and the weapon) [On by default]",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "True"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Other/Classes/Lich.cs": {
+    "mainType": "Lich",
+    "dontPreconfigure": false,
+    "options": []
+  },
+  "Farm/REP/1GetAllRanks.cs": {
+    "mainType": "GetAllRanks",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "doDeathPit",
+        "displayName": "Do Death Pit",
+        "description": "Should the bot farm Death Pit Brawl and Death Pit Arena reputations?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "True"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Farm/REP/AlchemyREP.cs": {
+    "mainType": "AlchemyREP",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "goldMethod",
+        "displayName": "use Gold?",
+        "description": "Using gold to buy material, we'll farm them otherwise. (cost 7.000.000 without boosts rank 1 to 10)",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Farm/REP/BlacksmithingREP.cs": {
+    "mainType": "BlacksmithingREP",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "UseGold",
+        "displayName": "Use Gold To Get Rep?",
+        "description": "Will Farm the Quest \"Intrepid Investing\" which costs 500k/ turnin. If you don't have the gold the bot will farm it.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "BulkFarmGold",
+        "displayName": "Pre-Farm Gold(100m)",
+        "description": "Bulk Turnin after farming 100m Gold.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "HydraLevel",
+        "displayName": "Hydra Level",
+        "description": "Select the level of Hydra to fight (Only applies if NOT using Gold).",
+        "type": "enum",
+        "enumValues": [
+          "Level_25",
+          "Level_35",
+          "Level_45",
+          "Level_55",
+          "Level_65",
+          "Level_75",
+          "Level_85",
+          "Level_90"
+        ],
+        "defaultValue": "Level_25"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Farm/REP/GrimskullTrollingRep.cs": {
+    "mainType": "GrimskullTrollingRep",
+    "dontPreconfigure": false,
+    "options": []
+  },
+  "Legion/LegionTokens/TimeforSomeSpringCleaning[AnyPet].cs": {
+    "mainType": "TimeforSomeSpringCleaning_AnyPet_",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "DoClearaPath",
+        "displayName": "Do the \"Clear a Path\" Quest",
+        "description": "toggles doing the \"Clear a Path\" Quest. during the LT farm",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "Enable Logger?",
+        "displayName": "Toggle Farm Logging",
+        "description": "toggles the \"Farming item (x/x)\"",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/AtlasDowryTreasuryMerge.cs": {
+    "mainType": "AtlasDowryTreasuryMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "92539",
+        "displayName": "Atlas Spell Book",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Spell Book\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92538",
+        "displayName": "Atlas Light Mage Visage",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Light Mage Visage\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92537",
+        "displayName": "Atlas Light Mage Morph",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Light Mage Morph\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92536",
+        "displayName": "Atlas Light Mage",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Light Mage\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92493",
+        "displayName": "Atlas Wedding Attire",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Wedding Attire\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92492",
+        "displayName": "Atlas Wedding Bell",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Wedding Bell\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92491",
+        "displayName": "Atlas Rose Bush",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Rose Bush\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92490",
+        "displayName": "Atlas Wedding Arch",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Wedding Arch\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92489",
+        "displayName": "Atlas Matrimony Pact",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Matrimony Pact\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92488",
+        "displayName": "Atlas Wedding Dias",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Wedding Dias\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92460",
+        "displayName": "Souledge Armblades",
+        "description": "Mode: [select] only\nShould the bot buy \"Souledge Armblades\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92459",
+        "displayName": "Souledge Armblade",
+        "description": "Mode: [select] only\nShould the bot buy \"Souledge Armblade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92458",
+        "displayName": "Dual Souledge Shuriken",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Souledge Shuriken\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92457",
+        "displayName": "Souledge Shuriken",
+        "description": "Mode: [select] only\nShould the bot buy \"Souledge Shuriken\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92456",
+        "displayName": "Shadow Soulblades",
+        "description": "Mode: [select] only\nShould the bot buy \"Shadow Soulblades\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92455",
+        "displayName": "Shadow Soulblade",
+        "description": "Mode: [select] only\nShould the bot buy \"Shadow Soulblade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92454",
+        "displayName": "Soulblade Sheath",
+        "description": "Mode: [select] only\nShould the bot buy \"Soulblade Sheath\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92453",
+        "displayName": "Sheathed Soulblade",
+        "description": "Mode: [select] only\nShould the bot buy \"Sheathed Soulblade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92452",
+        "displayName": "Soulblade Master Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"Soulblade Master Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92451",
+        "displayName": "Soulblade Master of Shadows",
+        "description": "Mode: [select] only\nShould the bot buy \"Soulblade Master of Shadows\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92775",
+        "displayName": "Atlas Wedding Veil",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Wedding Veil\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/AtlasFallsGearMerge.cs": {
+    "mainType": "AtlasFallsGearMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "84718",
+        "displayName": "Underworld Gatekeeper",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Gatekeeper\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84719",
+        "displayName": "Underworld Gatekeeper Galea",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Gatekeeper Galea\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84720",
+        "displayName": "Underworld Gatekeeper Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Gatekeeper Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84721",
+        "displayName": "Underworld Flag",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Flag\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84722",
+        "displayName": "Sheathed Alexiares Key",
+        "description": "Mode: [select] only\nShould the bot buy \"Sheathed Alexiares Key\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84723",
+        "displayName": "Underworld Territory",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Territory\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84724",
+        "displayName": "Unconquerable Anicetus",
+        "description": "Mode: [select] only\nShould the bot buy \"Unconquerable Anicetus\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84725",
+        "displayName": "Dual Unconquerable Anicetus",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Unconquerable Anicetus\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84726",
+        "displayName": "Alexiares Key",
+        "description": "Mode: [select] only\nShould the bot buy \"Alexiares Key\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84727",
+        "displayName": "Alexiares Keys",
+        "description": "Mode: [select] only\nShould the bot buy \"Alexiares Keys\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84728",
+        "displayName": "Anicetus and Alexiares",
+        "description": "Mode: [select] only\nShould the bot buy \"Anicetus and Alexiares\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92786",
+        "displayName": "Atlas Elite",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Elite\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92787",
+        "displayName": "Atlas Elite Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Elite Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92649",
+        "displayName": "Underworld Lone Wolf",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Lone Wolf\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92652",
+        "displayName": "Underworld Lone Wolf Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Lone Wolf Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92653",
+        "displayName": "Underworld Lone Wolf Hair",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Lone Wolf Hair\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92654",
+        "displayName": "Underworld Lone Wolf Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Lone Wolf Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92655",
+        "displayName": "Jagged Underworld Spikes",
+        "description": "Mode: [select] only\nShould the bot buy \"Jagged Underworld Spikes\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92657",
+        "displayName": "Underworld Lupo Pet",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Lupo Pet\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92658",
+        "displayName": "Azione Solo",
+        "description": "Mode: [select] only\nShould the bot buy \"Azione Solo\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92659",
+        "displayName": "Dual Azione Solo",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Azione Solo\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92788",
+        "displayName": "Legion Necromancer",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Necromancer\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92789",
+        "displayName": "Legion Necromancer Cowl",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Necromancer Cowl\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92835",
+        "displayName": "Legion Sovereign",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Sovereign\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92837",
+        "displayName": "Legion Sovereign Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Sovereign Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92839",
+        "displayName": "Legion Sovereign Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Sovereign Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92841",
+        "displayName": "Legion Sovereign Banner",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Sovereign Banner\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92843",
+        "displayName": "Legion Sovereign Crown",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Sovereign Crown\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92844",
+        "displayName": "Evanescence",
+        "description": "Mode: [select] only\nShould the bot buy \"Evanescence\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92845",
+        "displayName": "Dual Evanescence",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Evanescence\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92849",
+        "displayName": "Hand of the Legion Sovereign",
+        "description": "Mode: [select] only\nShould the bot buy \"Hand of the Legion Sovereign\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92850",
+        "displayName": "Hands of the Legion Sovereign",
+        "description": "Mode: [select] only\nShould the bot buy \"Hands of the Legion Sovereign\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92231",
+        "displayName": "Hraesvelgr",
+        "description": "Mode: [select] only\nShould the bot buy \"Hraesvelgr\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92232",
+        "displayName": "Dual Hraesvelgr",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Hraesvelgr\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92237",
+        "displayName": "Hraesvelgr Shield",
+        "description": "Mode: [select] only\nShould the bot buy \"Hraesvelgr Shield\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "93078",
+        "displayName": "Underworld Lone Wolf Rider",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Lone Wolf Rider\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92651",
+        "displayName": "Underworld Lone Wolf Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Lone Wolf Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92663",
+        "displayName": "Undead Urla Spear",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Urla Spear\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92664",
+        "displayName": "Halberd of Ulare",
+        "description": "Mode: [select] only\nShould the bot buy \"Halberd of Ulare\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92665",
+        "displayName": "Underworld Lone Wolf Guard",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Lone Wolf Guard\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92834",
+        "displayName": "Sworn Legion Sovereign",
+        "description": "Mode: [select] only\nShould the bot buy \"Sworn Legion Sovereign\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92836",
+        "displayName": "Promised Legion Sovereign",
+        "description": "Mode: [select] only\nShould the bot buy \"Promised Legion Sovereign\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92838",
+        "displayName": "Legion Sovereign Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Sovereign Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92840",
+        "displayName": "Empowered Legion Sovereign Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Empowered Legion Sovereign Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92842",
+        "displayName": "Legion Sovereign Cloak",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Sovereign Cloak\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92846",
+        "displayName": "Terror of Enyo",
+        "description": "Mode: [select] only\nShould the bot buy \"Terror of Enyo\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92847",
+        "displayName": "Eclipse of Enyo",
+        "description": "Mode: [select] only\nShould the bot buy \"Eclipse of Enyo\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92848",
+        "displayName": "Eclipses of Enyo",
+        "description": "Mode: [select] only\nShould the bot buy \"Eclipses of Enyo\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/AtlasWarTrophiesMerge.cs": {
+    "mainType": "AtlasWarTrophiesMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "92306",
+        "displayName": "Atlas Knight",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Knight\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84295",
+        "displayName": "Enchanted Underworld Ritualist",
+        "description": "Mode: [select] only\nShould the bot buy \"Enchanted Underworld Ritualist\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92308",
+        "displayName": "Atlas Knight Cloak",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Knight Cloak\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84648",
+        "displayName": "Corpse Wax Candelabras",
+        "description": "Mode: [select] only\nShould the bot buy \"Corpse Wax Candelabras\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92311",
+        "displayName": "Atlas Axis Blades",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Axis Blades\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92307",
+        "displayName": "Atlas Knight Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Atlas Knight Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84307",
+        "displayName": "Enchanted Ritualist Aeterna Adornment Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Enchanted Ritualist Aeterna Adornment Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84306",
+        "displayName": "Enchanted Ritualist Aeterna Cowl",
+        "description": "Mode: [select] only\nShould the bot buy \"Enchanted Ritualist Aeterna Cowl\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84305",
+        "displayName": "Enchanted Ritualist Aeterna Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Enchanted Ritualist Aeterna Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84304",
+        "displayName": "Enchanted Ritualist Aeterna Adornment",
+        "description": "Mode: [select] only\nShould the bot buy \"Enchanted Ritualist Aeterna Adornment\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84303",
+        "displayName": "Enchanted Underworld Ritualist Vestments",
+        "description": "Mode: [select] only\nShould the bot buy \"Enchanted Underworld Ritualist Vestments\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84302",
+        "displayName": "Enchanted Underworld Ritualist Mask + Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Enchanted Underworld Ritualist Mask + Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84301",
+        "displayName": "Enchanted Underworld Ritualist Hood",
+        "description": "Mode: [select] only\nShould the bot buy \"Enchanted Underworld Ritualist Hood\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84300",
+        "displayName": "Underworld Ritualist Horned Cowl",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Ritualist Horned Cowl\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84299",
+        "displayName": "Enchanted Underworld Ritualist Adornment",
+        "description": "Mode: [select] only\nShould the bot buy \"Enchanted Underworld Ritualist Adornment\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84298",
+        "displayName": "Enchanted Underworld Ritualist Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Enchanted Underworld Ritualist Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84297",
+        "displayName": "Enchanted Underworld Ritualist Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"Enchanted Underworld Ritualist Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84296",
+        "displayName": "Underworld Ritualist Cowl",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Ritualist Cowl\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84647",
+        "displayName": "Corpse Wax Candelabra",
+        "description": "Mode: [select] only\nShould the bot buy \"Corpse Wax Candelabra\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84308",
+        "displayName": "Enchanted Barrensoul Psalm",
+        "description": "Mode: [select] only\nShould the bot buy \"Enchanted Barrensoul Psalm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/DageRecruitMerge.cs": {
+    "mainType": "DageRecruitMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "68275",
+        "displayName": "Legion DeathFiend",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathFiend\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68276",
+        "displayName": "Legion DeathFiend's Hood",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathFiend's Hood\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68277",
+        "displayName": "Legion DeathFiend's Gaze",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathFiend's Gaze\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68278",
+        "displayName": "Legion DeathFiend's Skull",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathFiend's Skull\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68279",
+        "displayName": "Legion DeathFiend's Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathFiend's Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68280",
+        "displayName": "Legion DeathFiend's Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathFiend's Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68281",
+        "displayName": "Legion DeathFiend's Rune",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathFiend's Rune\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68282",
+        "displayName": "Legion DeathFiend's Cape",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathFiend's Cape\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68283",
+        "displayName": "Legion DeathFiend's Spear",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathFiend's Spear\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68284",
+        "displayName": "Legion DeathFiend's Scythe",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathFiend's Scythe\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68285",
+        "displayName": "Legion DeathFiend's Morningstar",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathFiend's Morningstar\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68286",
+        "displayName": "Legion DeathFiend's Morningstars",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathFiend's Morningstars\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68322",
+        "displayName": "Legion Conqueror",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Conqueror\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68323",
+        "displayName": "Legion Conqueror Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Conqueror Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68324",
+        "displayName": "Legion Conqueror Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Conqueror Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68325",
+        "displayName": "Legion Conqueror Cape",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Conqueror Cape\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68326",
+        "displayName": "Legion Conqueror Cape + Sword",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Conqueror Cape + Sword\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68327",
+        "displayName": "Legion Conqueror Sword",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Conqueror Sword\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68328",
+        "displayName": "Legion Conqueror Swords",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Conqueror Swords\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68329",
+        "displayName": "Legion Conqueror Mace",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Conqueror Mace\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68330",
+        "displayName": "Legion Conqueror Sword + Shield",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Conqueror Sword + Shield\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68331",
+        "displayName": "Legion Conqueror Battle Gear",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Conqueror Battle Gear\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68332",
+        "displayName": "Legion DeathSpines",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathSpines\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68333",
+        "displayName": "Legion DeathSpine",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathSpine\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68789",
+        "displayName": "Legion Dread Knight's Burning Skull",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Dread Knight's Burning Skull\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68790",
+        "displayName": "Legion Dread Knight's Burning Crown",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Dread Knight's Burning Crown\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68309",
+        "displayName": "Underworld Asgardian Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Asgardian Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68312",
+        "displayName": "Underworld Asgardian Cape + Sword",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Asgardian Cape + Sword\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68315",
+        "displayName": "Underworld Asgardian Swords",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Asgardian Swords\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68317",
+        "displayName": "Underworld Asgardian Battle Gear",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Asgardian Battle Gear\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68318",
+        "displayName": "Underworld Asgardian Sword + Shield",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Asgardian Sword + Shield\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68319",
+        "displayName": "Underworld DeathSpines",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld DeathSpines\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68321",
+        "displayName": "Underworld Asgardian Gauntlets",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Asgardian Gauntlets\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68538",
+        "displayName": "Underworld Oni",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Oni\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68539",
+        "displayName": "Underworld Oni's Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Oni's Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68542",
+        "displayName": "Underworld Oni's Burning Blade",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Oni's Burning Blade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68543",
+        "displayName": "Underworld Oni's Burning Blades",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Oni's Burning Blades\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68546",
+        "displayName": "Underworld Oni's Burning Naginata",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Oni's Burning Naginata\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68805",
+        "displayName": "Legion Dread Knight",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Dread Knight\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68944",
+        "displayName": "Dread Knight's Apprentice Blade",
+        "description": "Mode: [select] only\nShould the bot buy \"Dread Knight's Apprentice Blade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68945",
+        "displayName": "Dread Knight's Acolyte Blade",
+        "description": "Mode: [select] only\nShould the bot buy \"Dread Knight's Acolyte Blade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68946",
+        "displayName": "Dread Knight's Master Blade",
+        "description": "Mode: [select] only\nShould the bot buy \"Dread Knight's Master Blade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/DarkAllianceMerge.cs": {
+    "mainType": "DarkAllianceMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "54038",
+        "displayName": "ArchFiend of the ShadowFlame",
+        "description": "Mode: [select] only\nShould the bot buy \"ArchFiend of the ShadowFlame\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54039",
+        "displayName": "ShadowFlame Fiend Morph",
+        "description": "Mode: [select] only\nShould the bot buy \"ShadowFlame Fiend Morph\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54040",
+        "displayName": "ShadowFlame OverFiend Blade",
+        "description": "Mode: [select] only\nShould the bot buy \"ShadowFlame OverFiend Blade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54057",
+        "displayName": "Underworld Horror",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Horror\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54058",
+        "displayName": "Underworld Horror Hood",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Horror Hood\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54059",
+        "displayName": "Underworld Horror Cape",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Horror Cape\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54060",
+        "displayName": "Underworld Horror Wings",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Horror Wings\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54061",
+        "displayName": "Underworld Horror Blade",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Horror Blade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54270",
+        "displayName": "ShadowScythe Warlock",
+        "description": "Mode: [select] only\nShould the bot buy \"ShadowScythe Warlock\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54271",
+        "displayName": "Shadow Warlock's Hat",
+        "description": "Mode: [select] only\nShould the bot buy \"Shadow Warlock's Hat\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54272",
+        "displayName": "Shadow Warlock's Hat + Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Shadow Warlock's Hat + Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54274",
+        "displayName": "ShadowScythe Hat",
+        "description": "Mode: [select] only\nShould the bot buy \"ShadowScythe Hat\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54275",
+        "displayName": "ShadowScythe Hat + Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"ShadowScythe Hat + Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54284",
+        "displayName": "Rune of Light",
+        "description": "Mode: [select] only\nShould the bot buy \"Rune of Light\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54286",
+        "displayName": "Dual Runes of Light",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Runes of Light\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54276",
+        "displayName": "ShadowScythe Hat + Skull",
+        "description": "Mode: [select] only\nShould the bot buy \"ShadowScythe Hat + Skull\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54277",
+        "displayName": "ShadowScythe Warlock Hair",
+        "description": "Mode: [select] only\nShould the bot buy \"ShadowScythe Warlock Hair\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54278",
+        "displayName": "ShadowScythe Warlock Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"ShadowScythe Warlock Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54279",
+        "displayName": "ShadowScythe Warlock Skull Morph",
+        "description": "Mode: [select] only\nShould the bot buy \"ShadowScythe Warlock Skull Morph\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54282",
+        "displayName": "Lesser Rune of Light",
+        "description": "Mode: [select] only\nShould the bot buy \"Lesser Rune of Light\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54283",
+        "displayName": "Lesser Rune of Darkness",
+        "description": "Mode: [select] only\nShould the bot buy \"Lesser Rune of Darkness\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54285",
+        "displayName": "Rune of Darkness",
+        "description": "Mode: [select] only\nShould the bot buy \"Rune of Darkness\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54287",
+        "displayName": "Dual Runes of Darkness",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Runes of Darkness\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/DarkHuntMerge.cs": {
+    "mainType": "DarkHuntMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "28667",
+        "displayName": "Bone Crusher Knight",
+        "description": "Mode: [select] only\nShould the bot buy \"Bone Crusher Knight\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "28668",
+        "displayName": "Skull Crusher Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Skull Crusher Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "28669",
+        "displayName": "Centurion Bone Crusher",
+        "description": "Mode: [select] only\nShould the bot buy \"Centurion Bone Crusher\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "28670",
+        "displayName": "Centurion Bone Crusher Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Centurion Bone Crusher Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92242",
+        "displayName": "Cocar dos Mortos-Vivos",
+        "description": "Mode: [select] only\nShould the bot buy \"Cocar dos Mortos-Vivos\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92241",
+        "displayName": "Dan├ºarinos Mortos-Vivos",
+        "description": "Mode: [select] only\nShould the bot buy \"Dan├ºarinos Mortos-Vivos\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/DarkPalaceMerge.cs": {
+    "mainType": "DarkPalaceMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "29583",
+        "displayName": "Screaming Might",
+        "description": "Mode: [select] only\nShould the bot buy \"Screaming Might\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29780",
+        "displayName": "Victor's Trophy Spear",
+        "description": "Mode: [select] only\nShould the bot buy \"Victor's Trophy Spear\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29889",
+        "displayName": "Commander of Cerberus",
+        "description": "Mode: [select] only\nShould the bot buy \"Commander of Cerberus\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29890",
+        "displayName": "General of Cerberus",
+        "description": "Mode: [select] only\nShould the bot buy \"General of Cerberus\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29898",
+        "displayName": "Axe and Shield of Cerberus",
+        "description": "Mode: [select] only\nShould the bot buy \"Axe and Shield of Cerberus\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29897",
+        "displayName": "Flail and Shield of Cerberus",
+        "description": "Mode: [select] only\nShould the bot buy \"Flail and Shield of Cerberus\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29903",
+        "displayName": "Hood Of Cerberus",
+        "description": "Mode: [select] only\nShould the bot buy \"Hood Of Cerberus\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29902",
+        "displayName": "Visage of Cerberus",
+        "description": "Mode: [select] only\nShould the bot buy \"Visage of Cerberus\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29901",
+        "displayName": "Demon Helm of Cerberus",
+        "description": "Mode: [select] only\nShould the bot buy \"Demon Helm of Cerberus\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29900",
+        "displayName": "Skull Helm of Cerberus",
+        "description": "Mode: [select] only\nShould the bot buy \"Skull Helm of Cerberus\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29891",
+        "displayName": "Cloak of the Underworld",
+        "description": "Mode: [select] only\nShould the bot buy \"Cloak of the Underworld\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29893",
+        "displayName": "Underworld Watchdog",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Watchdog\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29892",
+        "displayName": "Pre-furred Cape of Cerberus",
+        "description": "Mode: [select] only\nShould the bot buy \"Pre-furred Cape of Cerberus\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29894",
+        "displayName": "Cerberus' Bane",
+        "description": "Mode: [select] only\nShould the bot buy \"Cerberus' Bane\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29899",
+        "displayName": "Skull Of Cerberus",
+        "description": "Mode: [select] only\nShould the bot buy \"Skull Of Cerberus\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/ForgottenTombsMerge.cs": {
+    "mainType": "ForgottenTombsMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "29567",
+        "displayName": "Seraphic Grave Digger",
+        "description": "Mode: [select] only\nShould the bot buy \"Seraphic Grave Digger\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29568",
+        "displayName": "Grave Digger Tools",
+        "description": "Mode: [select] only\nShould the bot buy \"Grave Digger Tools\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29569",
+        "displayName": "Grave Digger Accoutrements",
+        "description": "Mode: [select] only\nShould the bot buy \"Grave Digger Accoutrements\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29570",
+        "displayName": "Seraphic Pistol",
+        "description": "Mode: [select] only\nShould the bot buy \"Seraphic Pistol\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29571",
+        "displayName": "Seraphic Grave Digger Hat",
+        "description": "Mode: [select] only\nShould the bot buy \"Seraphic Grave Digger Hat\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29572",
+        "displayName": "Mask of the Grave Digger",
+        "description": "Mode: [select] only\nShould the bot buy \"Mask of the Grave Digger\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "29573",
+        "displayName": "Seraphic Grave Digger Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"Seraphic Grave Digger Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "25315",
+        "displayName": "Jade Mage's Staff",
+        "description": "Mode: [select] only\nShould the bot buy \"Jade Mage's Staff\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "85026",
+        "displayName": "Cursed SorcererΓÇÖs Underworld Staff",
+        "description": "Mode: [select] only\nShould the bot buy \"Cursed SorcererΓÇÖs Underworld Staff\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/LegionMerge.cs": {
+    "mainType": "LegionMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "33153",
+        "displayName": "Evolved Soul Mender",
+        "description": "Mode: [select] only\nShould the bot buy \"Evolved Soul Mender\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "33163",
+        "displayName": "Legion Executioner",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Executioner\"\n[Emblemof Dage/Diamond Token] ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "33173",
+        "displayName": "Legion Soulstealer",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Soulstealer\"\n[Emblemof Dage/Diamond Token]  ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "33175",
+        "displayName": "Legion Soulstealer Hair",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Soulstealer Hair\"\n[Emblemof Dage/Diamond Token]  ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "33174",
+        "displayName": "Legion Soulstealer Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Soulstealer Locks\"\n[Emblemof Dage/Diamond Token]  ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/LegionPyromancerMerge.cs": {
+    "mainType": "LegionPyromancerMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "48692",
+        "displayName": "Legion Pyromancer",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Pyromancer\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48693",
+        "displayName": "Darkflame Hair",
+        "description": "Mode: [select] only\nShould the bot buy \"Darkflame Hair\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48694",
+        "displayName": "Darkflame Morph",
+        "description": "Mode: [select] only\nShould the bot buy \"Darkflame Morph\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48696",
+        "displayName": "Darkflame Denizen Morph",
+        "description": "Mode: [select] only\nShould the bot buy \"Darkflame Denizen Morph\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48695",
+        "displayName": "Darkflame Horned Morph",
+        "description": "Mode: [select] only\nShould the bot buy \"Darkflame Horned Morph\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48697",
+        "displayName": "Darkflame Ponytail",
+        "description": "Mode: [select] only\nShould the bot buy \"Darkflame Ponytail\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48698",
+        "displayName": "Darkflame Morph Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Darkflame Morph Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48700",
+        "displayName": "Infernal Legion Athame",
+        "description": "Mode: [select] only\nShould the bot buy \"Infernal Legion Athame\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48701",
+        "displayName": "Reversed Legion Athame",
+        "description": "Mode: [select] only\nShould the bot buy \"Reversed Legion Athame\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48702",
+        "displayName": "Dark Flame of Fury",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Flame of Fury\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48703",
+        "displayName": "Dark Flames of Fury",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Flames of Fury\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48704",
+        "displayName": "Legion Invocation Tome",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Invocation Tome\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48705",
+        "displayName": "Inferno's Legion Staff",
+        "description": "Mode: [select] only\nShould the bot buy \"Inferno's Legion Staff\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48699",
+        "displayName": "Infernal Legion Minion",
+        "description": "Mode: [select] only\nShould the bot buy \"Infernal Legion Minion\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48706",
+        "displayName": "Legion Moglin Minion",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Moglin Minion\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48707",
+        "displayName": "Legion Moglin Minion Battlepet",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Moglin Minion Battlepet\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "49143",
+        "displayName": "Chanky Pet",
+        "description": "Mode: [select] only\nShould the bot buy \"Chanky Pet\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/LibrarysLostandFoundMerge.cs": {
+    "mainType": "LibrarysLostandFoundMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "92402",
+        "displayName": "Argus Panoptes Gauntlets",
+        "description": "Mode: [select] only\nShould the bot buy \"Argus Panoptes Gauntlets\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92401",
+        "displayName": "Argus Panoptes Gauntlet",
+        "description": "Mode: [select] only\nShould the bot buy \"Argus Panoptes Gauntlet\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92400",
+        "displayName": "Phlegethon Magma",
+        "description": "Mode: [select] only\nShould the bot buy \"Phlegethon Magma\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92399",
+        "displayName": "Phlegethon Lava",
+        "description": "Mode: [select] only\nShould the bot buy \"Phlegethon Lava\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92305",
+        "displayName": "Legion Loremaster Tome",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Loremaster Tome\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92304",
+        "displayName": "Legion Lorekeeper Veil",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Lorekeeper Veil\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92303",
+        "displayName": "Legion Loremaster Veil",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Loremaster Veil\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92302",
+        "displayName": "Legion Loremaster",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Loremaster\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92408",
+        "displayName": "Legion Strategy Table",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Strategy Table\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92407",
+        "displayName": "Legion Study Table",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Study Table\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92470",
+        "displayName": "Underworld Lorekeeper",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Lorekeeper\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92471",
+        "displayName": "Underworld Lorekeeper Veil",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Lorekeeper Veil\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95602",
+        "displayName": "Deathbound Oraculi",
+        "description": "Mode: [select] only\nShould the bot buy \"Deathbound Oraculi\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95603",
+        "displayName": "Deathbound Oraculi Hair",
+        "description": "Mode: [select] only\nShould the bot buy \"Deathbound Oraculi Hair\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95604",
+        "displayName": "Deathbound Oraculi Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Deathbound Oraculi Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95605",
+        "displayName": "Deathbound Oraculi Morph",
+        "description": "Mode: [select] only\nShould the bot buy \"Deathbound Oraculi Morph\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95606",
+        "displayName": "Deathbound Oraculi Visage",
+        "description": "Mode: [select] only\nShould the bot buy \"Deathbound Oraculi Visage\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95607",
+        "displayName": "Underworld Symposium Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Symposium Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95608",
+        "displayName": "Underworld Symposium Hood",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Symposium Hood\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95609",
+        "displayName": "Underworld Symposium Horned Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Symposium Horned Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95610",
+        "displayName": "Underworld Symposium Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Symposium Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95611",
+        "displayName": "Deathly Scholar's Cloak",
+        "description": "Mode: [select] only\nShould the bot buy \"Deathly Scholar's Cloak\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95612",
+        "displayName": "Epiphany of Eudaimonia",
+        "description": "Mode: [select] only\nShould the bot buy \"Epiphany of Eudaimonia\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95613",
+        "displayName": "Dual Epiphany of Eudaimonia",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Epiphany of Eudaimonia\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95614",
+        "displayName": "Epiphany of Phantasiai",
+        "description": "Mode: [select] only\nShould the bot buy \"Epiphany of Phantasiai\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84418",
+        "displayName": "Great BoneSword Of Eminence",
+        "description": "Mode: [select] only\nShould the bot buy \"Great BoneSword Of Eminence\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84419",
+        "displayName": "Great BoneSwords Of Eminence",
+        "description": "Mode: [select] only\nShould the bot buy \"Great BoneSwords Of Eminence\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/LichKingsBountyMerge.cs": {
+    "mainType": "LichKingsBountyMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "45846",
+        "displayName": "Legion Lich Lord's Staff",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Lich Lord's Staff\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "45845",
+        "displayName": "Legion Lich Lord's Scythe",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Lich Lord's Scythe\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "45844",
+        "displayName": "Legion Lich Lord's Runes",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Lich Lord's Runes\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "45843",
+        "displayName": "Legion Lich Lord's Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Lich Lord's Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "45842",
+        "displayName": "Legion Lich Lord's Masked Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Lich Lord's Masked Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "45841",
+        "displayName": "Legion Lich Lord + Staff",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Lich Lord + Staff\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "45840",
+        "displayName": "Lich Lord's Staff",
+        "description": "Mode: [select] only\nShould the bot buy \"Lich Lord's Staff\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "45839",
+        "displayName": "Lich Lord's Scythe",
+        "description": "Mode: [select] only\nShould the bot buy \"Lich Lord's Scythe\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "45838",
+        "displayName": "Lich Lord's Runes",
+        "description": "Mode: [select] only\nShould the bot buy \"Lich Lord's Runes\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "45837",
+        "displayName": "Lich Lord's Masked Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Lich Lord's Masked Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "46056",
+        "displayName": "Lich Lord's Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Lich Lord's Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "45836",
+        "displayName": "Lich Lord",
+        "description": "Mode: [select] only\nShould the bot buy \"Lich Lord\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "46057",
+        "displayName": "Frozen Legionnaire's Blade",
+        "description": "Mode: [select] only\nShould the bot buy \"Frozen Legionnaire's Blade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "45652",
+        "displayName": "Legion Lich Lord",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Lich Lord\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "46071",
+        "displayName": "Mini Lich Lord",
+        "description": "Mode: [select] only\nShould the bot buy \"Mini Lich Lord\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "46079",
+        "displayName": "Mini Legion Lich Lord",
+        "description": "Mode: [select] only\nShould the bot buy \"Mini Legion Lich Lord\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/SevenCirclesMerge.cs": {
+    "mainType": "SevenCirclesMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "54176",
+        "displayName": "Underworld Nemesis",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54178",
+        "displayName": "Underworld Nemesis Horns + Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Horns + Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54179",
+        "displayName": "Underworld Nemesis Enchanted Horns + Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Enchanted Horns + Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54180",
+        "displayName": "Underworld Nemesis Dark Horns + Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Dark Horns + Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54182",
+        "displayName": "Underworld Nemesis Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54183",
+        "displayName": "Underworld Nemesis Enchanted Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Enchanted Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54184",
+        "displayName": "Underworld Nemesis Dark Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Dark Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54185",
+        "displayName": "Underworld Nemesis Dark Hood",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Dark Hood\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54186",
+        "displayName": "Underworld Nemesis Hood + Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Hood + Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54187",
+        "displayName": "One-Winged Underworld Nemesis",
+        "description": "Mode: [select] only\nShould the bot buy \"One-Winged Underworld Nemesis\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54188",
+        "displayName": "Underworld Nemesis Wings",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Wings\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54189",
+        "displayName": "Underworld Nemesis Claws",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Claws\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54190",
+        "displayName": "Underworld Nemesis Kama",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Kama\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54191",
+        "displayName": "Underworld Nemesis Scythe",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Scythe\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59994",
+        "displayName": "Underworld Nemesis Kamas",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Nemesis Kamas\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59756",
+        "displayName": "Aspect of Luxuria",
+        "description": "Mode: [select] only\nShould the bot buy \"Aspect of Luxuria\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59753",
+        "displayName": "Gluttony's Maw",
+        "description": "Mode: [select] only\nShould the bot buy \"Gluttony's Maw\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59752",
+        "displayName": "Stare of Greed",
+        "description": "Mode: [select] only\nShould the bot buy \"Stare of Greed\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59757",
+        "displayName": "Luxuria's Daggers",
+        "description": "Mode: [select] only\nShould the bot buy \"Luxuria's Daggers\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59758",
+        "displayName": "Luxuria's Reversed Daggers",
+        "description": "Mode: [select] only\nShould the bot buy \"Luxuria's Reversed Daggers\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/SevenCirclesWarMerge.cs": {
+    "mainType": "SevenCirclesWarMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "59754",
+        "displayName": "Faces of Violence",
+        "description": "Mode: [select] only\nShould the bot buy \"Faces of Violence\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59755",
+        "displayName": "Crown of Wrath",
+        "description": "Mode: [select] only\nShould the bot buy \"Crown of Wrath\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60038",
+        "displayName": "Head of the Legion Beast",
+        "description": "Mode: [select] only\nShould the bot buy \"Head of the Legion Beast\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59721",
+        "displayName": "Face of Treachery",
+        "description": "Mode: [select] only\nShould the bot buy \"Face of Treachery\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60095",
+        "displayName": "Legion Viking",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Viking\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60096",
+        "displayName": "Legion Viking Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Viking Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60097",
+        "displayName": "Legion Viking Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Viking Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60101",
+        "displayName": "Legion Viking Hatchet",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Viking Hatchet\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60099",
+        "displayName": "Legion Viking Big Axe",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Viking Big Axe\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60100",
+        "displayName": "Legion Viking Flail",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Viking Flail\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60098",
+        "displayName": "Legion Viking Back Axe",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Viking Back Axe\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/SoulForgeMerge.cs": {
+    "mainType": "SoulForgeMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "16421",
+        "displayName": "Classy SkullSeeker",
+        "description": "Mode: [select] only\nShould the bot buy \"Classy SkullSeeker\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "16422",
+        "displayName": "Legion Beast Within",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Beast Within\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "16423",
+        "displayName": "SkullSeeker Cane",
+        "description": "Mode: [select] only\nShould the bot buy \"SkullSeeker Cane\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "16424",
+        "displayName": "Classy SkullSeeker Cane",
+        "description": "Mode: [select] only\nShould the bot buy \"Classy SkullSeeker Cane\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "16425",
+        "displayName": "Death Bane of the Legion",
+        "description": "Mode: [select] only\nShould the bot buy \"Death Bane of the Legion\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "16409",
+        "displayName": "Obsidian Rock",
+        "description": "Mode: [select] only\nShould the bot buy \"Obsidian Rock\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "16411",
+        "displayName": "Solidified Soul",
+        "description": "Mode: [select] only\nShould the bot buy \"Solidified Soul\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "16467",
+        "displayName": "Pride of the Legion",
+        "description": "Mode: [select] only\nShould the bot buy \"Pride of the Legion\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "16534",
+        "displayName": "Legion Horrid Cleaver",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Horrid Cleaver\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "16535",
+        "displayName": "Legion Spine Shanks",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Spine Shanks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "17275",
+        "displayName": "Ancient Undead Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Ancient Undead Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "17276",
+        "displayName": "Ancient Undead Breaker",
+        "description": "Mode: [select] only\nShould the bot buy \"Ancient Undead Breaker\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "17277",
+        "displayName": "Dual Ancient Legion Axe",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Ancient Legion Axe\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "17278",
+        "displayName": "Ancient Undead Warrior",
+        "description": "Mode: [select] only\nShould the bot buy \"Ancient Undead Warrior\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "17343",
+        "displayName": "Ancient Undead Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Ancient Undead Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "54104",
+        "displayName": "Shadow Katana Blade",
+        "description": "Mode: [select] only\nShould the bot buy \"Shadow Katana Blade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84610",
+        "displayName": "Fatal Keraunos",
+        "description": "Mode: [select] only\nShould the bot buy \"Fatal Keraunos\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84611",
+        "displayName": "Dual Fatal Keraunos",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Fatal Keraunos\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/StrangersMerge.cs": {
+    "mainType": "StrangersMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "29582",
+        "displayName": "SkullBorne Axe",
+        "description": "Mode: [select] only\nShould the bot buy \"SkullBorne Axe\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92252",
+        "displayName": "The Stranger House Guard",
+        "description": "Mode: [select] only\nShould the bot buy \"The Stranger House Guard\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/MergeShops/UndeadLegionMerge.cs": {
+    "mainType": "UndeadLegionMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "6522",
+        "displayName": "Frostbite",
+        "description": "Mode: [select] only\nShould the bot buy \"Frostbite\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "6519",
+        "displayName": "Undead Legion OverLord",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legion OverLord\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "2188",
+        "displayName": "Zealith Reavers",
+        "description": "Mode: [select] only\nShould the bot buy \"Zealith Reavers\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "6921",
+        "displayName": "BladeMaster",
+        "description": "Mode: [select] only\nShould the bot buy \"BladeMaster\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "6948",
+        "displayName": "The Guiltius",
+        "description": "Mode: [select] only\nShould the bot buy \"The Guiltius\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "8586",
+        "displayName": "Undead Legend Crown",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legend Crown\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "8585",
+        "displayName": "Undead Legend Face",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legend Face\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "8575",
+        "displayName": "Undead Legend Cape",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legend Cape\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "8574",
+        "displayName": "Undead Legend",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legend\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "9922",
+        "displayName": "Legion Judge",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Judge\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "9921",
+        "displayName": "Undead Assassin",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Assassin\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "9969",
+        "displayName": "Undead Assassin Swords",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Assassin Swords\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "10597",
+        "displayName": "Darkside Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Darkside Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "10740",
+        "displayName": "Darkside Staff",
+        "description": "Mode: [select] only\nShould the bot buy \"Darkside Staff\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "11025",
+        "displayName": "Legion Promotion",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Promotion\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "11359",
+        "displayName": "Legion Titan",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Titan\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "11360",
+        "displayName": "Legion Titan Crown",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Titan Crown\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "11361",
+        "displayName": "Legion Titan Cloak",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Titan Cloak\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "18295",
+        "displayName": "Exalted Legion Champion",
+        "description": "Mode: [select] only\nShould the bot buy \"Exalted Legion Champion\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "18333",
+        "displayName": "Legion Champion Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Champion Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "18334",
+        "displayName": "Legion Champion Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Champion Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "18795",
+        "displayName": "Legion Archer Armor",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Archer Armor\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "18791",
+        "displayName": "Otherworldly Legion Deathstare Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Otherworldly Legion Deathstare Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "18792",
+        "displayName": "Legion Deathstare Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Deathstare Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "18803",
+        "displayName": "Legion Deathdealer Blade and Shield",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Deathdealer Blade and Shield\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "18802",
+        "displayName": "Gutripper Daggers",
+        "description": "Mode: [select] only\nShould the bot buy \"Gutripper Daggers\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "26297",
+        "displayName": "Legion Skull and Goggles",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Skull and Goggles\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "26279",
+        "displayName": "Legion DeathMask",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DeathMask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "26278",
+        "displayName": "Legion Apocalypse Skull",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Apocalypse Skull\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "26277",
+        "displayName": "Dark Flaming Legion Skull",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Flaming Legion Skull\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "28835",
+        "displayName": "Ultimate Lich King",
+        "description": "Mode: [select] only\nShould the bot buy \"Ultimate Lich King\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "28836",
+        "displayName": "Ultimate Lich King Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Ultimate Lich King Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "28837",
+        "displayName": "Original Paragon Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Original Paragon Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "34143",
+        "displayName": "Legion Castle",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Castle\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "43102",
+        "displayName": "Exalted Soul Cleaver",
+        "description": "Mode: [select] only\nShould the bot buy \"Exalted Soul Cleaver\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "43237",
+        "displayName": "Smiling Dage Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Smiling Dage Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47465",
+        "displayName": "Infinite Legion Dark Caster",
+        "description": "Mode: [select] only\nShould the bot buy \"Infinite Legion Dark Caster\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "48128",
+        "displayName": "Blade of the Loyal Legion Warrior",
+        "description": "Mode: [select] only\nShould the bot buy \"Blade of the Loyal Legion Warrior\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53837",
+        "displayName": "SwordMaster",
+        "description": "Mode: [select] only\nShould the bot buy \"SwordMaster\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53871",
+        "displayName": "Draconic Paragon Plate",
+        "description": "Mode: [select] only\nShould the bot buy \"Draconic Paragon Plate\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53872",
+        "displayName": "Draconic Paragon Hood",
+        "description": "Mode: [select] only\nShould the bot buy \"Draconic Paragon Hood\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53873",
+        "displayName": "Draconic Paragon Horned Hood",
+        "description": "Mode: [select] only\nShould the bot buy \"Draconic Paragon Horned Hood\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53874",
+        "displayName": "Draconic Paragon Spiked Hood",
+        "description": "Mode: [select] only\nShould the bot buy \"Draconic Paragon Spiked Hood\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53875",
+        "displayName": "Draconic Paragon Helmet",
+        "description": "Mode: [select] only\nShould the bot buy \"Draconic Paragon Helmet\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53876",
+        "displayName": "Draconic Paragon Guard",
+        "description": "Mode: [select] only\nShould the bot buy \"Draconic Paragon Guard\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53877",
+        "displayName": "Draconic Paragon Cape",
+        "description": "Mode: [select] only\nShould the bot buy \"Draconic Paragon Cape\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53879",
+        "displayName": "Draconic Reavers",
+        "description": "Mode: [select] only\nShould the bot buy \"Draconic Reavers\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53880",
+        "displayName": "Draconic Rhongomyniad",
+        "description": "Mode: [select] only\nShould the bot buy \"Draconic Rhongomyniad\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53907",
+        "displayName": "Platinum Paragon Medal",
+        "description": "Mode: [select] only\nShould the bot buy \"Platinum Paragon Medal\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53908",
+        "displayName": "Gold Paragon Medal",
+        "description": "Mode: [select] only\nShould the bot buy \"Gold Paragon Medal\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53909",
+        "displayName": "Silver Paragon Medal",
+        "description": "Mode: [select] only\nShould the bot buy \"Silver Paragon Medal\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53910",
+        "displayName": "Bronze Paragon Medal",
+        "description": "Mode: [select] only\nShould the bot buy \"Bronze Paragon Medal\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53863",
+        "displayName": "Yami no Ronin",
+        "description": "Mode: [select] only\nShould the bot buy \"Yami no Ronin\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53864",
+        "displayName": "Yami no Ronin Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Yami no Ronin Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53865",
+        "displayName": "Yami no Ronin Sheathed Katana",
+        "description": "Mode: [select] only\nShould the bot buy \"Yami no Ronin Sheathed Katana\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53866",
+        "displayName": "Yami no Ronin Shuriken",
+        "description": "Mode: [select] only\nShould the bot buy \"Yami no Ronin Shuriken\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53868",
+        "displayName": "Yami no Ronin Blade",
+        "description": "Mode: [select] only\nShould the bot buy \"Yami no Ronin Blade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53869",
+        "displayName": "Yami no Ronin Dual Blades",
+        "description": "Mode: [select] only\nShould the bot buy \"Yami no Ronin Dual Blades\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "53870",
+        "displayName": "Yami no Ronin Shurikens",
+        "description": "Mode: [select] only\nShould the bot buy \"Yami no Ronin Shurikens\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59972",
+        "displayName": "Undead Legion Healer",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legion Healer\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59973",
+        "displayName": "Undead Legion Healer Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legion Healer Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59974",
+        "displayName": "Undead Legion Warrior",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legion Warrior\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59975",
+        "displayName": "Undead Legion Warrior Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legion Warrior Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59976",
+        "displayName": "Undead Legion Mage",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legion Mage\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59977",
+        "displayName": "Undead Legion Mage Hat",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legion Mage Hat\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59978",
+        "displayName": "Undead Legion Mage Hat+Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legion Mage Hat+Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59979",
+        "displayName": "Undead Legion Rogue",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legion Rogue\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59980",
+        "displayName": "Undead Legion Rogue Mask + Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legion Rogue Mask + Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59981",
+        "displayName": "Undead Legion Rogue Skull",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Legion Rogue Skull\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60102",
+        "displayName": "Legion DragonBlade of Nulgath",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion DragonBlade of Nulgath\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60878",
+        "displayName": "Legion MonsterHunter",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion MonsterHunter\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60879",
+        "displayName": "Legion MonsterHunter's Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion MonsterHunter's Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60880",
+        "displayName": "Legion MonsterHunter's Cape",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion MonsterHunter's Cape\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60881",
+        "displayName": "Legion MonsterHunter's Sword",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion MonsterHunter's Sword\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "51507",
+        "displayName": "Legion Revenant Armor",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Revenant Armor\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68439",
+        "displayName": "Seven Circles Beast Warrior",
+        "description": "Mode: [select] only\nShould the bot buy \"Seven Circles Beast Warrior\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76442",
+        "displayName": "Ancient Underworld Wraith's Hood",
+        "description": "Mode: [select] only\nShould the bot buy \"Ancient Underworld Wraith's Hood\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76446",
+        "displayName": "Ancient Underworld Winged Cape",
+        "description": "Mode: [select] only\nShould the bot buy \"Ancient Underworld Winged Cape\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76449",
+        "displayName": "Legion Bone Crusher",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Bone Crusher\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76450",
+        "displayName": "Legion Bone Crushers",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Bone Crushers\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76452",
+        "displayName": "Legion Bone Crusher and Shield",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Bone Crusher and Shield\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76584",
+        "displayName": "Underworld Warlord",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Warlord\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76585",
+        "displayName": "Underworld Warlord Great Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Warlord Great Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76586",
+        "displayName": "Underworld Warlord Twisted Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Warlord Twisted Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76587",
+        "displayName": "Underworld Warlord Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Warlord Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76588",
+        "displayName": "Underworld Warlord Cape",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Warlord Cape\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76952",
+        "displayName": "Legion Yulgar's Inn House",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Yulgar's Inn House\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76769",
+        "displayName": "Underworld Parabellum Gauntlets",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Gauntlets\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76768",
+        "displayName": "Underworld Parabellum Gauntlet",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Gauntlet\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76767",
+        "displayName": "Underworld Parabellum Armaments",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Armaments\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76766",
+        "displayName": "Underworld Parabellum Hammer",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Hammer\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76765",
+        "displayName": "Underworld Parabellum Blades",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Blades\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76764",
+        "displayName": "Underworld Parabellum Blade",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Blade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76763",
+        "displayName": "Underworld Parabellum Sword and Shield",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Sword and Shield\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76762",
+        "displayName": "Underworld Parabellum Back Sword",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Back Sword\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76761",
+        "displayName": "Underworld Parabellum Back Shield",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Back Shield\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76760",
+        "displayName": "Underworld Parabellum Back Hammer",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Back Hammer\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76759",
+        "displayName": "Underworld Parabellum Guard",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Guard\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76758",
+        "displayName": "Underworld Parabellum Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76757",
+        "displayName": "Underworld Parabellum Armet",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum Armet\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76756",
+        "displayName": "Underworld Parabellum",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Parabellum\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "76953",
+        "displayName": "Dage the Lich King Guard",
+        "description": "Mode: [select] only\nShould the bot buy \"Dage the Lich King Guard\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84399",
+        "displayName": "Void Vigilante of the Legion",
+        "description": "Mode: [select] only\nShould the bot buy \"Void Vigilante of the Legion\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84400",
+        "displayName": "Underworld Void Vigilante",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Void Vigilante\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84401",
+        "displayName": "Void Legion Horned Maw",
+        "description": "Mode: [select] only\nShould the bot buy \"Void Legion Horned Maw\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84402",
+        "displayName": "Void Vigilante Blade",
+        "description": "Mode: [select] only\nShould the bot buy \"Void Vigilante Blade\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84403",
+        "displayName": "Void Vigilante Blades",
+        "description": "Mode: [select] only\nShould the bot buy \"Void Vigilante Blades\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84404",
+        "displayName": "Underworld Void Vigilante BattleGear",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Void Vigilante BattleGear\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84479",
+        "displayName": "Awakened Death's Requiem Staff",
+        "description": "Mode: [select] only\nShould the bot buy \"Awakened Death's Requiem Staff\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84920",
+        "displayName": "Flaming Lich King Skull",
+        "description": "Mode: [select] only\nShould the bot buy \"Flaming Lich King Skull\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84921",
+        "displayName": "Undead Lich King Cloak",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Lich King Cloak\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84740",
+        "displayName": "Underworld Dark Ops",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Dark Ops\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84741",
+        "displayName": "Armed Underworld Dark Ops",
+        "description": "Mode: [select] only\nShould the bot buy \"Armed Underworld Dark Ops\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84742",
+        "displayName": "Underworld Dark Breach Ops",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Dark Breach Ops\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84743",
+        "displayName": "Underworld Dark Ops Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Dark Ops Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84744",
+        "displayName": "Underworld Dark Ops Morph",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Dark Ops Morph\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84745",
+        "displayName": "Underworld Dark Ops Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Dark Ops Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84746",
+        "displayName": "Dark Ops Briefcase",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Ops Briefcase\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84747",
+        "displayName": "Dark Ops Tactical Gear",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Ops Tactical Gear\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84748",
+        "displayName": "Dark Ops Ghost Drone",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Ops Ghost Drone\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84751",
+        "displayName": "Dark Ops Cold Steel Kukri",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Ops Cold Steel Kukri\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84752",
+        "displayName": "Dark Ops Cold Steel Kukris",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Ops Cold Steel Kukris\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84753",
+        "displayName": "Underworld Dark Ops Rifle",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Dark Ops Rifle\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84754",
+        "displayName": "Underworld Dark Ops Rifles",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Dark Ops Rifles\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "85285",
+        "displayName": "Corpsewax Candle",
+        "description": "Mode: [select] only\nShould the bot buy \"Corpsewax Candle\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "85286",
+        "displayName": "Revenant Incendo",
+        "description": "Mode: [select] only\nShould the bot buy \"Revenant Incendo\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "85287",
+        "displayName": "Underworld Candle",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Candle\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "85288",
+        "displayName": "Revenant Candle",
+        "description": "Mode: [select] only\nShould the bot buy \"Revenant Candle\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "85289",
+        "displayName": "Regius Revenant",
+        "description": "Mode: [select] only\nShould the bot buy \"Regius Revenant\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "85290",
+        "displayName": "Regius Underworld Candle",
+        "description": "Mode: [select] only\nShould the bot buy \"Regius Underworld Candle\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84483",
+        "displayName": "Awakened Death's Requiem Axes",
+        "description": "Mode: [select] only\nShould the bot buy \"Awakened Death's Requiem Axes\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "84482",
+        "displayName": "Awakened Death's Requiem Axe",
+        "description": "Mode: [select] only\nShould the bot buy \"Awakened Death's Requiem Axe\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92236",
+        "displayName": "N├ístrandir",
+        "description": "Mode: [select] only\nShould the bot buy \"N├ístrandir\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "92221",
+        "displayName": "Underworld Warbringer Hood",
+        "description": "Mode: [select] only\nShould the bot buy \"Underworld Warbringer Hood\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95803",
+        "displayName": "Naval Dark Caster Hair",
+        "description": "Mode: [select] only\nShould the bot buy \"Naval Dark Caster Hair\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95807",
+        "displayName": "Naval Dark Caster Scarf Hair",
+        "description": "Mode: [select] only\nShould the bot buy \"Naval Dark Caster Scarf Hair\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95808",
+        "displayName": "Naval Dark Caster Eyepatch",
+        "description": "Mode: [select] only\nShould the bot buy \"Naval Dark Caster Eyepatch\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95813",
+        "displayName": "Naval Dark Caster Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Naval Dark Caster Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95816",
+        "displayName": "Naval Dark Caster Eyepatch Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Naval Dark Caster Eyepatch Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95819",
+        "displayName": "Naval Dark Caster Bandana Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Naval Dark Caster Bandana Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95823",
+        "displayName": "Naval Dark Caster Focus Rune",
+        "description": "Mode: [select] only\nShould the bot buy \"Naval Dark Caster Focus Rune\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95843",
+        "displayName": "Tide of Despair",
+        "description": "Mode: [select] only\nShould the bot buy \"Tide of Despair\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "95844",
+        "displayName": "Tides of Despair",
+        "description": "Mode: [select] only\nShould the bot buy \"Tides of Despair\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "98581",
+        "displayName": "Arcane Shadow Minion House Guard",
+        "description": "Mode: [select] only\nShould the bot buy \"Arcane Shadow Minion House Guard\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "98582",
+        "displayName": "Arcane Shadow Minion Battle Pet",
+        "description": "Mode: [select] only\nShould the bot buy \"Arcane Shadow Minion Battle Pet\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "5747",
+        "displayName": "BladeMaster Visage + Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"BladeMaster Visage + Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "5739",
+        "displayName": "BladeMaster Morph + Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"BladeMaster Morph + Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/Various/Caladbolg.cs": {
+    "mainType": "Caladbolg",
+    "dontPreconfigure": false,
+    "options": [
+      {
+        "group": "Options",
+        "name": "other",
+        "displayName": "Other Rewards",
+        "description": "If True, the bot will also get the Dual Caladbolgs and Caladboogly",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/Various/DageChallengeMerge.cs": {
+    "mainType": "DageChallengeMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "68433",
+        "displayName": "Avarice of the Legion",
+        "description": "Mode: [select] only\nShould the bot buy \"Avarice of the Legion\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68434",
+        "displayName": "Avarice of the Legion's Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Avarice of the Legion's Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68437",
+        "displayName": "Avarice of the Legion's Scarf",
+        "description": "Mode: [select] only\nShould the bot buy \"Avarice of the Legion's Scarf\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68438",
+        "displayName": "Avarice of the Legion's Scythe",
+        "description": "Mode: [select] only\nShould the bot buy \"Avarice of the Legion's Scythe\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68440",
+        "displayName": "Luxuria of the Legion",
+        "description": "Mode: [select] only\nShould the bot buy \"Luxuria of the Legion\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68442",
+        "displayName": "Eye of Luxuria Runes",
+        "description": "Mode: [select] only\nShould the bot buy \"Eye of Luxuria Runes\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68443",
+        "displayName": "Virgil of the Legion",
+        "description": "Mode: [select] only\nShould the bot buy \"Virgil of the Legion\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68444",
+        "displayName": "Virgil of the Legion's Helm",
+        "description": "Mode: [select] only\nShould the bot buy \"Virgil of the Legion's Helm\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68445",
+        "displayName": "Virgil of the Legion's Cape",
+        "description": "Mode: [select] only\nShould the bot buy \"Virgil of the Legion's Cape\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "68446",
+        "displayName": "Virgil of the Legion's Staff",
+        "description": "Mode: [select] only\nShould the bot buy \"Virgil of the Legion's Staff\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "73357",
+        "displayName": "Vital Exanima",
+        "description": "Mode: [select] only\nShould the bot buy \"Vital Exanima\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/Various/DarkHandMerge.cs": {
+    "mainType": "DarkHandMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "47315",
+        "displayName": "Dark Hand Assassin",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand Assassin\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47316",
+        "displayName": "Dark Hand's Shag",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Shag\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47317",
+        "displayName": "Dark Hand's Mask",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Mask\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47318",
+        "displayName": "Dark Hand's Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47319",
+        "displayName": "Dark Hand's Masked Locks",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Masked Locks\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47320",
+        "displayName": "Dark Hand's Chains",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Chains\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47321",
+        "displayName": "Dark Hand's Cyclone Cape",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Cyclone Cape\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47322",
+        "displayName": "Dark Hand's Dual Cyclones",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Dual Cyclones\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47323",
+        "displayName": "Dark Hand's Claws",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Claws\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47324",
+        "displayName": "Dark Hand's Claw",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Claw\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47325",
+        "displayName": "Dark Hand's Cyclone",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Cyclone\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47326",
+        "displayName": "Dark Hand's Double Edge",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Double Edge\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "47327",
+        "displayName": "Dark Hand's Kusari-Gama",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Kusari-Gama\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "74003",
+        "displayName": "Axeros Moult",
+        "description": "Mode: [select] only\nShould the bot buy \"Axeros Moult\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "74004",
+        "displayName": "Axeros Mandibles",
+        "description": "Mode: [select] only\nShould the bot buy \"Axeros Mandibles\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "74005",
+        "displayName": "Axeros Torn Shroud",
+        "description": "Mode: [select] only\nShould the bot buy \"Axeros Torn Shroud\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "74006",
+        "displayName": "Moon Airstrike Pet",
+        "description": "Mode: [select] only\nShould the bot buy \"Moon Airstrike Pet\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91607",
+        "displayName": "Dark Hand Behemoth",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand Behemoth\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91608",
+        "displayName": "Dark Hand Behemoth Horns",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand Behemoth Horns\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91609",
+        "displayName": "Dark Hand Behemoth Morph",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand Behemoth Morph\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91610",
+        "displayName": "Dark Hand Behemoth Visage",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand Behemoth Visage\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91611",
+        "displayName": "Dark Hand Behemoth Hood",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand Behemoth Hood\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91612",
+        "displayName": "Sheathed Dark Hand's Slaughter",
+        "description": "Mode: [select] only\nShould the bot buy \"Sheathed Dark Hand's Slaughter\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91613",
+        "displayName": "Dark Hand Behemoth Battle Cloak",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand Behemoth Battle Cloak\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91614",
+        "displayName": "Dark Hand Behemoth Cloak",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand Behemoth Cloak\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91615",
+        "displayName": "Dark Hand's Slaughter",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Slaughter\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91616",
+        "displayName": "Dark Hand's Slaughters",
+        "description": "Mode: [select] only\nShould the bot buy \"Dark Hand's Slaughters\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91617",
+        "displayName": "Darkblood Ashura",
+        "description": "Mode: [select] only\nShould the bot buy \"Darkblood Ashura\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91618",
+        "displayName": "Dual Darkblood Ashura",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Darkblood Ashura\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "91619",
+        "displayName": "Dual Dark Hand's Armaments",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Dark Hand's Armaments\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  },
+  "Legion/Various/EmpoweredBladeMasterQuestRewards.cs": {
+    "mainType": "EmpoweredBladeMaster",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Options",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "GetAllRewards",
+        "displayName": "Pick Automatically",
+        "description": "if true, does the quest till you have all the rewards possible. otherwise Gets selcted item",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Options",
+        "name": "RewardSelect",
+        "displayName": "Choose Your Reward",
+        "description": "",
+        "type": "enum",
+        "enumValues": [
+          "Empowered_Blade_Master",
+          "Empowered_Blade_Masters_Katana",
+          "Empowered_Dual_Katanas"
+        ],
+        "defaultValue": "Empowered_Blade_Master"
+      }
+    ]
+  },
+  "Legion/Various/VulcarsMerge.cs": {
+    "mainType": "VulcarsMerge",
+    "dontPreconfigure": true,
+    "options": [
+      {
+        "group": "Generic",
+        "name": "SkipOption",
+        "displayName": "Skip this window next time",
+        "description": "You will be able to return to this screen via [Scripts] -> [Edit Script Options] if you wish to change anything.",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Generic",
+        "name": "mode",
+        "displayName": "Select the mode to use",
+        "description": "Regardless of the mode you pick, the bot wont (attempt to) buy Legend-only items if you're not a Legend.\nSelect the Mode Explanation item to get more information",
+        "type": "enum",
+        "enumValues": [
+          "all",
+          "acOnly",
+          "mergeMats",
+          "select"
+        ],
+        "defaultValue": "all"
+      },
+      {
+        "group": "Select",
+        "name": "59961",
+        "displayName": "Undead Spawn Minion",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Spawn Minion\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59962",
+        "displayName": "Undead Minion Visor",
+        "description": "Mode: [select] only\nShould the bot buy \"Undead Minion Visor\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59968",
+        "displayName": "Legion Soul Devourer",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Soul Devourer\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59982",
+        "displayName": "Legion Bonfire",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Bonfire\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59959",
+        "displayName": "Legion Forge Spawn",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Forge Spawn\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59964",
+        "displayName": "Legion Forge Visor",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Forge Visor\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59966",
+        "displayName": "Legion Infinite Flames",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Infinite Flames\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59965",
+        "displayName": "Legion Spawn Runes",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Spawn Runes\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "59967",
+        "displayName": "Legion Bonfire Altar",
+        "description": "Mode: [select] only\nShould the bot buy \"Legion Bonfire Altar\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      },
+      {
+        "group": "Select",
+        "name": "60059",
+        "displayName": "Dual Legion Soul Devourers",
+        "description": "Mode: [select] only\nShould the bot buy \"Dual Legion Soul Devourers\" ?",
+        "type": "bool",
+        "enumValues": [],
+        "defaultValue": "False"
+      }
+    ]
+  }
+}

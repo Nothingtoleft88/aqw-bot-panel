@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { getAllStarterScripts, resolveStarterScriptRecord, STORY_SAGA_ORDER } from '../server/gbot.js'
+import { CATEGORY_GROUP_ORDER, getAllStarterScripts, resolveStarterScriptRecord, STORY_SAGA_ORDER } from '../server/gbot.js'
 import { SERVERS } from '../server/data/servers.js'
 import { buildInitialReputation } from '../server/data/factions.js'
 import { INVENTORY_CATEGORIES } from '../server/data/items.js'
@@ -28,6 +28,7 @@ const scripts = getAllStarterScripts().map(resolveStarterScriptRecord)
 
 fs.writeFileSync(path.join(seedDir, 'scripts.json'), JSON.stringify(scripts))
 fs.writeFileSync(path.join(seedDir, 'story-sagas.json'), JSON.stringify(STORY_SAGA_ORDER))
+fs.writeFileSync(path.join(seedDir, 'category-groups.json'), JSON.stringify(CATEGORY_GROUP_ORDER))
 fs.writeFileSync(path.join(seedDir, 'servers.json'), JSON.stringify(SERVERS))
 fs.writeFileSync(path.join(seedDir, 'factions.json'), JSON.stringify(buildInitialReputation()))
 fs.writeFileSync(path.join(seedDir, 'categories.json'), JSON.stringify(INVENTORY_CATEGORIES))
