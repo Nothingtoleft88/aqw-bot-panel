@@ -105,6 +105,14 @@ export function initDatabase() {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS bot_ingest_batches (
+      run_id INTEGER NOT NULL REFERENCES bot_runs(id) ON DELETE CASCADE,
+      sequence INTEGER NOT NULL,
+      batch_id TEXT NOT NULL,
+      PRIMARY KEY (run_id, sequence),
+      UNIQUE (run_id, batch_id)
+    );
+
     CREATE TABLE IF NOT EXISTS bot_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       run_id INTEGER NOT NULL REFERENCES bot_runs(id) ON DELETE CASCADE,
@@ -144,6 +152,10 @@ export function initDatabase() {
       updated_at TEXT NOT NULL
     );
   `)
+
+  const runCols = new Set(db.prepare('PRAGMA table_info(bot_runs)').all().map((c) => c.name))
+  if (!runCols.has('character_id')) db.exec('ALTER TABLE bot_runs ADD COLUMN character_id INTEGER REFERENCES characters(id) ON DELETE SET NULL;')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_bot_runs_character ON bot_runs(character_id, id DESC);')
 
   const charCols = new Set(db.prepare('PRAGMA table_info(characters)').all().map((c) => c.name))
   if (!charCols.has('bank_json')) db.exec("ALTER TABLE characters ADD COLUMN bank_json TEXT NOT NULL DEFAULT '[]';")
@@ -192,15 +204,15 @@ export function initDatabase() {
       seedUserWorkspace(userId, now)
     }
   } else if (config.seedSampleData) {
-    // Sync categories on existing scripts and add any newly introduced starter scripts without duplicates
+    // Sync categories and unedited starter scripts on existing DBs
     const existingUsers = db.prepare('SELECT id FROM users').all()
     const now = new Date().toISOString()
     for (const u of existingUsers) {
-      const userScripts = db.prepare('SELECT id, name, category, description FROM scripts WHERE user_id = ?').all(u.id)
-      const names = new Set(userScripts.map((s) => s.name))
+      const userScripts = db.prepare('SELECT id, name, category, description, created_at, updated_at FROM scripts WHERE user_id = ?').all(u.id)
+      const byName = new Map(userScripts.map((s) => [s.name, s]))
       for (const s of userScripts) {
+        const inferred = inferScriptCategory(s.name, s.description)
         if (!s.category || s.category === 'Custom') {
-          const inferred = inferScriptCategory(s.name, s.description)
           if (inferred !== s.category) {
             db.prepare('UPDATE scripts SET category = ? WHERE id = ?').run(inferred, s.id)
           }
@@ -210,13 +222,31 @@ export function initDatabase() {
         INSERT INTO scripts (user_id, name, category, description, source_format, raw_content, commands_json, command_count, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
+      const updateStarter = db.prepare(`
+        UPDATE scripts
+        SET category = ?, description = ?, source_format = ?, raw_content = ?, commands_json = ?, command_count = ?
+        WHERE id = ? AND created_at = updated_at
+      `)
       for (const s of STARTER_SCRIPTS) {
-        if (names.has(s.name)) continue
         const parsed = parseGbot(s.raw_content)
+        const cat = s.category || inferScriptCategory(s.name, s.description)
+        const existing = byName.get(s.name)
+        if (existing) {
+          updateStarter.run(
+            cat,
+            s.description,
+            parsed.meta.format,
+            s.raw_content,
+            JSON.stringify(parsed.commands),
+            parsed.commands.length,
+            existing.id,
+          )
+          continue
+        }
         insertScript.run(
           u.id,
           s.name,
-          s.category || inferScriptCategory(s.name, s.description),
+          cat,
           s.description,
           parsed.meta.format,
           s.raw_content,
@@ -298,4 +328,16 @@ function seedUserWorkspace(userId, now) {
   insertBot.run(userId, 'Bot 1', 'running', 'Sepulchure', scriptIds[1], char1, now, now)
   // Bot 2 seeded as stopped so the start/config form is immediately accessible
   insertBot.run(userId, 'Bot 2', 'stopped', 'Artix', scriptIds[0], char2, now, now)
+}
+
+export function withTransaction(action) {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const result = action()
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
 }

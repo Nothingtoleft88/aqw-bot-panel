@@ -301,7 +301,7 @@ const BOSS_WORD_RE = /\b(boss|ultra|escherion|vath|kitsune|wolfwing|ledgermayne|
 export function getClassProfile(className = '') {
   const lower = String(className || '').trim().toLowerCase()
   if (!lower) return DEFAULT_PROFILE
-  const found = PROFILES.find((p) => p.match.some((m) => lower.includes(m)))
+  const found = PROFILES.find((p) => p.match.includes(lower))
   return found || DEFAULT_PROFILE
 }
 

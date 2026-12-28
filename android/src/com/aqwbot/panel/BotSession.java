@@ -2,6 +2,7 @@ package com.aqwbot.panel;
 
 import android.content.ContentValues;
 import android.database.sqlite.SQLiteDatabase;
+import android.os.SystemClock;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -11,8 +12,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -26,9 +29,21 @@ public final class BotSession {
         String monMapId;
         String name;
         String frame;
-        int hp;
-        int hpMax;
-        int state;
+        volatile int hp;
+        volatile int hpMax;
+        volatile int state;
+    }
+
+    private static final class PendingDrop {
+        final JSONObject offer;
+        final long requestedAt;
+        final long afterBatch;
+
+        PendingDrop(JSONObject offer, long requestedAt, long afterBatch) {
+            this.offer = offer;
+            this.requestedAt = requestedAt;
+            this.afterBatch = afterBatch;
+        }
     }
 
     private final PanelDb db;
@@ -65,53 +80,82 @@ public final class BotSession {
     private final Map<String, Integer> labelIndex = new HashMap<>();
 
     private volatile boolean stopping = false;
+    private volatile String stopReason;
+    private final Object lifecycle = new Object();
+    private final AtomicBoolean finished = new AtomicBoolean();
+    private final CountDownLatch finishedSignal = new CountDownLatch(1);
+    private volatile AqwApi.LoginRequest loginRequest;
     private volatile SmartFoxClient client = null;
-    private Thread runnerThread;
+    private volatile Thread runnerThread;
     private final long startedAt = System.currentTimeMillis();
-    private volatile long lastProgressAt = System.currentTimeMillis();
+    private volatile long lastProgressAt = SystemClock.elapsedRealtime();
     private volatile int logoutWarnings = 0;
     private final Set<String> triedServers = new HashSet<>();
-    private String activeServerName;
-    private String username;
-    private String userIdAqw = "";
-    private int roomId = 1;
-    private String currentMap = "";
-    private String currentCell = "Enter";
+    private volatile String activeServerName;
+    private volatile String username;
+    private volatile String userIdAqw = "";
+    private volatile int roomId = 1;
+    private volatile String currentMap = "";
+    private volatile String currentCell = "Enter";
     private int actionId = 0;
-    private int playerLevel = 1;
-    private int playerHp = 0;
-    private int playerMaxHp = 0;
-    private boolean playerDead = false;
-    private boolean inCombat = false;
+    private volatile int playerLevel;
+    private volatile int playerHp = 0;
+    private volatile int playerMaxHp = 0;
+    private volatile boolean playerDead = false;
+    private volatile boolean inCombat = false;
     private long lastTferAt = 0;
-    private int bagSlots = 60;
-    private int bankSlots = 100;
-    private long gold = 0;
-    private long acs = 0;
+    private volatile int bagSlots = 60;
+    private volatile int bankSlots = 100;
+    private volatile long gold = 0;
+    private boolean goldKnown;
+    private boolean acsKnown;
+    private volatile long acs = 0;
     private boolean goldCapWarned = false;
     private boolean bagFullWarned = false;
-    private JSONArray inventory = new JSONArray();
-    private JSONArray bank = new JSONArray();
-    private JSONArray reputation = new JSONArray();
+    private volatile JSONArray inventory = new JSONArray();
+    private volatile JSONArray bank = new JSONArray();
+    private volatile JSONArray reputation = new JSONArray();
     private final Map<String, Integer> tempInventory = new ConcurrentHashMap<>();
     private final Map<String, Integer> sessionItems = new ConcurrentHashMap<>();
-    private final Map<String, String> dropMap = new ConcurrentHashMap<>();
+    private final Map<String, PendingDrop> pendingDrops = new HashMap<>();
+    private final Map<String, Integer> confirmedInventoryQty = new ConcurrentHashMap<>();
     private final Map<String, Long> skillLastUsed = new HashMap<>();
+    private final Map<String, String> questStrings = new ConcurrentHashMap<>();
+    private final Map<String, JSONObject> questMeta = new ConcurrentHashMap<>();
+    private volatile boolean userDataLoaded = false;
+    private volatile Long playerExp = null;
+    private volatile Long playerExpToLevel = null;
     private final List<Mob> roomMonsters = new ArrayList<>();
     private ClassProfiles.Profile classProfile;
 
-    private volatile CountDownLatch moveLatch;
-    private volatile CountDownLatch invLatch;
-    private volatile CountDownLatch bankLatch;
-    private final AtomicReference<JSONObject> shopRef = new AtomicReference<>(null);
-    private volatile CountDownLatch shopLatch;
+    private final Object bankIo = new Object();
+    private volatile long inventoryAfterBatch;
+    private volatile long bankAfterBatch;
+    private volatile long moveAfterBatch;
+    private volatile long shopAfterBatch;
+    private final AtomicReference<CompletableFuture<Void>> invRequest = new AtomicReference<>();
+    private final AtomicReference<CompletableFuture<Void>> bankRequest = new AtomicReference<>();
+    private final AtomicReference<CompletableFuture<JSONObject>> shopRequest = new AtomicReference<>();
+    private final AtomicReference<CompletableFuture<JSONObject>> buyRequest = new AtomicReference<>();
+    private final AtomicReference<CompletableFuture<Void>> userDataRequest = new AtomicReference<>();
+    private final AtomicReference<CompletableFuture<Void>> questMetaRequest = new AtomicReference<>();
+    private final AtomicReference<CompletableFuture<JSONObject>> turnInRequest = new AtomicReference<>();
+    private volatile CompletableFuture<Boolean> purchaseDecisionFuture = null;
+    private volatile JSONObject pendingPurchase = null;
+    private volatile String activeTurnInQuestId = null;
+    private volatile CompletableFuture<Void> moveRequest;
+    private volatile String requestedMap;
+    private volatile int requestedShop;
+    private volatile boolean bankLoaded;
+    private volatile boolean sessionReady;
+    private volatile String currentArea = "";
 
     private final JSONObject summary = new JSONObject();
-    private int kills = 0, deaths = 0, questsDone = 0, reconnects = 0, restarts = 0, stuckRestarts = 0, serverHops = 0, skippedSteps = 0, dropsOk = 0, dropsNo = 0;
-    private long sessionGold = 0, sessionExp = 0;
+    private volatile int kills = 0, deaths = 0, questsDone = 0, reconnects = 0, restarts = 0, stuckRestarts = 0, serverHops = 0, skippedSteps = 0, dropsOk = 0, dropsNo = 0;
+    private volatile long sessionGold = 0, sessionExp = 0;
     private final JSONArray sessionDrops = new JSONArray();
     private final JSONArray sessionReps = new JSONArray();
-    private JSONObject activeTarget = null;
+    private volatile JSONObject activeTarget = null;
     private final Runnable onFinished;
 
     public BotSession(PanelDb db, JSONObject botCfg, long runId, String scriptName, String scriptCategory, JSONArray commands, String username, String password, Runnable onFinished) {
@@ -166,78 +210,167 @@ public final class BotSession {
         updateSummary(1, "Menghubungkan ke server login AQW...", "running");
     }
 
-    public void start() {
+    public synchronized void start() {
+        if (runnerThread != null) return;
         runnerThread = new Thread(this::runOuterLoop, "aqw-bot-" + botId);
         runnerThread.setDaemon(true);
         runnerThread.start();
     }
 
+    public boolean isStopping() { return stopping || finished.get(); }
+
     public void stop(String reason) {
-        if (stopping) return;
-        stopping = true;
-        log("[worker] stop requested: " + reason);
-        SmartFoxClient c = client;
-        if (c != null) c.destroy();
-        if (runnerThread != null) runnerThread.interrupt();
-        finishRun(reason, null);
+        synchronized (lifecycle) {
+            if (isStopping()) return;
+            stopReason = reason;
+            stopping = true;
+        }
+        resolvePurchaseDecision("", false);
+        AqwApi.LoginRequest auth = loginRequest;
+        if (auth != null) auth.cancel();
+        SmartFoxClient active = client;
+        if (active != null) active.destroy();
+        Thread runner = runnerThread;
+        if (runner != null && runner != Thread.currentThread()) runner.interrupt();
+    }
+
+    public JSONObject resolvePurchaseDecision(String purchaseId, boolean approve) {
+        JSONObject out = new JSONObject();
+        try {
+            JSONObject pending;
+            CompletableFuture<Boolean> future;
+            synchronized (this) {
+                pending = this.pendingPurchase;
+                if (pending == null) {
+                    return out.put("ok", false).put("error", "Tidak ada permintaan pembelian AC yang menunggu.");
+                }
+                if (purchaseId != null && !purchaseId.isEmpty() && !purchaseId.equals(pending.optString("purchase_id"))) {
+                    return out.put("ok", false).put("error", "ID permintaan pembelian tidak cocok atau sudah kedaluwarsa.");
+                }
+                this.pendingPurchase = null;
+                future = this.purchaseDecisionFuture;
+                this.purchaseDecisionFuture = null;
+            }
+            if (future != null) future.complete(approve);
+            lastProgressAt = SystemClock.elapsedRealtime();
+            updateSummary(summary.optInt("step", 1), pending.optString("item"), "running");
+            return out.put("ok", true).put("approved", approve).put("purchase_id", pending.optString("purchase_id"));
+        } catch (Exception e) {
+            return out;
+        }
+    }
+
+    public boolean awaitFinished(long timeoutMillis) throws InterruptedException {
+        return finishedSignal.await(Math.max(0, timeoutMillis), TimeUnit.MILLISECONDS);
     }
 
     public boolean refreshInventory() {
-        SmartFoxClient c = client;
-        if (c == null || !c.loggedIn) return false;
-        c.sendXt("retrieveInventory", roomId, userIdAqw);
-        log("[inv] meminta refresh inventory & reputation...");
-        return true;
+        SmartFoxClient active = client;
+        if (active == null || !sessionReady) return false;
+        CompletableFuture<Void> request = beginInventoryRequest(active);
+        return waitForSnapshot(active, request, "inventory");
     }
 
     public boolean requestBankLoad() {
-        SmartFoxClient c = client;
-        if (c == null || !c.loggedIn) return false;
-        c.sendXt("loadBank", roomId, "All");
-        log("[bank] meminta daftar item Bank dari server...");
-        return true;
+        synchronized (bankIo) {
+            SmartFoxClient active = client;
+            return active != null && sessionReady && loadBankSnapshot(active);
+        }
     }
 
-    public synchronized boolean moveToBank(String itemId, String charItemId) {
-        SmartFoxClient c = client;
-        if (c == null || !c.loggedIn || itemId == null || charItemId == null) return false;
-        c.sendXt("bankFromInv", roomId, itemId, charItemId);
-        JSONArray next = new JSONArray();
-        for (int i = 0; i < inventory.length(); i++) {
-            JSONObject it = inventory.optJSONObject(i);
-            if (it == null) continue;
-            if (charItemId.equals(it.optString("char_item_id")) || itemId.equals(it.optString("item_id"))) {
-                try { it.put("equipped", false); } catch (Exception ignored) {}
-                bank.put(it);
-                log("[bank] pindah ke Bank: " + it.optString("name"));
-            } else {
-                next.put(it);
-            }
-        }
-        inventory = next;
-        persistCharacter();
-        return true;
+    public boolean moveToBank(String itemId, String charItemId) {
+        return moveBankItem(itemId, charItemId, true);
     }
 
-    public synchronized boolean moveToInv(String itemId, String charItemId) {
-        SmartFoxClient c = client;
-        if (c == null || !c.loggedIn || itemId == null || charItemId == null) return false;
-        c.sendXt("bankToInv", roomId, itemId, charItemId);
-        JSONArray next = new JSONArray();
-        for (int i = 0; i < bank.length(); i++) {
-            JSONObject it = bank.optJSONObject(i);
-            if (it == null) continue;
-            if (charItemId.equals(it.optString("char_item_id")) || itemId.equals(it.optString("item_id"))) {
-                try { it.put("equipped", false); } catch (Exception ignored) {}
-                inventory.put(it);
-                log("[bank] tarik ke Inventory: " + it.optString("name"));
-            } else {
-                next.put(it);
+    public boolean moveToInv(String itemId, String charItemId) {
+        return moveBankItem(itemId, charItemId, false);
+    }
+
+    private boolean moveBankItem(String itemId, String charItemId, boolean deposit) {
+        if (itemId == null || !itemId.matches("[1-9][0-9]*") || charItemId == null || !charItemId.matches("[1-9][0-9]*")) return false;
+        synchronized (bankIo) {
+            SmartFoxClient active = client;
+            if (active == null || stopping || !sessionReady || !active.loggedIn) return false;
+            if (!refreshSnapshots(active)) return false;
+            JSONObject item = findInstance(deposit ? inventory : bank, itemId, charItemId);
+            if (item == null || findInstance(deposit ? bank : inventory, itemId, charItemId) != null) return false;
+            if (!active.sendXtChecked(deposit ? "bankFromInv" : "bankToInv", roomId, itemId, charItemId)) return false;
+            for (int attempt = 0; attempt < 2; attempt++) {
+                if (!refreshSnapshots(active)) break;
+                if (findInstance(deposit ? inventory : bank, itemId, charItemId) == null
+                    && findInstance(deposit ? bank : inventory, itemId, charItemId) != null) {
+                    synchronized (this) {
+                        if (stopping || client != active) return false;
+                        log("[bank] " + (deposit ? "pindah ke Bank: " : "tarik ke Inventory: ") + item.optString("name"));
+                        return true;
+                    }
+                }
+                if (attempt == 0) sleepSafe(250);
             }
+            return false;
         }
-        bank = next;
-        persistCharacter();
-        return true;
+    }
+
+    private static JSONObject findInstance(JSONArray items, String itemId, String charItemId) {
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null && itemId.equals(item.optString("item_id")) && charItemId.equals(item.optString("char_item_id"))) return item;
+        }
+        return null;
+    }
+
+    private boolean refreshSnapshots(SmartFoxClient active) {
+        // Drain any earlier manual refresh before asking for a post-mutation snapshot.
+        CompletableFuture<Void> pending = invRequest.get();
+        if (pending != null && !waitForSnapshot(active, pending, "inventory")) return false;
+        return waitForSnapshot(active, beginInventoryRequest(active), "inventory") && loadBankSnapshot(active);
+    }
+
+    private synchronized CompletableFuture<Void> beginInventoryRequest(SmartFoxClient active) {
+        if (active == null || stopping || client != active || !active.loggedIn) return null;
+        CompletableFuture<Void> request = new CompletableFuture<>();
+        CompletableFuture<Void> inFlight = invRequest.get();
+        if (inFlight != null) return inFlight;
+        inventoryAfterBatch = active.receivedBatch();
+        invRequest.set(request);
+        active.sendXtChecked("retrieveUserData", roomId, userIdAqw);
+        if (!active.sendXtChecked("retrieveInventory", roomId, userIdAqw)) {
+            invRequest.compareAndSet(request, null);
+            request.completeExceptionally(new java.io.IOException("Gagal meminta inventory."));
+        }
+        return request;
+    }
+
+    private boolean loadBankSnapshot(SmartFoxClient active) {
+        if (stopping || client != active || !active.loggedIn) return false;
+        CompletableFuture<Void> request = new CompletableFuture<>();
+        bankAfterBatch = active.receivedBatch();
+        bankRequest.set(request);
+        if (!active.sendXtChecked("loadBank", roomId, "All")) {
+            bankRequest.compareAndSet(request, null);
+            return false;
+        }
+        return waitForSnapshot(active, request, "bank");
+    }
+
+    private boolean waitForSnapshot(SmartFoxClient active, CompletableFuture<Void> request, String type) {
+        if (request == null) return false;
+        try {
+            SmartFoxClient.await(request, 5, type);
+            return client == active && active.isConnected() && !stopping;
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            if ("bank".equals(type)) bankRequest.compareAndSet(request, null);
+            else invRequest.compareAndSet(request, null);
+            if (active.isConnected() && client == active && !stopping) log("[sync] Respons " + type + " belum diterima.");
+            return false;
+        }
+    }
+
+    private void requireBankSnapshot(SmartFoxClient c) throws Exception {
+        if (requestBankLoad()) return;
+        if (stopping || !c.isConnected()) throw new java.io.IOException("Socket terputus saat meminta Bank.");
+        throw new ScriptControlError("Bank belum merespons. Langkah yang membutuhkan Bank dihentikan.");
     }
 
     public int autoBankAcItems() {
@@ -248,16 +381,16 @@ public final class BotSession {
                 if (it == null || !it.optBoolean("ac") || it.optBoolean("equipped")) continue;
                 if ("Class".equals(it.optString("type"))) continue;
                 String nm = it.optString("name", "").toLowerCase(Locale.ROOT);
-                if (!stopItem.isEmpty() && nm.contains(stopItem.toLowerCase(Locale.ROOT))) continue;
-                if (!targetClassUnlock.isEmpty() && nm.contains(targetClassUnlock.toLowerCase(Locale.ROOT))) continue;
+                if (!stopItem.isEmpty() && nm.equals(ConditionEngine.itemKey(stopItem))) continue;
+                if (!targetClassUnlock.isEmpty() && ConditionEngine.classNameMatches(nm, targetClassUnlock)) continue;
                 boolean req = false;
-                for (String s : scriptNeededItems) if (nm.equals(s) || nm.contains(s)) { req = true; break; }
+                for (String s : scriptNeededItems) if (nm.equals(s)) { req = true; break; }
                 if (!req) toMove.add(new String[]{it.optString("item_id"), it.optString("char_item_id")});
             }
         }
         int moved = 0;
         for (String[] pair : toMove) {
-            if (stopping || moved >= 15) break;
+            if (stopping || moved >= 15 || client == null || !client.isConnected()) break;
             if (moveToBank(pair[0], pair[1])) {
                 moved++;
                 sleepSafe(400);
@@ -267,36 +400,59 @@ public final class BotSession {
         return moved;
     }
 
+    private static final class ScriptControlError extends Exception {
+        ScriptControlError(String message) { super(message); }
+    }
+
     private void runOuterLoop() {
         int attempt = 0;
-        while (!stopping) {
-            try {
-                connectAndExecute();
-                if (stopping || !loopScript) break;
-            } catch (Exception e) {
-                if (stopping) break;
-                log("[net] terputus: " + e.getMessage());
-                if (!autoReconnect) {
-                    finishRun(e.getMessage(), e.getMessage());
-                    return;
+        String error = null;
+        String reason = "Script selesai (mode non-loop)";
+        try {
+            GbotParser.validate(commands);
+            while (!stopping) {
+                try {
+                    connectAndExecute();
+                    if (stopping || !loopScript) break;
+                    throw new java.io.IOException("Socket terputus.");
+                } catch (Exception failure) {
+                    if (stopping) break;
+                    String message = failure.getMessage() == null ? "Koneksi gagal." : failure.getMessage();
+                    log("[net] terputus: " + message);
+                    if (!autoReconnect || failure instanceof ScriptControlError) throw failure;
+                    reconnects = ++attempt;
+                    long waitMs = Math.min(30_000L, 2000L * attempt);
+                    updateSummary(summary.optInt("step", 1), "Reconnect dalam " + (waitMs / 1000) + "s...", "running");
+                    sleepSafe(waitMs);
                 }
-                attempt++;
-                reconnects = attempt;
-                long waitMs = Math.min(30_000L, 2000L * attempt);
-                updateSummary(summary.optInt("step", 1), "Reconnect dalam " + (waitMs / 1000) + "s...", "running");
-                sleepSafe(waitMs);
             }
-        }
-        if (!stopping) {
-            finishRun("Script selesai (mode non-loop)", null);
+        } catch (Exception failure) {
+            if (!stopping) {
+                error = failure.getMessage() == null ? "Sesi AQW gagal." : failure.getMessage();
+                reason = error;
+            }
+        } finally {
+            synchronized (lifecycle) {
+                if (stopReason != null) reason = stopReason;
+                stopping = true;
+            }
+            finishRun(reason, error);
         }
     }
 
     private void connectAndExecute() throws Exception {
         log("[auth] login HTTP ke API AQW untuk " + usernameInit + "...");
-        AqwApi.AuthResult auth = AqwApi.login(usernameInit, password);
-        this.userIdAqw = auth.userId;
-        this.username = auth.username;
+        AqwApi.LoginRequest request = new AqwApi.LoginRequest(usernameInit, password);
+        loginRequest = request;
+        AqwApi.AuthResult auth;
+        try {
+            if (stopping) return;
+            auth = request.execute();
+        } finally {
+            loginRequest = null;
+        }
+        if (stopping) return;
+        username = auth.username;
 
         AqwApi.ServerInfo chosen = null;
         if (autoServerHop && !triedServers.isEmpty()) {
@@ -320,81 +476,155 @@ public final class BotSession {
         }
         if (chosen == null) chosen = new AqwApi.ServerInfo("Artix", "sock7.aq.com", 5588, 0, 1500, true);
         activeServerName = chosen.name;
-        lastProgressAt = System.currentTimeMillis();
-
-        final CountDownLatch loginLatch = new CountDownLatch(1);
-        final AtomicReference<String> loginErr = new AtomicReference<>(null);
-        invLatch = new CountDownLatch(1);
-        moveLatch = new CountDownLatch(1);
+        lastProgressAt = SystemClock.elapsedRealtime();
 
         final SmartFoxClient[] ref = new SmartFoxClient[1];
         SmartFoxClient c = new SmartFoxClient(chosen.ip, chosen.port, new SmartFoxClient.Listener() {
-            boolean sent = false;
-            @Override public void onApiOk() { if (!sent) { sent = true; ref[0].sendLogin(auth.username, auth.token); } }
-            @Override public void onRndK() { if (!sent) { sent = true; ref[0].sendLogin(auth.username, auth.token); } }
-            @Override public void onApiKo() { loginErr.set("apiKO: versi client ditolak"); loginLatch.countDown(); }
-            @Override public void onJoinOk(int rid) { roomId = rid; log("[room] joinOK roomId=" + rid); }
-            @Override public void onXt(String cmd, String rid, String[] args, String raw) { handleXt(cmd, args, raw, loginLatch, loginErr); }
-            @Override public void onJson(JSONObject json) { handleJson(json); }
-            @Override public void onError(Exception e) { log("[socket-err] " + e.getMessage()); loginLatch.countDown(); }
-            @Override public void onClose(boolean byCaller) { if (!byCaller) loginLatch.countDown(); }
+            @Override public void onApiOk() {}
+            @Override public void onRndK() {}
+            @Override public void onApiKo() {}
+            @Override public void onJoinOk(int rid) {
+                synchronized (BotSession.this) {
+                    if (client == ref[0] && !stopping && currentArea.isEmpty()) roomId = rid;
+                }
+            }
+            @Override public void onXt(String cmd, String rid, String[] args, String raw) {
+                synchronized (BotSession.this) {
+                    if (client == ref[0] && !stopping && sessionReady && validRoom(rid)) handleXt(cmd, args);
+                }
+            }
+            @Override public void onJson(JSONObject json) {
+                synchronized (BotSession.this) {
+                    if (client == ref[0] && !stopping) handleJson(json);
+                }
+            }
+            @Override public void onError(Exception e) {
+                synchronized (BotSession.this) {
+                    if (client == ref[0] && !stopping) log("[socket-err] " + e.getMessage());
+                }
+            }
+            @Override public void onClose(boolean byCaller) {
+                synchronized (BotSession.this) {
+                    if (client == ref[0]) clearRequests();
+                }
+            }
         });
         ref[0] = c;
-        this.client = c;
+        synchronized (this) {
+            if (stopping) { c.destroy(); return; }
+            this.client = c;
+            sessionReady = false;
+            bankLoaded = false;
+            bank = new JSONArray();
+            currentMap = "";
+            currentArea = "";
+            currentCell = "Enter";
+            roomId = 1;
+            confirmedInventoryQty.clear();
+            pendingDrops.clear();
+            questStrings.clear();
+            userDataLoaded = false;
+            activeTurnInQuestId = null;
+            logoutWarnings = 0;
+            inCombat = false;
+            playerDead = false;
+            lastTferAt = 0;
+            skillLastUsed.clear();
+            synchronized (roomMonsters) { roomMonsters.clear(); }
+        }
 
-        log("[net] connecting " + chosen.name + " (" + chosen.ip + ":" + chosen.port + ")...");
-        c.connect();
-        if (!loginLatch.await(15, TimeUnit.SECONDS)) throw new Exception("Timeout menunggu loginResponse");
-        if (loginErr.get() != null) throw new Exception(loginErr.get());
-        c.loggedIn = true;
-        log("[auth] loginResponse sukses (userId=" + userIdAqw + ")");
+        try {
+            log("[net] connecting " + chosen.name + " (" + chosen.ip + ":" + chosen.port + ")...");
+            c.connect();
+            userIdAqw = c.authenticate(auth.username, auth.token, auth.userId);
+            int joinedRoom = c.firstJoin();
+            synchronized (this) {
+                if (currentArea.isEmpty()) roomId = joinedRoom;
+            }
+            CompletableFuture<Void> initialInventory = beginInventoryRequest(c);
+            if (!waitForSnapshot(c, initialInventory, "inventory awal")) throw new java.io.IOException("Inventory awal belum diterima.");
+            if (stopping) return;
+            sessionReady = true;
+            c.sendXt("getQuests", roomId);
 
-        c.sendXt("firstJoin", 1);
-        sleepSafe(600);
-        if (stopping) return;
-        c.sendXt("retrieveInventory", roomId, userIdAqw);
-        c.sendXt("getQuests", roomId);
-        invLatch.await(8, TimeUnit.SECONDS);
-        moveLatch.await(4, TimeUnit.SECONDS);
-        if (stopping) return;
-
-        // Class equip & auto-enhance
-        String activeCls = selectedClass;
-        for (int i = 0; i < inventory.length(); i++) {
-            JSONObject it = inventory.optJSONObject(i);
-            if (it == null) continue;
-            boolean isCls = "Class".equals(it.optString("type")) || "ar".equalsIgnoreCase(it.optString("slot"));
-            if (!isCls) continue;
-            if (!selectedClass.isEmpty() && it.optString("name").equalsIgnoreCase(selectedClass)) {
-                if (!it.optBoolean("equipped")) {
-                    c.sendXt("equipItem", roomId, it.optString("item_id"));
-                    log("[class] equip " + it.optString("name"));
-                    sleepSafe(500);
+            // Class equip & auto-enhance
+            String activeCls = selectedClass;
+            for (int i = 0; i < inventory.length(); i++) {
+                JSONObject it = inventory.optJSONObject(i);
+                if (it == null) continue;
+                boolean isCls = "Class".equals(it.optString("type")) || "ar".equalsIgnoreCase(it.optString("slot"));
+                if (!isCls) continue;
+                if (!selectedClass.isEmpty() && it.optString("name").equalsIgnoreCase(selectedClass)) {
+                    if (!it.optBoolean("equipped")) {
+                        c.sendXt("equipItem", roomId, it.optString("item_id"));
+                        log("[class] equip " + it.optString("name"));
+                        sleepSafe(500);
+                    }
+                    activeCls = it.optString("name");
+                    break;
+                } else if (selectedClass.isEmpty() && it.optBoolean("equipped")) {
+                    activeCls = it.optString("name");
                 }
-                activeCls = it.optString("name");
-                break;
-            } else if (selectedClass.isEmpty() && it.optBoolean("equipped")) {
-                activeCls = it.optString("name");
+            }
+            classProfile = ClassProfiles.getClassProfile(activeCls);
+            log("[class] profile=" + classProfile.label + " | mode=" + combatMode);
+            if (autoEnhance && !stopping) runAutoEnhance(c);
+            if (autoBankAc && !stopping) autoBankAcItems();
+
+            executeCommands(c);
+        } finally {
+            c.destroy();
+            synchronized (this) {
+                if (client == c) {
+                    client = null;
+                    sessionReady = false;
+                    clearRequests();
+                }
             }
         }
-        classProfile = ClassProfiles.getClassProfile(activeCls);
-        log("[class] profile=" + classProfile.label + " | mode=" + combatMode);
-        if (autoEnhance && !stopping) runAutoEnhance(c);
-        if (autoBankAc && !stopping) autoBankAcItems();
-
-        executeCommands(c);
     }
 
-    private void handleXt(String cmd, String[] args, String raw, CountDownLatch loginLatch, AtomicReference<String> loginErr) {
-        if ("loginResponse".equals(cmd)) {
-            boolean ok = args.length > 0 && ("true".equals(args[0]) || "1".equals(args[0]));
-            if (ok) { if (args.length > 1 && !"-1".equals(args[1])) userIdAqw = args[1]; }
-            else loginErr.set("loginResponse ditolak server");
-            loginLatch.countDown();
+    private boolean validRoom(String rid) {
+        return "-1".equals(rid) || "0".equals(rid) || String.valueOf(roomId).equals(rid);
+    }
+
+    private void clearRequests() {
+        java.io.IOException closed = new java.io.IOException("Socket terputus.");
+        CompletableFuture<Void> inv = invRequest.getAndSet(null);
+        if (inv != null) inv.completeExceptionally(closed);
+        CompletableFuture<Void> bank = bankRequest.getAndSet(null);
+        if (bank != null) bank.completeExceptionally(closed);
+        CompletableFuture<JSONObject> shop = shopRequest.getAndSet(null);
+        if (shop != null) shop.completeExceptionally(closed);
+        CompletableFuture<JSONObject> buy = buyRequest.getAndSet(null);
+        if (buy != null) buy.completeExceptionally(closed);
+        CompletableFuture<Void> ud = userDataRequest.getAndSet(null);
+        if (ud != null) ud.completeExceptionally(closed);
+        CompletableFuture<Void> qm = questMetaRequest.getAndSet(null);
+        if (qm != null) qm.completeExceptionally(closed);
+        CompletableFuture<JSONObject> ti = turnInRequest.getAndSet(null);
+        if (ti != null) ti.completeExceptionally(closed);
+        resolvePurchaseDecision("", false);
+        CompletableFuture<Void> move = moveRequest;
+        moveRequest = null;
+        if (move != null) move.completeExceptionally(closed);
+    }
+
+    private void handleXt(String cmd, String[] args) {
+        if ("server".equals(cmd)) { log("[srv] " + joinArgs(args)); return; }
+        if ("warning".equals(cmd) || "notify".equals(cmd)) {
+            String msg = joinArgs(args);
+            log("[warn] " + msg);
+            if (activeTurnInQuestId != null && msg.toLowerCase(Locale.ROOT).matches(".*(quest|turn-?in|complete|requirement|one.?time|inventory full|failed).*")) {
+                CompletableFuture<JSONObject> ti = turnInRequest.getAndSet(null);
+                if (ti != null) {
+                    try {
+                        ti.complete(new JSONObject().put("ok", false).put("questId", activeTurnInQuestId).put("message", msg));
+                    } catch (Exception ignored) {}
+                }
+            }
             return;
         }
-        if ("server".equals(cmd)) { log("[srv] " + joinArgs(args)); return; }
-        if ("warning".equals(cmd) || "notify".equals(cmd)) { log("[warn] " + joinArgs(args)); return; }
         if ("logoutWarning".equals(cmd)) {
             logoutWarnings++;
             log("[warn] logoutWarning #" + logoutWarnings);
@@ -402,25 +632,17 @@ public final class BotSession {
         }
         if ("ccqr".equals(cmd)) {
             questsDone++;
-            lastProgressAt = System.currentTimeMillis();
+            lastProgressAt = SystemClock.elapsedRealtime();
+            String qid = args.length > 1 ? args[1] : (args.length > 0 ? args[0] : "");
             log("[quest] quest selesai (total=" + questsDone + ")");
+            CompletableFuture<JSONObject> ti = turnInRequest.getAndSet(null);
+            if (ti != null) {
+                try { ti.complete(new JSONObject().put("ok", true).put("questId", qid)); } catch (Exception ignored) {}
+            }
             return;
         }
-        if ("dropItem".equals(cmd) && args.length > 0 && !args[0].isEmpty()) {
-            String rawDrop = args[0];
-            ConditionEngine.DropDecision d = ConditionEngine.decideDropAction(rawDrop, dropMode, dropWhitelist, dropBlacklist, scriptNeededItems, stopItem);
-            if (!d.accept) {
-                dropsNo++;
-                log("[drop] tolak (" + d.reason + "): " + rawDrop);
-                return;
-            }
-            if (rawDrop.matches("\\d+")) {
-                dropMap.put(rawDrop, rawDrop);
-                if (client != null) client.sendXt("getDrop", roomId, rawDrop);
-            }
-            dropsOk++;
-            recordItemGain(rawDrop, 1, rawDrop);
-            log("[drop] ambil drop (" + d.reason + "): " + rawDrop);
+        if ("dropItem".equals(cmd) && args.length > 0 && args[0].matches("[1-9][0-9]*")) {
+            if ("all".equals(dropMode) && ConditionEngine.parseDropList(dropBlacklist).isEmpty()) requestDrop(args[0], null);
             return;
         }
         if ("addGoldExp".equals(cmd) && args.length >= 2) {
@@ -435,21 +657,100 @@ public final class BotSession {
     }
 
     private void handleJson(JSONObject json) {
-        JSONObject b = json.optJSONObject("b");
-        JSONObject obj = b != null ? b.optJSONObject("o") : json;
+        JSONObject obj = SmartFoxClient.payload(json);
         if (obj == null) return;
         String cmd = obj.optString("cmd", "");
+        boolean inventorySnapshot = AqwApi.isInventorySnapshot(obj, userIdAqw);
+        JSONArray bankSnapshot = AqwApi.bankItems(obj);
+        boolean userData = "initUserData".equals(cmd) || "retrieveUserData".equals(cmd);
+        JSONObject envelope = json.optJSONObject("b");
+        if (!inventorySnapshot && bankSnapshot == null && !userData && envelope != null && envelope.has("r")
+                && !"moveToArea".equals(cmd) && !validRoom(envelope.optString("r"))) return;
+        if (userData) {
+            JSONObject data = obj.optJSONObject("data");
+            if (data == null) data = obj;
+            boolean own = AqwApi.isOwnUserData(data, username, userIdAqw) || AqwApi.isOwnUserData(obj, username, userIdAqw)
+                || (!data.has("strUsername") && !data.has("UserID") && !data.has("userId"));
+            if (own) {
+                boolean hasQ = false;
+                for (Iterator<String> keys = data.keys(); keys.hasNext();) {
+                    String k = keys.next();
+                    if (k.matches("strQuests\\d*") && data.opt(k) instanceof String) {
+                        questStrings.put(k, data.optString(k));
+                        hasQ = true;
+                    }
+                }
+                if (hasQ) userDataLoaded = true;
+                applyLevelExp(data);
+                boolean balChanged = updateBalances(data);
+                if (balChanged && sessionReady) persistCharacter();
+                CompletableFuture<Void> ud = userDataRequest.getAndSet(null);
+                if (ud != null) ud.complete(null);
+            }
+            return;
+        }
+        if ("updateQuest".equals(cmd)) {
+            int slot = obj.optInt("iIndex", -1);
+            int val = obj.optInt("iValue", -1);
+            if (slot >= 0 && val >= 0) {
+                ConditionEngine.updateQuestSlotValue(questStrings, slot, val);
+                userDataLoaded = true;
+                log("[quest] progres update slot=" + slot + " nilai=" + val);
+            }
+            return;
+        }
+        if ("levelUp".equals(cmd) || "balance".equals(cmd)) {
+            applyLevelExp(obj);
+            return;
+        }
+        if ("getQuests".equals(cmd) && obj.opt("quests") != null) {
+            Object qp = obj.opt("quests");
+            if (qp instanceof JSONArray) {
+                JSONArray qa = (JSONArray) qp;
+                for (int i = 0; i < qa.length(); i++) saveQuestMeta(qa.optJSONObject(i), "");
+            } else if (qp instanceof JSONObject) {
+                JSONObject qm = (JSONObject) qp;
+                for (Iterator<String> keys = qm.keys(); keys.hasNext();) {
+                    String k = keys.next();
+                    saveQuestMeta(qm.optJSONObject(k), k);
+                }
+            }
+            CompletableFuture<Void> qr = questMetaRequest.getAndSet(null);
+            if (qr != null) qr.complete(null);
+            return;
+        }
+        if ("buyItem".equals(cmd)) {
+            CompletableFuture<JSONObject> br = buyRequest.getAndSet(null);
+            if (br != null) br.complete(obj);
+            return;
+        }
 
-        if ("loadInventoryBig".equals(cmd) || obj.optJSONArray("items") != null && !"dropItem".equals(cmd) && !"loadBank".equals(cmd)) {
-            JSONArray rawItems = obj.optJSONArray("items");
-            if (rawItems == null) rawItems = new JSONArray();
+        if (inventorySnapshot) {
+            CompletableFuture<Void> awaiting = invRequest.get();
+            if (awaiting == null || !client.frameAfter(inventoryAfterBatch)) return;
+            JSONArray rawItems = AqwApi.itemArray(obj, "items");
+            boolean hadClass = ConditionEngine.hasClass(inventory, bank, targetClassUnlock);
             JSONArray normInv = new JSONArray();
-            for (int i = 0; i < rawItems.length(); i++) normInv.put(normalizeItem(rawItems.optJSONObject(i), i));
+            for (int i = 0; i < rawItems.length(); i++) {
+                JSONObject raw = rawItems.optJSONObject(i);
+                if (raw != null && raw.optInt("bTemp", raw.optInt("bTempItem", 0)) == 0) normInv.put(normalizeItem(raw, i));
+            }
+            confirmedInventoryQty.clear();
+            JSONArray temp = obj.optJSONArray("tempItems");
+            JSONObject tempById = obj.optJSONObject("tempItems");
+            if (temp != null || tempById != null || !sessionReady) tempInventory.clear();
+            if (tempById != null) {
+                for (Iterator<String> keys = tempById.keys(); keys.hasNext();) applyTempSnapshot(tempById.optJSONObject(keys.next()));
+            }
+            if (temp != null) for (int i = 0; i < temp.length(); i++) applyTempSnapshot(temp.optJSONObject(i));
+            for (int i = 0; i < rawItems.length(); i++) {
+                JSONObject raw = rawItems.optJSONObject(i);
+                if (raw != null && raw.optInt("bTemp", raw.optInt("bTempItem", 0)) != 0) applyTempSnapshot(raw);
+            }
             synchronized (this) {
                 inventory = normInv;
-                if (obj.has("iGold")) gold = obj.optLong("iGold", gold);
-                if (obj.has("iCoins")) acs = obj.optLong("iCoins", acs);
-                if (obj.has("iLvl")) playerLevel = obj.optInt("iLvl", playerLevel);
+                updateBalances(obj);
+                applyLevelExp(obj);
                 if (obj.has("iBagSlots")) bagSlots = Math.max(10, obj.optInt("iBagSlots", bagSlots));
                 if (obj.has("iBankSlots")) bankSlots = Math.max(10, obj.optInt("iBankSlots", bankSlots));
                 JSONArray rawFac = obj.optJSONArray("factions");
@@ -459,40 +760,55 @@ public final class BotSession {
                     reputation = normFac;
                 }
             }
-            lastProgressAt = System.currentTimeMillis();
             persistCharacter();
             checkWarnings();
             log("[inv] loaded " + inventory.length() + "/" + bagSlots + " items, " + reputation.length() + " factions");
             if (!targetFaction.isEmpty()) {
                 int rank = ConditionEngine.getFactionRank(reputation, targetFaction);
                 if (rank >= 10) {
-                    Notifier.notifyEvent(db, userId, "rank10", "Rank 10 Tercapai: " + targetFaction, username + " sudah Rank 10 " + targetFaction + "!", botLabel, botId);
+                    Notifier.enqueueEvent(db, userId, "rank10", "Rank 10 Tercapai: " + targetFaction, username + " sudah Rank 10 " + targetFaction + "!", botLabel, botId);
                     stop(targetFaction + " sudah mencapai Rank 10!");
                 }
             }
-            if (invLatch != null) invLatch.countDown();
+            invRequest.compareAndSet(awaiting, null);
+            awaiting.complete(null);
+            if (sessionReady && !hadClass) checkClassUnlock(inventory);
+            checkStopItem();
             return;
         }
-        if ("loadBank".equals(cmd) || obj.optJSONArray("bankItems") != null) {
-            JSONArray raw = obj.optJSONArray("items");
-            if (raw == null) raw = obj.optJSONArray("bankItems");
-            if (raw == null) raw = new JSONArray();
+        if (bankSnapshot != null) {
+            CompletableFuture<Void> awaiting = bankRequest.get();
+            if (awaiting == null || !client.frameAfter(bankAfterBatch)) return;
             JSONArray norm = new JSONArray();
-            for (int i = 0; i < raw.length(); i++) norm.put(normalizeItem(raw.optJSONObject(i), i));
-            synchronized (this) { bank = norm; }
+            for (int i = 0; i < bankSnapshot.length(); i++) {
+                JSONObject item = bankSnapshot.optJSONObject(i);
+                if (item != null) norm.put(normalizeItem(item, i));
+            }
+            bank = norm;
+            bankLoaded = true;
             persistCharacter();
             log("[bank] loaded " + bank.length() + " item dari Bank");
-            if (bankLatch != null) bankLatch.countDown();
+            bankRequest.compareAndSet(awaiting, null);
+            awaiting.complete(null);
             return;
         }
         if ("loadShop".equals(cmd) && obj.optJSONObject("shopinfo") != null) {
-            shopRef.set(obj.optJSONObject("shopinfo"));
-            if (shopLatch != null) shopLatch.countDown();
+            JSONObject info = obj.optJSONObject("shopinfo");
+            CompletableFuture<JSONObject> awaiting = shopRequest.get();
+            if (awaiting != null && client.frameAfter(shopAfterBatch) && info.optInt("ShopID", 0) == requestedShop && info.optJSONArray("items") != null) awaiting.complete(info);
             return;
         }
         if ("moveToArea".equals(cmd)) {
-            if (obj.has("areaId")) roomId = obj.optInt("areaId", roomId);
-            currentMap = obj.optString("areaName", "").toLowerCase(Locale.ROOT).split("-")[0];
+            String area = ConditionEngine.itemKey(obj.optString("areaName"));
+            int areaId = obj.optInt("areaId", 0);
+            CompletableFuture<Void> awaiting = moveRequest;
+            if (areaId <= 0 || area.isEmpty()) return;
+            if (awaiting != null && (!client.frameAfter(moveAfterBatch) || !matchesArea(area, requestedMap))) return;
+            if (awaiting == null && !currentArea.isEmpty() && !area.equals(currentArea)) return;
+            if (!area.equals(currentArea)) pendingDrops.clear();
+            roomId = areaId;
+            currentArea = area;
+            currentMap = baseMap(area);
             currentCell = "Enter";
             inCombat = false;
             Map<String, String> defs = new HashMap<>();
@@ -531,73 +847,99 @@ public final class BotSession {
                 }
             }
             log("[map] masuk " + obj.optString("areaName", currentMap) + " (roomId=" + roomId + ", mobs=" + roomMonsters.size() + ")");
-            if (moveLatch != null) moveLatch.countDown();
+            if (awaiting != null) {
+                lastProgressAt = SystemClock.elapsedRealtime();
+                awaiting.complete(null);
+            }
             return;
         }
+        if (!sessionReady) return;
         if ("dropItem".equals(cmd) && obj.optJSONObject("items") != null) {
             JSONObject items = obj.optJSONObject("items");
             Iterator<String> it = items.keys();
             while (it.hasNext()) {
-                String id = it.next();
-                JSONObject o = items.optJSONObject(id);
-                if (o == null) continue;
-                String nm = o.optString("sName", id);
-                int qty = o.optInt("iQty", 1);
-                boolean isAc = o.optInt("bCoins", 0) != 0;
-                ConditionEngine.DropDecision d = ConditionEngine.decideDropAction(nm, dropMode, dropWhitelist, dropBlacklist, scriptNeededItems, stopItem);
-                if (!d.accept) {
+                String key = it.next();
+                JSONObject offer = items.optJSONObject(key);
+                if (offer == null) continue;
+                String id = offer.optString("ItemID", key);
+                if (!id.matches("[1-9][0-9]*")) continue;
+                String name = offer.optString("sName");
+                ConditionEngine.DropDecision decision = ConditionEngine.decideDropAction(name, dropMode, dropWhitelist, dropBlacklist, scriptNeededItems, stopItem);
+                if (!decision.accept) {
                     dropsNo++;
-                    log("[drop] tolak (" + d.reason + "): " + nm);
-                    continue;
-                }
-                dropMap.put(nm.toLowerCase(Locale.ROOT), id);
-                if (client != null) client.sendXt("getDrop", roomId, id);
-                dropsOk++;
-                recordItemGain(nm, qty, id);
-                lastProgressAt = System.currentTimeMillis();
-                log("[drop] auto-pickup (" + d.reason + "): " + nm + " ×" + qty);
-                if (isAc || o.optInt("iRty", 0) >= 30 || (!stopItem.isEmpty() && nm.toLowerCase(Locale.ROOT).contains(stopItem.toLowerCase(Locale.ROOT)))) {
-                    Notifier.notifyEvent(db, userId, "rare_drop", "Drop Didapat: " + nm, username + " mendapatkan " + nm + " ×" + qty, botLabel, botId);
+                    log("[drop] tolak (" + decision.reason + "): " + name);
+                } else {
+                    requestDrop(id, offer);
                 }
             }
             return;
         }
-        if ("addItems".equals(cmd) && obj.optJSONObject("items") != null) {
+        if (("addItems".equals(cmd) || "removeItems".equals(cmd)) && obj.optJSONObject("items") != null) {
+            boolean adding = "addItems".equals(cmd);
             JSONObject items = obj.optJSONObject("items");
-            Iterator<String> it = items.keys();
-            while (it.hasNext()) {
-                String id = it.next();
-                JSONObject o = items.optJSONObject(id);
-                if (o == null) continue;
-                String nm = o.optString("sName", "");
-                int qty = o.optInt("iQtyNow", o.optInt("iQty", 1));
-                boolean isTemp = o.optInt("bTemp", 0) != 0;
-                if (!nm.isEmpty()) {
-                    if (isTemp) tempInventory.put(nm.toLowerCase(Locale.ROOT), qty);
-                    else sessionItems.put(nm.toLowerCase(Locale.ROOT), qty);
-                    lastProgressAt = System.currentTimeMillis();
-                    if (!targetClassUnlock.isEmpty() && !targetClassUnlock.toLowerCase(Locale.ROOT).startsWith("all")) {
-                        for (String a : targetClassUnlock.toLowerCase(Locale.ROOT).split("/")) {
-                            if (!a.trim().isEmpty() && nm.toLowerCase(Locale.ROOT).contains(a.trim())) {
-                                Notifier.notifyEvent(db, userId, "class_unlocked", "Class Unlock: " + nm, "Selamat! " + username + " berhasil dapat " + nm, botLabel, botId);
-                                stop("Class " + nm + " berhasil didapatkan!");
-                                return;
-                            }
-                        }
-                    }
+            for (Iterator<String> keys = items.keys(); keys.hasNext();) {
+                String key = keys.next();
+                JSONObject update = items.optJSONObject(key);
+                if (update == null) continue;
+                String id = update.optString("ItemID", key);
+                PendingDrop pending = adding ? pendingDrops.get(id) : null;
+                String offeredName = pending == null || pending.offer == null ? "" : pending.offer.optString("sName");
+                String name = update.optString("sName", offeredName);
+                String itemKey = ConditionEngine.itemKey(name);
+                if (itemKey.isEmpty()) continue;
+                boolean temp = update.optInt("bTemp", update.optInt("bTempItem", pending != null && pending.offer != null ? pending.offer.optInt("bTemp", pending.offer.optInt("bTempItem", 0)) : 0)) != 0;
+                long previous = temp ? ConditionEngine.getTempQty(tempInventory, name)
+                    : ConditionEngine.getScopedQty(inventory, bank, tempInventory, confirmedInventoryQty, name, "inv");
+                int qty = Math.max(0, update.optInt("iQty", 0));
+                int absolute = update.optInt("iQtyNow", -1);
+                int next = absolute >= 0 ? absolute : (int) Math.min(Integer.MAX_VALUE, Math.max(0, previous + (adding ? qty : -qty)));
+                if (temp) {
+                    if (next > 0) tempInventory.put(itemKey, next);
+                    else tempInventory.remove(itemKey);
+                } else {
+                    confirmedInventoryQty.put(itemKey, next);
+                }
+                if (next != previous) lastProgressAt = SystemClock.elapsedRealtime();
+                if (pending == null || !client.frameAfter(pending.afterBatch) || (!offeredName.isEmpty() && !itemKey.equals(ConditionEngine.itemKey(offeredName)))) continue;
+                if (!pendingDrops.remove(id, pending) || SystemClock.elapsedRealtime() - pending.requestedAt > 15000) continue;
+                int gained = qty > 0 ? qty : (int) Math.max(0, next - previous);
+                if (gained <= 0) continue;
+                dropsOk++;
+                recordItemGain(name, gained, id);
+                log("[drop] diterima: " + name + " ×" + gained);
+                if (pending.offer != null && (pending.offer.optInt("bCoins", 0) != 0 || pending.offer.optInt("iRty", 0) >= 30)) {
+                    Notifier.enqueueEvent(db, userId, "rare_drop", "Drop Didapat: " + name, username + " mendapatkan " + name + " ×" + gained, botLabel, botId);
                 }
             }
+            persistCharacter();
+            if (adding) checkStopItem();
+            if (!stopping) beginInventoryRequest(client);
             return;
         }
         if ("ccqr".equals(cmd)) {
+            String qid = obj.optString("QuestID", "");
+            boolean ok = !obj.has("bSuccess") || (obj.optInt("bSuccess", 1) != 0 && obj.optBoolean("bSuccess", true));
+            String msg = obj.optString("msg", obj.optString("sMsg", ""));
+            if (!ok) {
+                log("[quest] turn-in gagal #" + (qid.isEmpty() ? "?" : qid) + ": " + (msg.isEmpty() ? "ditolak server" : msg));
+                CompletableFuture<JSONObject> ti = turnInRequest.getAndSet(null);
+                if (ti != null) {
+                    try { ti.complete(new JSONObject().put("ok", false).put("questId", qid).put("message", msg.isEmpty() ? "Turn-in ditolak server." : msg)); } catch (Exception ignored) {}
+                }
+                return;
+            }
             questsDone++;
-            lastProgressAt = System.currentTimeMillis();
+            lastProgressAt = SystemClock.elapsedRealtime();
             long g = obj.optLong("iGold", 0), e = obj.optLong("iExp", 0), r = obj.optLong("iRep", 0);
             String fac = obj.optString("sFactionName", targetFaction);
             if (g > 0) sessionGold += g;
             if (e > 0) sessionExp += e;
             if (r > 0 && !fac.isEmpty()) recordRepGain(fac, r);
-            log("[quest] turn-in sukses! #" + obj.optString("QuestID", "?") + " (+" + r + " rep, +" + g + " gold)");
+            log("[quest] turn-in sukses! #" + (qid.isEmpty() ? "?" : qid) + " (+" + r + " rep, +" + g + " gold)");
+            CompletableFuture<JSONObject> ti = turnInRequest.getAndSet(null);
+            if (ti != null) {
+                try { ti.complete(new JSONObject().put("ok", true).put("questId", qid)); } catch (Exception ignored) {}
+            }
             return;
         }
         if ("ct".equals(cmd)) {
@@ -620,7 +962,7 @@ public final class BotSession {
                             }
                             if (prev != 0 && (m.state == 0 || m.hp <= 0)) {
                                 m.state = 0; m.hp = 0; kills++;
-                                lastProgressAt = System.currentTimeMillis();
+                                lastProgressAt = SystemClock.elapsedRealtime();
                                 log("[kill] " + m.name + " mati! (total kill=" + kills + ")");
                             }
                         }
@@ -645,94 +987,156 @@ public final class BotSession {
         }
     }
 
+    private void requestDrop(String id, JSONObject offer) {
+        PendingDrop previous = pendingDrops.get(id);
+        if (previous != null && SystemClock.elapsedRealtime() - previous.requestedAt <= 15000) {
+            if (previous.offer == null && offer != null) pendingDrops.put(id, new PendingDrop(offer, previous.requestedAt, previous.afterBatch));
+            return;
+        }
+        pendingDrops.entrySet().removeIf(entry -> SystemClock.elapsedRealtime() - entry.getValue().requestedAt > 15000);
+        SmartFoxClient active = client;
+        if (active == null || pendingDrops.size() >= 1024) return;
+        long afterBatch = active.receivedBatch();
+        if (active.sendXtChecked("getDrop", roomId, id)) pendingDrops.put(id, new PendingDrop(offer, SystemClock.elapsedRealtime(), afterBatch));
+    }
+
+    private void applyTempSnapshot(JSONObject item) {
+        if (item == null) return;
+        String name = ConditionEngine.itemKey(item.optString("sName", item.optString("name")));
+        if (name.isEmpty()) return;
+        int qty = item.optInt("iQtyNow", item.optInt("iQty", item.optInt("quantity", 0)));
+        if (qty > 0) tempInventory.put(name, qty);
+        else tempInventory.remove(name);
+    }
+
+    private void checkStopItem() {
+        if (stopping || stopItem.isEmpty()) return;
+        long qty = itemQty(stopItem, "available");
+        if (qty >= stopQty) stop("Target item tercapai: " + stopItem + " (" + qty + "x)");
+    }
+
+    private void checkClassUnlock(JSONArray items) {
+        if (stopping || targetClassUnlock.isEmpty() || targetClassUnlock.toLowerCase(Locale.ROOT).startsWith("all")) return;
+        if (!ConditionEngine.hasClass(items, null, targetClassUnlock)) return;
+        Notifier.enqueueEvent(db, userId, "class_unlocked", "Class Unlock: " + targetClassUnlock,
+            "Selamat! " + username + " sudah memiliki " + targetClassUnlock, botLabel, botId);
+        stop("Class " + targetClassUnlock + " berhasil didapatkan!");
+    }
+
     private void executeCommands(SmartFoxClient c) throws Exception {
         int len = Math.max(1, commands.length());
         int idx = 0;
+        Set<Integer> controlSteps = new HashSet<>();
         while (!stopping && c.isConnected()) {
-            // Watchdog check
-            long idleSec = (System.currentTimeMillis() - lastProgressAt) / 1000L;
-            if (idleSec >= watchdogTimeoutSec || logoutWarnings >= 3) {
-                String why = logoutWarnings >= 3 ? "logoutWarning berulang" : ("stuck " + idleSec + "s");
-                logoutWarnings = 0;
-                lastProgressAt = System.currentTimeMillis();
-                stuckRestarts++;
-                if (autoServerHop) {
-                    triedServers.add(activeServerName.toLowerCase(Locale.ROOT));
-                    serverHops++;
-                    Notifier.notifyEvent(db, userId, "watchdog_hop", "Watchdog Auto Server-Hop", botLabel + ": " + why + " di " + activeServerName, botLabel, botId);
-                }
-                log("[watchdog] " + why + " — memaksa reconnect...");
-                c.destroy();
-                throw new Exception("Watchdog: " + why);
+            checkWatchdog(c);
+            if (idx >= len) {
+                if (!loopScript) return;
+                idx = 0;
+                restarts++;
             }
-
             JSONObject cmd = commands.length() > 0 ? commands.optJSONObject(idx) : new JSONObject().put("type", "delay").put("ms", 2000).put("label", "Idle");
-            if (cmd == null) { idx++; continue; }
+            if (cmd == null) throw new java.io.IOException("Command tidak valid pada posisi " + (idx + 1));
             String type = cmd.optString("type", "");
+            boolean controlOnly = GbotParser.isCondition(type) || "require".equals(type)
+                || "goto".equals(type) || "label".equals(type) || "custom".equals(type);
+            if (!controlOnly) controlSteps.clear();
+            else if (!controlSteps.add(idx)) {
+                throw new ScriptControlError("Script terjebak dalam siklus kondisi atau goto. Tambahkan aksi atau delay.");
+            }
             updateSummary(idx + 1, cmd.optString("label", type), "running");
 
             if ("require".equals(type)) {
                 idx++;
-            } else if ("if_item".equals(type) || "if_bank".equals(type) || "if_rep".equals(type) || "if_gold".equals(type) || "if_class".equals(type) || "if_map".equals(type)) {
-                ConditionEngine.EvalResult ev = ConditionEngine.evaluate(cmd, inventory, bank, tempInventory, sessionItems, reputation, gold, currentMap);
+            } else if (GbotParser.isCondition(type)) {
+                if (("if_bank".equals(type) || "bank".equals(cmd.optString("scope"))) && !bankLoaded) requireBankSnapshot(c);
+                if ("if_quest".equals(type)) {
+                    String qid = cmd.optString("quest_id", "");
+                    if (!qid.isEmpty() && !cmd.has("slot") && !questMeta.containsKey(qid)) {
+                        CompletableFuture<Void> qm = new CompletableFuture<>();
+                        questMetaRequest.set(qm);
+                        if (c.sendXtChecked("getQuests", roomId, qid)) {
+                            try { SmartFoxClient.await(qm, 3, "quest " + qid); } catch (Exception ignored) {}
+                        }
+                        questMetaRequest.compareAndSet(qm, null);
+                        if (stopping || !c.isConnected()) break;
+                    }
+                    if (!userDataLoaded && !userIdAqw.isEmpty()) {
+                        CompletableFuture<Void> ud = new CompletableFuture<>();
+                        userDataRequest.set(ud);
+                        if (c.sendXtChecked("retrieveUserData", roomId, userIdAqw)) {
+                            try { SmartFoxClient.await(ud, 3, "userData"); } catch (Exception ignored) {}
+                        }
+                        userDataRequest.compareAndSet(ud, null);
+                        if (stopping || !c.isConnected()) break;
+                    }
+                }
+                ConditionEngine.EvalResult ev;
+                synchronized (this) {
+                    ev = ConditionEngine.evaluate(cmd, inventory, bank, tempInventory, confirmedInventoryQty, reputation, gold, currentArea, playerLevel, questStrings, questMeta);
+                }
+                if (ev.unknown) {
+                    log("[halt] " + ev.reason);
+                    throw new ScriptControlError(ev.reason);
+                }
                 if (ev.matched) {
                     skippedSteps++;
-                    String g = cmd.optString("goto", "");
-                    if (!g.isEmpty() && labelIndex.containsKey(g)) {
-                        log("[cond] TRUE (" + ev.label + ") → goto [" + g + "]");
-                        idx = labelIndex.get(g);
-                        continue;
+                    String target = cmd.optString("goto", "");
+                    if (!target.isEmpty()) {
+                        log("[cond] TRUE (" + ev.label + ") → goto [" + target + "]");
+                        idx = labelIndex.get(target);
+                    } else {
+                        int skip = cmd.optInt("skip", 1);
+                        log("[cond] TRUE (" + ev.label + ") → skip " + skip + " step");
+                        idx = (int) Math.min(len, (long) idx + skip + 1L);
                     }
-                    int skip = Math.max(1, cmd.optInt("skip", 1));
-                    log("[cond] TRUE (" + ev.label + ") → skip " + skip + " step");
-                    idx += skip + 1;
-                    continue;
+                } else {
+                    log("[cond] FALSE (" + ev.label + ") → lanjut");
+                    idx++;
                 }
-                log("[cond] FALSE (" + ev.label + ") → lanjut");
-                idx++;
             } else if ("bank_load".equals(type)) {
-                bankLatch = new CountDownLatch(1);
-                requestBankLoad();
-                bankLatch.await(4, TimeUnit.SECONDS);
+                requireBankSnapshot(c);
                 idx++;
-            } else if ("bank_in".equals(type)) {
-                String nm = cmd.optString("item", "").toLowerCase(Locale.ROOT);
-                for (int i = 0; i < inventory.length(); i++) {
-                    JSONObject it = inventory.optJSONObject(i);
-                    if (it != null && it.optString("name", "").toLowerCase(Locale.ROOT).contains(nm)) {
-                        moveToBank(it.optString("item_id"), it.optString("char_item_id"));
+            } else if ("bank_in".equals(type) || "bank_out".equals(type)) {
+                boolean deposit = "bank_in".equals(type);
+                if (!deposit && !bankLoaded) requireBankSnapshot(c);
+                String itemName = ConditionEngine.itemKey(cmd.optString("item"));
+                JSONArray from = deposit ? inventory : bank;
+                for (int i = 0; i < from.length(); i++) {
+                    JSONObject it = from.optJSONObject(i);
+                    if (it != null && ConditionEngine.itemKey(it.optString("name")).equals(itemName)) {
+                        if (!moveBankItem(it.optString("item_id"), it.optString("char_item_id"), deposit)) {
+                            log("[bank] transfer belum terkonfirmasi: " + it.optString("name"));
+                            if (!c.isConnected()) throw new java.io.IOException("Snapshot transfer Bank tidak diterima.");
+                        }
                         break;
                     }
                 }
-                sleepSafe(450);
-                idx++;
-            } else if ("bank_out".equals(type)) {
-                String nm = cmd.optString("item", "").toLowerCase(Locale.ROOT);
-                for (int i = 0; i < bank.length(); i++) {
-                    JSONObject it = bank.optJSONObject(i);
-                    if (it != null && it.optString("name", "").toLowerCase(Locale.ROOT).contains(nm)) {
-                        moveToInv(it.optString("item_id"), it.optString("char_item_id"));
-                        break;
-                    }
-                }
-                sleepSafe(450);
                 idx++;
             } else if ("join".equals(type)) {
                 String cleanMap = normalizeMap(cmd.optString("map", "battleon-99999"));
-                String base = cleanMap.split("-")[0];
-                if (!base.equalsIgnoreCase(currentMap)) {
+                if (!matchesArea(currentArea, cleanMap)) {
                     if (inCombat || !"Enter".equals(currentCell)) {
                         c.sendXt("moveToCell", roomId, "Enter", "Spawn");
                         currentCell = "Enter"; inCombat = false; sleepSafe(650);
                     }
-                    long since = System.currentTimeMillis() - lastTferAt;
+                    long since = SystemClock.elapsedRealtime() - lastTferAt;
                     if (since < 2600) sleepSafe(2600 - since);
-                    lastTferAt = System.currentTimeMillis();
-                    moveLatch = new CountDownLatch(1);
-                    c.sendXt("cmd", roomId, "tfer", username, cleanMap);
-                    moveLatch.await(7, TimeUnit.SECONDS);
-                    sleepSafe(650);
-                    lastProgressAt = System.currentTimeMillis();
+                    lastTferAt = SystemClock.elapsedRealtime();
+                    CompletableFuture<Void> awaiting = new CompletableFuture<>();
+                    requestedMap = cleanMap;
+                    moveAfterBatch = c.receivedBatch();
+                    moveRequest = awaiting;
+                    try {
+                        if (!c.sendXtChecked("cmd", roomId, "tfer", username, cleanMap)) throw new java.io.IOException("Gagal mengirim permintaan pindah map.");
+                        SmartFoxClient.await(awaiting, 7, "map " + cleanMap);
+                    } finally {
+                        moveRequest = null;
+                    }
+                }
+                String cell = cmd.optString("cell", "Enter");
+                if (!cell.equals(currentCell) && c.sendXtChecked("moveToCell", roomId, cell, cmd.optString("pad", "Spawn"))) {
+                    currentCell = cell;
+                    sleepSafe(350);
                 }
                 idx++;
             } else if ("move".equals(type)) {
@@ -746,22 +1150,58 @@ public final class BotSession {
                 c.sendXt("acceptQuest", roomId, cmd.optString("quest_id", "0"));
                 sleepSafe(550); idx++;
             } else if ("quest_complete".equals(type)) {
-                c.sendXt("tryQuestComplete", roomId, cmd.optString("quest_id", "0"), -1, "false");
-                sleepSafe(700); idx++;
+                String qid = cmd.optString("quest_id", "0");
+                activeTurnInQuestId = qid;
+                CompletableFuture<JSONObject> ti = new CompletableFuture<>();
+                turnInRequest.set(ti);
+                JSONObject res = null;
+                try {
+                    if (!c.sendXtChecked("tryQuestComplete", roomId, qid, -1, "false")) {
+                        throw new java.io.IOException("Gagal mengirim turn-in Quest #" + qid);
+                    }
+                    res = SmartFoxClient.await(ti, 6, "turn-in quest #" + qid);
+                } catch (java.io.IOException ioe) {
+                    if (stopping || !c.isConnected()) throw ioe;
+                    throw new ScriptControlError("Konfirmasi turn-in Quest #" + qid + " tidak diterima server (timeout).");
+                } finally {
+                    turnInRequest.compareAndSet(ti, null);
+                    activeTurnInQuestId = null;
+                }
+                if (stopping || !c.isConnected()) break;
+                if (res == null || !res.optBoolean("ok", false)) {
+                    String msg = res == null ? "" : res.optString("message", "");
+                    throw new ScriptControlError("Turn-in Quest #" + qid + " gagal: " + (msg.isEmpty() ? "ditolak server" : msg));
+                }
+                idx++;
+            } else if ("get_map_item".equals(type)) {
+                c.sendXt("getMapItem", roomId, cmd.optString("map_item_id", "0"));
+                log("[map] ambil map item #" + cmd.optString("map_item_id"));
+                sleepSafe(500);
+                idx++;
+            } else if ("buy_item".equals(type)) {
+                executeBuyItem(c, cmd);
+                idx++;
             } else if ("kill".equals(type)) {
                 fightUntilKill(c, cmd.optString("target", "*"), 40000);
                 idx++;
             } else if ("kill_for".equals(type)) {
                 String item = cmd.optString("item", "");
                 int qty = Math.max(1, cmd.optInt("qty", 1));
-                long have = ConditionEngine.getTotalQty(inventory, bank, tempInventory, sessionItems, item);
-                if (!item.isEmpty() && have >= qty) {
+                String scope = cmd.optString("scope", "available");
+                if (("bank".equalsIgnoreCase(scope) || "total".equalsIgnoreCase(scope)) && !bankLoaded) requireBankSnapshot(c);
+                long have = itemQty(item, scope);
+                if (have >= qty) {
                     skippedSteps++;
                     log("[farm] skip! " + item + " sudah cukup (" + have + "/" + qty + ")");
                 } else {
-                    for (int r = 0; r < 25 && !stopping && c.isConnected(); r++) {
-                        if (ConditionEngine.getTotalQty(inventory, bank, tempInventory, sessionItems, item) >= qty) break;
+                    for (int round = 0; round < 25 && !stopping && c.isConnected(); round++) {
+                        checkWatchdog(c);
+                        if (itemQty(item, scope) >= qty) break;
                         fightUntilKill(c, cmd.optString("target", "*"), 35000);
+                        sleepSafe(250);
+                    }
+                    if (!stopping && c.isConnected() && itemQty(item, scope) < qty) {
+                        throw new ScriptControlError("Target " + item + " belum cukup (" + itemQty(item, scope) + "/" + qty + ").");
                     }
                 }
                 idx++;
@@ -776,27 +1216,194 @@ public final class BotSession {
                 }
                 sleepSafe(950); idx++;
             } else if ("get_drop".equals(type)) {
-                String key = cmd.optString("item", "").toLowerCase(Locale.ROOT);
-                String id = key.matches("\\d+") ? key : dropMap.get(key);
-                if (id != null) c.sendXt("getDrop", roomId, id);
+                // Known drops are requested on their server offer. Explicit IDs may
+                // request unnamed drops only when the configured rules allow them.
+                String key = cmd.optString("item_id", cmd.optString("item"));
+                if (key.matches("[1-9][0-9]*") && "all".equals(dropMode) && ConditionEngine.parseDropList(dropBlacklist).isEmpty()) {
+                    synchronized (this) { if (!stopping) requestDrop(key, null); }
+                }
                 sleepSafe(350); idx++;
             } else if ("delay".equals(type)) {
-                sleepSafe(Math.min(10000, cmd.optInt("ms", 500)));
+                sleepSafe(Math.max(0, Math.min(10000, cmd.optInt("ms", 500))));
                 idx++;
             } else if ("goto".equals(type) && labelIndex.containsKey(cmd.optString("target"))) {
                 idx = labelIndex.get(cmd.optString("target"));
                 restarts++;
-                continue;
             } else {
                 idx++;
             }
 
-            if (stopping) break;
-            if (!c.isConnected()) throw new Exception("Socket terputus.");
-            if (idx >= len) {
-                if (!loopScript) break;
-                idx = 0; restarts++;
+            sleepSafe(35);
+        }
+        if (!stopping && !c.isConnected()) throw new java.io.IOException("Socket terputus.");
+    }
+
+    private long itemQty(String item, String scope) {
+        synchronized (this) {
+            return ConditionEngine.getScopedQty(inventory, bank, tempInventory, confirmedInventoryQty, item, scope);
+        }
+    }
+
+    private void checkWatchdog(SmartFoxClient c) throws Exception {
+        if (pendingPurchase != null) {
+            lastProgressAt = SystemClock.elapsedRealtime();
+            return;
+        }
+        long idleSec = (SystemClock.elapsedRealtime() - lastProgressAt) / 1000L;
+        if (idleSec >= watchdogTimeoutSec || logoutWarnings >= 3) {
+            String why = logoutWarnings >= 3 ? "logoutWarning berulang" : ("stuck " + idleSec + "s");
+            logoutWarnings = 0;
+            lastProgressAt = SystemClock.elapsedRealtime();
+            stuckRestarts++;
+            if (autoServerHop) {
+                triedServers.add(activeServerName.toLowerCase(Locale.ROOT));
+                serverHops++;
+                Notifier.enqueueEvent(db, userId, "watchdog_hop", "Watchdog Auto Server-Hop", botLabel + ": " + why + " di " + activeServerName, botLabel, botId);
             }
+            log("[watchdog] " + why + " — memaksa reconnect...");
+            c.destroy();
+            throw new Exception("Watchdog: " + why);
+        }
+    }
+
+    private JSONObject loadShopInfo(SmartFoxClient c, int shopId) throws Exception {
+        requestedShop = shopId;
+        CompletableFuture<JSONObject> awaiting = new CompletableFuture<>();
+        shopAfterBatch = c.receivedBatch();
+        shopRequest.set(awaiting);
+        try {
+            if (!c.sendXtChecked("loadShop", roomId, shopId)) return null;
+            return SmartFoxClient.await(awaiting, 5, "shop " + shopId);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            shopRequest.compareAndSet(awaiting, null);
+        }
+    }
+
+    private void executeBuyItem(SmartFoxClient c, JSONObject cmd) throws Exception {
+        int shopId = cmd.optInt("shop_id", 0);
+        String itemName = cmd.optString("item", "").trim();
+        int wantQty = Math.max(1, cmd.optInt("qty", 1));
+        if (cmd.optBoolean("check_owned", true)) {
+            if (!bankLoaded) requestBankLoad();
+            if (itemQty(itemName, "total") >= wantQty) {
+                skippedSteps++;
+                log("[shop] skip beli \"" + itemName + "\" — sudah dimiliki");
+                return;
+            }
+        }
+        JSONObject shopInfo = loadShopInfo(c, shopId);
+        if (stopping || !c.isConnected()) return;
+        JSONArray sItems = shopInfo == null ? null : shopInfo.optJSONArray("items");
+        if (sItems == null) throw new ScriptControlError("Shop #" + shopId + " gagal dimuat dari server untuk membeli \"" + itemName + "\".");
+
+        JSONObject shopItem = findShopItem(sItems, itemName);
+        if (shopItem == null) throw new ScriptControlError("Item \"" + itemName + "\" tidak ditemukan di Shop #" + shopId + ".");
+
+        long price = shopItem.optLong("iCost", 0);
+        boolean isAc = shopItem.optInt("bCoins", 0) != 0;
+        if (isAc) {
+            String pid = java.util.UUID.randomUUID().toString();
+            JSONObject pending = new JSONObject()
+                .put("purchase_id", pid)
+                .put("shop_id", shopId)
+                .put("item_id", shopItem.optString("ItemID", ""))
+                .put("shop_item_id", shopItem.optString("ShopItemID", ""))
+                .put("item", shopItem.optString("sName", itemName))
+                .put("price", price)
+                .put("currency", "AC")
+                .put("qty", 1)
+                .put("requested_at", PanelDb.nowIso());
+            CompletableFuture<Boolean> decisionFut = new CompletableFuture<>();
+            synchronized (this) {
+                this.pendingPurchase = pending;
+                this.purchaseDecisionFuture = decisionFut;
+            }
+            log("[shop] JEDA PERSETUJUAN AC: \"" + pending.optString("item") + "\" harga " + price + " AC (Shop #" + shopId + "). Pilih Setujui atau Batal di panel.");
+            updateSummary(summary.optInt("step", 1), "Menunggu konfirmasi beli " + pending.optString("item") + " (" + price + " AC)", "running");
+
+            boolean approved = false;
+            try {
+                approved = Boolean.TRUE.equals(decisionFut.get(15, TimeUnit.MINUTES));
+            } catch (Exception ignored) {
+                approved = false;
+            } finally {
+                synchronized (this) {
+                    if (this.pendingPurchase == pending) this.pendingPurchase = null;
+                    this.purchaseDecisionFuture = null;
+                }
+                updateSummary(summary.optInt("step", 1), cmd.optString("label", "buy_item"), "running");
+            }
+            if (stopping || !c.isConnected()) return;
+            if (!approved) throw new ScriptControlError("Pembelian AC \"" + pending.optString("item") + "\" (" + price + " AC) dibatalkan atau belum disetujui.");
+
+            JSONObject verified = loadShopInfo(c, shopId);
+            if (stopping || !c.isConnected()) return;
+            JSONObject fresh = verified == null ? null : findShopItem(verified.optJSONArray("items"), itemName);
+            if (fresh == null) throw new ScriptControlError("Item \"" + pending.optString("item") + "\" hilang dari Shop #" + shopId + " saat verifikasi ulang.");
+            long freshPrice = fresh.optLong("iCost", 0);
+            boolean freshAc = fresh.optInt("bCoins", 0) != 0;
+            if (freshPrice != price || freshAc != isAc) {
+                throw new ScriptControlError("Harga \"" + pending.optString("item") + "\" berubah (" + price + " AC -> " + freshPrice + "). Pembelian dibatalkan otomatis.");
+            }
+            shopItem = fresh;
+        }
+
+        CompletableFuture<JSONObject> buyFut = new CompletableFuture<>();
+        buyRequest.set(buyFut);
+        JSONObject buyResult;
+        try {
+            if (!c.sendXtChecked("buyItem", roomId, shopItem.optString("ItemID"), shopId, shopItem.optString("ShopItemID"))) {
+                throw new java.io.IOException("Gagal mengirim buyItem.");
+            }
+            buyResult = SmartFoxClient.await(buyFut, 6, "buyItem " + shopItem.optString("sName"));
+        } catch (java.io.IOException ioe) {
+            if (stopping || !c.isConnected()) throw ioe;
+            throw new ScriptControlError("Konfirmasi pembelian \"" + shopItem.optString("sName") + "\" tidak diterima.");
+        } finally {
+            buyRequest.compareAndSet(buyFut, null);
+        }
+        if (buyResult.optInt("bitSuccess", 0) == 0) {
+            throw new ScriptControlError("Pembelian \"" + shopItem.optString("sName") + "\" gagal: " + buyResult.optString("strMessage", "ditolak server"));
+        }
+        log("[shop] berhasil membeli \"" + shopItem.optString("sName") + "\" (" + price + (isAc ? " AC" : " Gold") + ")");
+        refreshInventory();
+        sleepSafe(500);
+    }
+
+    private static JSONObject findShopItem(JSONArray items, String targetName) {
+        if (items == null) return null;
+        String t = ConditionEngine.itemKey(targetName);
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it != null && ConditionEngine.itemKey(it.optString("sName")).equals(t)) return it;
+        }
+        return null;
+    }
+
+    private void saveQuestMeta(JSONObject q, String fallbackKey) {
+        if (q == null) return;
+        String qid = q.optString("QuestID", q.optString("id", fallbackKey)).trim();
+        if (qid.isEmpty()) return;
+        try {
+            int slot = q.optString("iSlot").matches("-?\\d+") ? q.optInt("iSlot", -1) : -1;
+            int val = q.optString("iValue").matches("\\d+") ? q.optInt("iValue", 0) : 0;
+            questMeta.put(qid, new JSONObject().put("slot", slot).put("value", val).put("name", q.optString("sName", "")));
+        } catch (Exception ignored) {}
+    }
+
+    private void applyLevelExp(JSONObject data) {
+        if (data == null) return;
+        Integer lvl = AqwApi.intField(data, "intLevel", "iLvl");
+        if (lvl != null && lvl > 0) playerLevel = lvl;
+        if (data.has("intExp") || data.has("xp")) {
+            long expVal = data.optLong("intExp", data.optLong("xp", -1));
+            if (expVal >= 0) playerExp = expVal;
+        }
+        if (data.has("intExpToLevel")) {
+            long nextVal = data.optLong("intExpToLevel", -1);
+            if (nextVal > 0) playerExpToLevel = nextVal;
         }
     }
 
@@ -804,12 +1411,19 @@ public final class BotSession {
         String resolved = (enhanceType != null && !"auto".equals(enhanceType)) ? enhanceType : classProfile.enhance;
         int[] shops = ClassProfiles.ENHANCE_SHOPS.getOrDefault(resolved, new int[]{147, 763});
         int shopId = playerLevel >= 50 ? shops[1] : shops[0];
-        shopRef.set(null);
-        shopLatch = new CountDownLatch(1);
-        c.sendXt("loadShop", roomId, shopId);
-        try { shopLatch.await(4, TimeUnit.SECONDS); } catch (Exception ignored) {}
-        JSONObject info = shopRef.get();
-        if (info == null || info.optJSONArray("items") == null) return;
+        requestedShop = shopId;
+        CompletableFuture<JSONObject> awaiting = new CompletableFuture<>();
+        shopAfterBatch = c.receivedBatch();
+        shopRequest.set(awaiting);
+        JSONObject info;
+        try {
+            if (!c.sendXtChecked("loadShop", roomId, shopId)) return;
+            info = SmartFoxClient.await(awaiting, 4, "shop " + shopId);
+        } catch (Exception e) {
+            return;
+        } finally {
+            shopRequest.compareAndSet(awaiting, null);
+        }
         JSONArray sItems = info.optJSONArray("items");
         String bestId = "";
         int bestLvl = -1;
@@ -821,7 +1435,7 @@ public final class BotSession {
                 bestLvl = lvl; bestId = si.optString("ItemID", si.optString("id", ""));
             }
         }
-        if (bestId.isEmpty() && sItems.length() > 0) bestId = sItems.optJSONObject(0).optString("ItemID", "");
+        if (bestId.isEmpty() && sItems.optJSONObject(0) != null) bestId = sItems.optJSONObject(0).optString("ItemID", "");
         if (bestId.isEmpty()) return;
         for (int i = 0; i < inventory.length(); i++) {
             JSONObject it = inventory.optJSONObject(i);
@@ -839,9 +1453,9 @@ public final class BotSession {
         synchronized (roomMonsters) {
             if (roomMonsters.isEmpty()) return null;
             if (targetName != null && !targetName.isEmpty() && !"*".equals(targetName)) {
-                String t = targetName.toLowerCase(Locale.ROOT);
+                String t = ConditionEngine.itemKey(targetName);
                 for (Mob m : roomMonsters) if (m.state != 0 && m.hp > 0 && m.name.toLowerCase(Locale.ROOT).contains(t)) return m;
-                for (Mob m : roomMonsters) if (m.name.toLowerCase(Locale.ROOT).contains(t)) return m;
+                return null;
             }
             for (Mob m : roomMonsters) if (m.state != 0 && m.hp > 0 && m.frame.equals(currentCell)) return m;
             for (Mob m : roomMonsters) if (m.state != 0 && m.hp > 0) return m;
@@ -849,9 +1463,9 @@ public final class BotSession {
         }
     }
 
-    private void fightUntilKill(SmartFoxClient c, String targetName, long maxMs) {
+    private void fightUntilKill(SmartFoxClient c, String targetName, long maxMs) throws Exception {
         Mob mob = findMob(targetName);
-        if (mob == null) { log("[combat] tidak ada monster di " + currentMap); return; }
+        if (mob == null) { log("[combat] target tidak ditemukan di " + currentMap + ": " + targetName); sleepSafe(500); return; }
         if (!mob.frame.equals(currentCell)) {
             c.sendXt("moveToCell", roomId, mob.frame, "Left");
             currentCell = mob.frame; sleepSafe(350);
@@ -862,11 +1476,11 @@ public final class BotSession {
         } catch (Exception ignored) {}
         String mode = ClassProfiles.resolveCombatMode(combatMode, mob.name, mob.frame, mob.hpMax, scriptName);
         log("[combat] (" + classProfile.label + " • " + mode.toUpperCase() + ") serang " + mob.name);
-        long end = System.currentTimeMillis() + maxMs;
-        int startKills = kills;
-        while (!stopping && c.isConnected() && System.currentTimeMillis() < end) {
+        long end = SystemClock.elapsedRealtime() + maxMs;
+        while (!stopping && c.isConnected() && SystemClock.elapsedRealtime() < end) {
+            checkWatchdog(c);
             if (playerDead) { sleepSafe(2000); c.sendXt("resPlayerTimed", roomId, userIdAqw); continue; }
-            if (mob.state == 0 || mob.hp <= 0 || kills > startKills) break;
+            if (mob.state == 0 || mob.hp <= 0) break;
             String sk = ClassProfiles.pickNextSkill(classProfile, mode, skillLastUsed, System.currentTimeMillis());
             actionId++;
             c.sendXt("gar", roomId, actionId, sk + ">m:" + mob.monMapId, "wvz");
@@ -876,22 +1490,22 @@ public final class BotSession {
     }
 
     private void recordItemGain(String name, int qty, String itemId) {
-        String key = name.toLowerCase(Locale.ROOT);
+        String key = ConditionEngine.itemKey(name);
         int next = sessionItems.getOrDefault(key, 0) + qty;
         sessionItems.put(key, next);
         try {
+            JSONObject match = null;
             for (int i = 0; i < sessionDrops.length(); i++) {
-                JSONObject d = sessionDrops.optJSONObject(i);
-                if (d != null && key.equals(d.optString("name", "").toLowerCase(Locale.ROOT))) {
-                    d.put("quantity", next);
-                    return;
+                JSONObject entry = sessionDrops.optJSONObject(i);
+                if (entry != null && key.equals(ConditionEngine.itemKey(entry.optString("name")))) {
+                    match = entry;
+                    break;
                 }
             }
-            sessionDrops.put(new JSONObject().put("item_id", itemId).put("name", name).put("quantity", next));
+            if (match != null) match.put("quantity", next);
+            else sessionDrops.put(new JSONObject().put("item_id", itemId).put("name", name).put("quantity", next));
         } catch (Exception ignored) {}
-        if (!stopItem.isEmpty() && key.equals(stopItem.toLowerCase(Locale.ROOT)) && next >= stopQty) {
-            stop("Target item tercapai: " + name + " (" + next + "x)");
-        }
+
     }
 
     private void recordRepGain(String facName, long gained) {
@@ -926,7 +1540,7 @@ public final class BotSession {
             if (!found) sessionReps.put(new JSONObject().put("name", facName).put("rank", rank).put("total", totalXp).put("gained", gained));
         } catch (Exception ignored) {}
         if (!targetFaction.isEmpty() && facName.equalsIgnoreCase(targetFaction) && rank >= 10) {
-            Notifier.notifyEvent(db, userId, "rank10", "Rank 10 Tercapai: " + facName, username + " sudah Rank 10!", botLabel, botId);
+            Notifier.enqueueEvent(db, userId, "rank10", "Rank 10 Tercapai: " + facName, username + " sudah Rank 10!", botLabel, botId);
             stop(facName + " sudah mencapai Rank 10!");
         }
     }
@@ -935,24 +1549,32 @@ public final class BotSession {
         if (gold > 0 && ConditionEngine.isNearGoldCap(gold) && !goldCapWarned) {
             goldCapWarned = true;
             log("[warn] Gold mendekati cap (" + gold + " / 100.000.000)!");
-            Notifier.notifyEvent(db, userId, "gold_cap", "Gold Mendekati Cap", username + ": " + gold + " / 100.000.000", botLabel, botId);
+            Notifier.enqueueEvent(db, userId, "gold_cap", "Gold Mendekati Cap", username + ": " + gold + " / 100.000.000", botLabel, botId);
         }
         if (inventory.length() > 0 && ConditionEngine.isBagNearFull(inventory.length(), bagSlots) && !bagFullWarned) {
             bagFullWarned = true;
             log("[warn] Bag hampir penuh (" + inventory.length() + "/" + bagSlots + ")!");
-            Notifier.notifyEvent(db, userId, "bag_full", "Bag Hampir Penuh", username + ": " + inventory.length() + "/" + bagSlots, botLabel, botId);
+            Notifier.enqueueEvent(db, userId, "bag_full", "Bag Hampir Penuh", username + ": " + inventory.length() + "/" + bagSlots, botLabel, botId);
         }
+    }
+
+    private boolean updateBalances(JSONObject data) {
+        Long goldValue = AqwApi.balance(data, "iGold", "intGold");
+        Long acsValue = AqwApi.balance(data, "iCoins", "intCoins");
+        if (goldValue != null) { gold = goldValue; goldKnown = true; }
+        if (acsValue != null) { acs = acsValue; acsKnown = true; }
+        return goldValue != null || acsValue != null;
     }
 
     private void persistCharacter() {
         if (characterId == null) return;
         ContentValues v = new ContentValues();
-        v.put("gold", gold);
-        v.put("acs", acs);
+        if (goldKnown) v.put("gold", gold);
+        if (acsKnown) v.put("acs", acs);
         v.put("bag_slots", bagSlots);
         v.put("bank_slots", bankSlots);
         v.put("inventory_json", inventory.toString());
-        v.put("bank_json", bank.toString());
+        if (bankLoaded) v.put("bank_json", bank.toString());
         v.put("reputation_json", reputation.toString());
         JSONArray tempArr = new JSONArray();
         for (Map.Entry<String, Integer> e : tempInventory.entrySet()) {
@@ -964,10 +1586,15 @@ public final class BotSession {
         SseHub.emit(botId, "inventory", "{\"character_id\":" + characterId + "}");
     }
 
-    private void updateSummary(int step, String stage, String state) {
+    private synchronized void updateSummary(int step, String stage, String state) {
+        if (stopping && "running".equals(state)) return;
         try {
             summary.put("id", "run-" + runId).put("state", state).put("stage", stage)
                 .put("step", step).put("steps", Math.max(1, commands.length())).put("loop", loopScript)
+                .put("player_level", playerLevel > 0 ? playerLevel : JSONObject.NULL)
+                .put("player_exp", playerExp != null ? playerExp : JSONObject.NULL)
+                .put("player_exp_to_level", playerExpToLevel != null ? playerExpToLevel : JSONObject.NULL)
+                .put("pending_purchase", pendingPurchase != null ? pendingPurchase : JSONObject.NULL)
                 .put("gold", sessionGold).put("exp", sessionExp).put("kills", kills).put("deaths", deaths)
                 .put("quests_completed", questsDone)
                 .put("duration_seconds", Math.max(0, (System.currentTimeMillis() - startedAt) / 1000))
@@ -978,47 +1605,73 @@ public final class BotSession {
                 .put("gold_cap", ConditionEngine.GOLD_CAP).put("active_server", activeServerName)
                 .put("items", sessionDrops).put("reputation", sessionReps)
                 .put("target", activeTarget == null ? JSONObject.NULL : activeTarget)
-                .put("requirements", ConditionEngine.buildRequirements(commands, scriptName, inventory, bank, tempInventory, sessionItems, reputation, gold, stopItem, stopQty));
+                .put("requirements", ConditionEngine.buildRequirements(commands, scriptName, inventory, bank, tempInventory, confirmedInventoryQty, reputation, gold, stopItem, stopQty, playerLevel, questStrings, questMeta));
             ContentValues v = new ContentValues();
             v.put("summary_json", summary.toString());
             v.put("updated_at", PanelDb.nowIso());
             db.getWritableDatabase().update("bot_runs", v, "id = ?", new String[]{String.valueOf(runId)});
-            SseHub.emit(botId, "summary", new JSONObject().put("bot_id", botId).put("run_id", runId).put("summary", summary).put("status", "running".equals(state) ? "running" : "stopped").toString());
+            if ("running".equals(state)) SseHub.emit(botId, "summary", new JSONObject().put("bot_id", botId).put("run_id", runId).put("summary", summary).put("status", "running").toString());
         } catch (Exception ignored) {}
     }
 
     private void finishRun(String reason, String error) {
-        String now = PanelDb.nowIso();
-        updateSummary(summary.optInt("step", 1), reason, "stopped");
-        SQLiteDatabase w = db.getWritableDatabase();
-        ContentValues rv = new ContentValues();
-        rv.put("state", "stopped");
-        rv.put("stop_reason", reason);
-        if (error != null) rv.put("error", error);
-        rv.put("summary_json", summary.toString());
-        rv.put("finished_at", now);
-        rv.put("updated_at", now);
-        w.update("bot_runs", rv, "id = ?", new String[]{String.valueOf(runId)});
-        ContentValues bv = new ContentValues();
-        bv.put("status", "stopped");
-        bv.put("updated_at", now);
-        w.update("bots", bv, "id = ?", new String[]{String.valueOf(botId)});
-        JSONObject payload = db.buildBotPayload(botId);
-        if (payload != null) SseHub.emit(botId, "status", "{\"bot\":" + payload.toString() + "}");
-        if (!"App shutdown".equals(reason) && !"Restarted".equals(reason)) {
-            Notifier.notifyEvent(db, userId, "bot_stopped", "Bot Berhenti: " + botLabel, reason, botLabel, botId);
+        if (!finished.compareAndSet(false, true)) return;
+        try {
+            String now = PanelDb.nowIso();
+            SQLiteDatabase w = db.getWritableDatabase();
+            boolean wasCurrent;
+            w.beginTransaction();
+            try {
+                updateSummary(summary.optInt("step", 1), reason, "stopped");
+                ContentValues rv = new ContentValues();
+                rv.put("state", "stopped");
+                rv.put("stop_reason", reason);
+                if (error != null) rv.put("error", error);
+                rv.put("summary_json", summary.toString());
+                rv.put("finished_at", now);
+                rv.put("updated_at", now);
+                w.update("bot_runs", rv, "id = ?", new String[]{String.valueOf(runId)});
+                ContentValues bv = new ContentValues();
+                bv.put("status", "stopped");
+                bv.put("updated_at", now);
+                wasCurrent = w.update("bots", bv,
+                    "id = ? AND CAST(? AS INTEGER) = (SELECT MAX(id) FROM bot_runs WHERE bot_id = bots.id)",
+                    new String[]{String.valueOf(botId), String.valueOf(runId)}) > 0;
+                w.setTransactionSuccessful();
+            } finally {
+                w.endTransaction();
+            }
+            if (!wasCurrent) return;
+            JSONObject payload = db.buildBotPayload(botId);
+            JSONObject latest = payload == null ? null : payload.optJSONObject("latest_run");
+            if (latest == null || latest.optLong("id") != runId) return;
+            SseHub.emit(botId, "status", "{\"bot\":" + payload + "}");
+            if (!"App shutdown".equals(reason) && !"Restarted".equals(reason)) {
+                Notifier.enqueueEvent(db, userId, "bot_stopped", "Bot Berhenti: " + botLabel, reason, botLabel, botId);
+            }
+        } finally {
+            try {
+                if (onFinished != null) onFinished.run();
+            } finally {
+                finishedSignal.countDown();
+            }
         }
-        if (onFinished != null) onFinished.run();
     }
 
     private void log(String text) { db.appendLog(runId, botId, text); }
     private void sleepSafe(long ms) { if (stopping) return; try { Thread.sleep(ms); } catch (InterruptedException ignored) {} }
     private static String normalizeMap(String raw) {
-        String s = raw == null ? "battleon-99999" : raw.trim().toLowerCase(Locale.ROOT);
-        String[] p = s.split("-");
-        if (p.length == 1) return p[0];
-        if (p[1].matches("\\d+")) return p[0] + "-" + p[1];
-        return p[0] + "-99999";
+        String map = ConditionEngine.itemKey(raw);
+        return map.isEmpty() ? "battleon-99999" : map;
+    }
+
+    private static String baseMap(String area) {
+        return area.replaceFirst("-[0-9]+$", "");
+    }
+
+    private static boolean matchesArea(String area, String requested) {
+        if (area == null || requested == null || requested.isEmpty()) return false;
+        return requested.equals(area) || (requested.equals(baseMap(requested)) && requested.equals(baseMap(area)));
     }
     private static String joinArgs(String[] args) {
         StringBuilder sb = new StringBuilder();
@@ -1041,7 +1694,7 @@ public final class BotSession {
             o.put("equipped", raw.optInt("bEquip", 0) != 0);
             o.put("member", raw.optInt("bUpg", 0) != 0);
             o.put("level", raw.optInt("iLvl", 1));
-            o.put("quantity", raw.optInt("iQty", 1));
+            o.put("quantity", raw.optInt("iQtyNow", raw.optInt("iQty", raw.optInt("quantity", 1))));
             o.put("max_stack", raw.optInt("iStk", 1));
             o.put("rarity", raw.optInt("iRty", 10));
         } catch (Exception ignored) {}

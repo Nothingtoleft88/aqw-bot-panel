@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { aqwHttpLogin } from './aqw-api.js'
 import { SmartFoxClient } from './sfs-client.js'
 import {
@@ -12,9 +13,12 @@ import {
   decideDropAction,
   evaluateCondition,
   extractScriptItemNames,
-  getTotalItemQty,
+  getScopedItemQty,
+  parseDropList,
+  getItemQtyFromList,
   isBagNearFull,
   isNearGoldCap,
+  updateQuestSlotValue,
 } from './condition-engine.js'
 
 function nowTime() {
@@ -79,9 +83,15 @@ function normalizeMapName(raw) {
   return `${base}-99999`
 }
 
+function normalizeName(name) {
+  return String(name ?? '').trim().toLowerCase()
+}
+
 function mapBase(name) {
   return String(name || '').trim().toLowerCase().split('-')[0]
 }
+
+class ScriptControlError extends Error {}
 
 export class BotSession {
   constructor(job, config) {
@@ -134,10 +144,18 @@ export class BotSession {
 
     this.stopping = false
     this.client = null
+    this.sessionAbort = new AbortController()
     this.flushTimer = null
     this.watchdogTimer = null
     this.logBuffer = []
     this.eventQueue = []
+    this.flushInFlight = null
+    this.pendingBatch = null
+    this.flushSequence = 0
+    this.terminalBatch = null
+    this.finalizing = null
+    this.ingestSuperseded = false
+    this.bankQueue = Promise.resolve()
     this.startedAt = Date.now()
     this.lastProgressAt = Date.now()
     this.logoutWarningCount = 0
@@ -158,6 +176,8 @@ export class BotSession {
     this.playerHp = 0
     this.playerMaxHp = 0
     this.playerLevel = 1
+    this.playerExp = null
+    this.playerExpToLevel = null
     this.bagSlots = 60
     this.bankSlots = 100
     this.goldCapWarned = false
@@ -166,11 +186,21 @@ export class BotSession {
     this.dropMap = new Map()
     this.sessionItems = new Map()
     this.tempInventory = new Map()
+    this.questStrings = null
+    this.userDataLoaded = false
+    this.questMeta = new Map()
+    this.pendingPurchase = null
+    this.purchaseDecisionResolvers = new Set()
     this.lastCcqrQuest = null
-    this.moveWaiters = []
-    this.invWaiters = []
-    this.bankWaiters = []
-    this.shopWaiters = []
+    this.moveWaiters = new Set()
+    this.invWaiters = new Set()
+    this.bankWaiters = new Set()
+    this.shopWaiters = new Set()
+    this.buyWaiters = new Set()
+    this.userDataWaiters = new Set()
+    this.questMetaWaiters = new Set()
+    this.turnInWaiters = new Set()
+    this.activeTurnInQuestId = null
     this.sleepTimers = new Set()
     this.lastTferAt = 0
     this.gold = null
@@ -192,6 +222,9 @@ export class BotSession {
       step: 1,
       steps: Math.max(1, this.commands.length),
       loop: this.loopScript,
+      player_level: null,
+      player_exp: null,
+      player_exp_to_level: null,
       gold: 0,
       exp: 0,
       kills: 0,
@@ -210,6 +243,7 @@ export class BotSession {
       bank_count: 0,
       gold_cap: GOLD_CAP,
       active_server: this.activeServerName,
+      pending_purchase: null,
       requirements: [],
       classes: [],
       items: [],
@@ -218,11 +252,19 @@ export class BotSession {
     }
   }
 
-  log(text) {
-    this.logBuffer.push({ text: String(text), time: nowTime() })
-    if (this.logBuffer.length > 250) {
-      this.logBuffer = this.logBuffer.slice(-250)
+  _redact(text) {
+    let value = String(text)
+    for (const secret of [this.password, this.authToken]) {
+      if (secret) value = value.replaceAll(secret, '[REDACTED]')
     }
+    return value
+  }
+
+  log(text) {
+    if (this.logBuffer.length === 1000) {
+      this.logBuffer.splice(0, 250, { text: '[worker] Buffer log penuh. Sebagian log lama dilewati.', time: nowTime() })
+    }
+    this.logBuffer.push({ text: this._redact(text).slice(0, 8192), time: nowTime() })
   }
 
   _abortableSleep(ms) {
@@ -241,18 +283,43 @@ export class BotSession {
     })
   }
 
+  _waitFor(waiters, timeoutMs, matches = Boolean) {
+    return new Promise((resolve) => {
+      const finish = (value) => {
+        if (value !== null && !matches(value)) return
+        clearTimeout(timer)
+        waiters.delete(finish)
+        resolve(value)
+      }
+      const timer = setTimeout(() => finish(null), timeoutMs)
+      waiters.add(finish)
+    })
+  }
+
+  _notifyWaiters(waiters, value) {
+    for (const finish of waiters) finish(value)
+  }
+
   _wakeAllWaiters() {
-    for (const fn of this.moveWaiters.splice(0)) fn()
-    for (const fn of this.invWaiters.splice(0)) fn()
-    for (const fn of this.bankWaiters.splice(0)) fn()
-    for (const fn of this.shopWaiters.splice(0)) fn(null)
-    for (const cancel of Array.from(this.sleepTimers)) cancel()
-    this.sleepTimers.clear()
+    for (const waiters of [
+      this.moveWaiters,
+      this.invWaiters,
+      this.bankWaiters,
+      this.shopWaiters,
+      this.buyWaiters,
+      this.userDataWaiters,
+      this.questMetaWaiters,
+      this.turnInWaiters,
+    ]) {
+      this._notifyWaiters(waiters, null)
+    }
+    this.resolvePurchaseDecision({ purchase_id: this.pendingPurchase?.purchase_id, approve: false, reason: 'Koneksi terputus' })
+    for (const cancel of this.sleepTimers) cancel()
   }
 
   _queueEvent(type, title, message, details = {}) {
-    this.eventQueue.push({ type, title, message, details })
-    if (this.eventQueue.length > 20) this.eventQueue = this.eventQueue.slice(-20)
+    if (this.eventQueue.length >= 100) this.eventQueue.shift()
+    this.eventQueue.push({ type, title: String(title).slice(0, 200), message: String(message).slice(0, 4096), details })
   }
 
   _getConditionState() {
@@ -264,10 +331,30 @@ export class BotSession {
       reputation: this.reputation || [],
       gold: this.gold ?? this.summary.gold ?? 0,
       acs: this.acs ?? 0,
+      playerLevel: Number.isSafeInteger(this.summary.player_level) ? this.summary.player_level : null,
+      questStrings: this.questStrings,
+      questMeta: this.questMeta,
       currentMap: this.currentMap,
       stopItem: this.stopItem,
       stopQty: this.stopQty,
     }
+  }
+
+  resolvePurchaseDecision({ purchase_id, approve, reason = '' } = {}) {
+    const pending = this.pendingPurchase
+    if (!pending) return { ok: false, error: 'Tidak ada permintaan pembelian AC yang menunggu.' }
+    if (purchase_id && String(purchase_id) !== pending.purchase_id) {
+      return { ok: false, error: 'ID permintaan pembelian tidak cocok atau sudah kedaluwarsa.' }
+    }
+    const accepted = Boolean(approve)
+    this.pendingPurchase = null
+    this.summary.pending_purchase = null
+    for (const fn of this.purchaseDecisionResolvers) {
+      fn({ purchase_id: pending.purchase_id, approve: accepted, reason })
+    }
+    this.purchaseDecisionResolvers.clear()
+    this._touchProgress()
+    return { ok: true, approved: accepted, purchase_id: pending.purchase_id }
   }
 
   _refreshRequirements() {
@@ -297,45 +384,72 @@ export class BotSession {
     }
   }
 
-  async flush(extra = {}) {
-    if (this.stopping && !extra.force) return
-    this.summary.duration_seconds = Math.max(0, Math.floor((Date.now() - this.startedAt) / 1000))
-    this._refreshRequirements()
-    const logs = this.logBuffer.splice(0, this.logBuffer.length)
-    const events = this.eventQueue.splice(0, this.eventQueue.length)
-    const body = {
-      run_id: this.runId,
-      summary: this.summary,
-      logs,
-      ...(events.length > 0 ? { events } : {}),
-      ...extra,
-    }
-    delete body.force
-    if (this.dirtyInventory || this.dirtyBank) {
-      if (this.gold !== null) body.gold = this.gold
-      if (this.acs !== null) body.acs = this.acs
-      if (Array.isArray(this.inventory)) body.inventory = this.inventory
-      if (Array.isArray(this.reputation)) body.reputation = this.reputation
-      if (this.dirtyBank && Array.isArray(this.bank)) body.bank = this.bank
-      body.temp_inventory = Array.from(this.tempInventory.entries()).map(([name, quantity]) => ({ name, quantity }))
-      body.bag_slots = this.bagSlots
-      body.bank_slots = this.bankSlots
-      this.dirtyInventory = false
-      this.dirtyBank = false
+  flush() {
+    if (this.ingestSuperseded) return Promise.resolve(false)
+    if (this.flushInFlight) return this.flushInFlight
+    this.flushInFlight = this._sendBatch().finally(() => {
+      this.flushInFlight = null
+    })
+    return this.flushInFlight
+  }
+
+  async _sendBatch() {
+    if (!this.pendingBatch) {
+      this.summary.duration_seconds = Math.max(0, Math.floor((Date.now() - this.startedAt) / 1000))
+      this._refreshRequirements()
+      const logs = this.logBuffer.splice(0, 250)
+      const events = this.eventQueue.splice(0, 20)
+      const terminal = this.logBuffer.length === 0 && this.eventQueue.length === 0 ? this.terminalBatch : null
+      const body = {
+        run_id: this.runId,
+        sequence: ++this.flushSequence,
+        batch_id: randomUUID(),
+        summary: this.summary,
+        logs,
+        ...(events.length > 0 ? { events } : {}),
+        ...terminal,
+      }
+      if (this.dirtyInventory || this.dirtyBank) {
+        if (this.gold !== null) body.gold = this.gold
+        if (this.acs !== null) body.acs = this.acs
+        if (Array.isArray(this.inventory)) body.inventory = this.inventory
+        if (Array.isArray(this.reputation)) body.reputation = this.reputation
+        if (this.dirtyBank && Array.isArray(this.bank)) body.bank = this.bank
+        body.temp_inventory = Array.from(this.tempInventory.entries()).map(([name, quantity]) => ({ name, quantity }))
+        body.bag_slots = this.bagSlots
+        body.bank_slots = this.bankSlots
+        this.dirtyInventory = false
+        this.dirtyBank = false
+      }
+      this.pendingBatch = { json: JSON.stringify(body), terminal }
     }
 
     try {
-      await fetch(`${this.panelUrl}/api/bots/${this.botId}/ingest`, {
+      const res = await fetch(`${this.panelUrl}/api/bots/${this.botId}/ingest`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(this.ingestToken ? { Authorization: `Bearer ${this.ingestToken}` } : {}),
         },
-        body: JSON.stringify(body),
+        body: this.pendingBatch.json,
         signal: AbortSignal.timeout(5000),
       })
+      if (res.status === 409 || res.status === 404) {
+        const details = await res.json().catch(() => ({}))
+        if (res.status === 404 || details.code === 'stale_run') {
+          this.ingestSuperseded = true
+          this.pendingBatch = null
+          void this.stop('Run sudah diganti panel')
+          return false
+        }
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      if (this.pendingBatch.terminal) this.terminalBatch = null
+      this.pendingBatch = null
+      return true
     } catch (err) {
       console.error(`[worker] ingest failed for bot ${this.botId}:`, err.message)
+      return false
     }
   }
 
@@ -343,7 +457,7 @@ export class BotSession {
     this._refreshRequirements()
     this.flushTimer = setInterval(() => {
       if (this.stopping) return
-      if (this.logBuffer.length > 0 || this.dirtyInventory || this.dirtyBank || this.eventQueue.length > 0) {
+      if (this.pendingBatch || this.logBuffer.length > 0 || this.dirtyInventory || this.dirtyBank || this.eventQueue.length > 0) {
         this.flush()
       }
     }, 1000)
@@ -351,6 +465,10 @@ export class BotSession {
 
     this.watchdogTimer = setInterval(() => {
       if (this.stopping || !this.client || !this.client.loggedIn) return
+      if (this.pendingPurchase) {
+        this._touchProgress()
+        return
+      }
       const idleMs = Date.now() - this.lastProgressAt
       if (idleMs >= this.watchdogTimeoutSec * 1000 || this.logoutWarningCount >= 3) {
         const why =
@@ -370,32 +488,50 @@ export class BotSession {
         }
         this.flush()
         this.client.destroy()
+        this._wakeAllWaiters()
       }
     }, 10_000)
     this.watchdogTimer.unref?.()
 
-    this._runLoop().catch(async (err) => {
+    this.runTask = this._runLoop().catch((err) => {
       if (this.stopping) return
-      this.summary.state = 'error'
-      this.summary.stage = err.message
+      this.summary.stage = this._redact(err.message)
       this.log(`[error] ${err.message}`)
-      await this.flush({ state: 'stopped', error: err.message, stop_reason: err.message, force: true })
-      this._cleanupTimers()
+      return this._finish(err.message, err.message)
     })
+    return this.runTask
   }
 
-  async stop(reason = 'Dihentikan oleh operator') {
-    if (this.stopping) return
+  stop(reason = 'Dihentikan oleh operator') {
+    if (!this.stopping) this.log(`[worker] stop requested: ${reason}`)
+    return this._finish(reason)
+  }
+
+  _finish(reason, error) {
+    if (this.finalizing) return this.finalizing
     this.stopping = true
-    this.summary.state = 'stopped'
-    this.log(`[worker] stop requested: ${reason}`)
+    this.summary.state = error ? 'error' : 'stopped'
+    this.sessionAbort.abort()
     this._wakeAllWaiters()
-    if (this.client) {
-      this.client.destroy()
-      this.client = null
-    }
+    this.client?.destroy()
     this._cleanupTimers()
-    await this.flush({ state: 'stopped', stop_reason: reason, force: true })
+    this.tempInventory.clear()
+    this.dirtyInventory = true
+    this.terminalBatch = {
+      state: 'stopped',
+      stop_reason: this._redact(reason).slice(0, 4096),
+      ...(error ? { error: this._redact(error).slice(0, 4096) } : {}),
+    }
+    this.finalizing = this._flushTerminal()
+    return this.finalizing
+  }
+
+  async _flushTerminal() {
+    const deadline = Date.now() + 60_000
+    while (this.terminalBatch && !this.ingestSuperseded && Date.now() < deadline) {
+      const sent = await this.flush()
+      if (!sent && !this.ingestSuperseded) await new Promise((resolve) => setTimeout(resolve, 1000))
+    }
   }
 
   refreshInventory() {
@@ -405,71 +541,111 @@ export class BotSession {
     return true
   }
 
-  requestBankLoad() {
-    if (!this.client || !this.client.loggedIn) return false
-    this.client.sendXt('loadBank', this.roomId, 'All')
+  _queueBankAction(task) {
+    const result = this.bankQueue.then(task)
+    this.bankQueue = result.catch(() => {})
+    return result
+  }
+
+  async _bankSnapshot(client) {
+    if (this.stopping || !client?.loggedIn || client !== this.client) return false
+    const snapshot = this._waitFor(this.bankWaiters, 4000)
+    client.sendXt('loadBank', this.roomId, 'All')
     this.log('[bank] meminta daftar item Bank dari server...')
-    return true
+    return Boolean(await snapshot)
   }
 
-  moveItemToBank(itemId, charItemId) {
-    if (!this.client || !this.client.loggedIn) return false
-    if (!itemId || !charItemId) return false
-    this.client.sendXt('bankFromInv', this.roomId, String(itemId), String(charItemId))
-    const idx = Array.isArray(this.inventory)
-      ? this.inventory.findIndex((i) => String(i.char_item_id) === String(charItemId) || String(i.item_id) === String(itemId))
-      : -1
-    if (idx !== -1) {
-      const [moved] = this.inventory.splice(idx, 1)
-      if (!Array.isArray(this.bank)) this.bank = []
-      this.bank.push({ ...moved, equipped: false })
-      this.dirtyInventory = true
-      this.dirtyBank = true
-      this.log(`[bank] pindah ke Bank: ${moved.name}`)
-    }
-    return true
+  requestBankLoad() {
+    return this._queueBankAction(() => this._bankSnapshot(this.client))
   }
 
-  moveItemToInventory(itemId, charItemId) {
-    if (!this.client || !this.client.loggedIn) return false
-    if (!itemId || !charItemId) return false
-    this.client.sendXt('bankToInv', this.roomId, String(itemId), String(charItemId))
-    const idx = Array.isArray(this.bank)
-      ? this.bank.findIndex((i) => String(i.char_item_id) === String(charItemId) || String(i.item_id) === String(itemId))
-      : -1
-    if (idx !== -1) {
-      const [moved] = this.bank.splice(idx, 1)
-      if (!Array.isArray(this.inventory)) this.inventory = []
-      this.inventory.push({ ...moved, equipped: false })
-      this.dirtyInventory = true
-      this.dirtyBank = true
-      this.log(`[bank] tarik ke Inventory: ${moved.name}`)
-    }
-    return true
-  }
+  async _moveBankItem(action, item) {
+    const client = this.client
+    if (this.stopping || !client?.loggedIn || !this.inventoryLoaded) return false
+    if (!this.bankLoaded && !await this._bankSnapshot(client)) return false
+    if (this.stopping || !client.loggedIn || client !== this.client) return false
+    const toBank = action === 'to_bank'
+    const itemId = String(item.item_id ?? '')
+    const charItemId = String(item.char_item_id ?? '')
+    if (!/^\d+$/.test(itemId) || !/^\d+$/.test(charItemId)) return false
+    const matches = (entry) => entry.item_id === itemId && entry.char_item_id === charItemId
+    const source = (toBank ? this.inventory : this.bank) || []
+    const target = (toBank ? this.bank : this.inventory) || []
+    const found = source.find(matches)
+    if (!found || (toBank && found.equipped)) return false
+    const oldQty = getItemQtyFromList(target, found.name)
 
-  async autoBankAcItems() {
-    if (!this.client || !this.client.loggedIn || !Array.isArray(this.inventory)) return 0
-    const candidates = this.inventory.filter((i) => {
-      if (!i.ac || i.equipped) return false
-      const nl = String(i.name || '').toLowerCase()
-      if (this.stopItem && nl.includes(this.stopItem.toLowerCase())) return false
-      if (this.targetClassUnlock && nl.includes(this.targetClassUnlock.toLowerCase())) return false
-      for (const req of this.scriptNeededItems) {
-        if (nl === req || nl.includes(req)) return false
+    if (!client.sendXt(toBank ? 'bankFromInv' : 'bankToInv', this.roomId, itemId, charItemId)) return false
+    // Confirm the move using fresh inventory and bank snapshots.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await this._abortableSleep(300)
+      if (this.stopping || client !== this.client || !client.loggedIn) return false
+      const inventory = this._waitFor(this.invWaiters, 3500)
+      client.sendXt('retrieveInventory', this.roomId, this.userId)
+      const [inventoryOk, bankOk] = await Promise.all([inventory, this._bankSnapshot(client)])
+      if (!inventoryOk || !bankOk) return false
+      const afterSource = (toBank ? this.inventory : this.bank) || []
+      const afterTarget = (toBank ? this.bank : this.inventory) || []
+      if (!afterSource.some(matches) && getItemQtyFromList(afterTarget, found.name) - oldQty >= found.quantity) {
+        this._touchProgress()
+        this.log(`[bank] perpindahan terkonfirmasi: ${found.name}`)
+        return true
       }
-      return i.type !== 'Class'
+    }
+    this.log(`[bank] perubahan belum terkonfirmasi: ${found.name}`)
+    return false
+  }
+
+  _moveNamedBankItem(action, name) {
+    return this._queueBankAction(async () => {
+      if (action === 'to_inventory' && !this.bankLoaded && !await this._bankSnapshot(this.client)) return false
+      const source = action === 'to_bank' ? this.inventory : this.bank
+      const found = (source || []).find((item) => normalizeName(item.name) === normalizeName(name))
+      return found ? this._moveBankItem(action, found) : false
     })
-    let moved = 0
-    for (const item of candidates.slice(0, 15)) {
-      if (this.stopping || !this.client?.loggedIn) break
-      if (this.moveItemToBank(item.item_id, item.char_item_id)) {
+  }
+
+  autoBankAcItems() {
+    return this._queueBankAction(async () => {
+      if (!this.client?.loggedIn || !Array.isArray(this.inventory)) return 0
+      const classTargets = this.targetClassUnlock.split('/').map(normalizeName)
+      const candidates = this.inventory.filter((item) => {
+        const name = normalizeName(item.name)
+        return item.ac && !item.equipped && item.type !== 'Class'
+          && name !== normalizeName(this.stopItem) && !classTargets.includes(name) && !this.scriptNeededItems.has(name)
+      })
+      let moved = 0
+      for (const item of candidates.slice(0, 15)) {
+        if (this.stopping || !this.client?.loggedIn || !await this._moveBankItem('to_bank', item)) break
         moved += 1
-        await this._abortableSleep(450)
       }
+      if (moved > 0) this.log(`[bank] auto-bank selesai: ${moved} item AC disimpan`)
+      return moved
+    })
+  }
+
+  async bankAction(action, item = {}) {
+    if (this.stopping || !this.client?.loggedIn) {
+      return { ok: false, live: false, error: 'Bot belum tersambung ke AQW.' }
     }
-    if (moved > 0) this.log(`[bank] auto-bank selesai: ${moved} item AC disimpan`)
-    return moved
+    if (action === 'auto_bank_ac') {
+      const moved = await this.autoBankAcItems()
+      return { ok: true, live: true, moved, cache_synced: await this._flushBankSnapshot() }
+    }
+    if (!['load', 'to_bank', 'to_inventory'].includes(action)) {
+      return { ok: false, live: true, error: 'Aksi Bank tidak dikenal.' }
+    }
+    const ok = action === 'load' ? await this.requestBankLoad()
+      : await this._queueBankAction(() => this._moveBankItem(action, item))
+    return ok
+      ? { ok: true, live: true, cache_synced: await this._flushBankSnapshot() }
+      : { ok: false, live: true, error: 'Perubahan Bank belum terkonfirmasi.' }
+  }
+
+  async _flushBankSnapshot() {
+    if (!await this.flush()) return false
+    if (this.dirtyInventory || this.dirtyBank) return this.flush()
+    return true
   }
 
   _cleanupTimers() {
@@ -487,35 +663,70 @@ export class BotSession {
     let attempt = 0
     while (!this.stopping) {
       try {
-        await this._connectAndExecute()
+        try {
+          await this._connectAndExecute()
+        } finally {
+          this.client?.destroy()
+          this.client = null
+          this._wakeAllWaiters()
+        }
         if (this.stopping || !this.loopScript) break
       } catch (err) {
         if (this.stopping) break
         this.log(`[net] terputus: ${err.message}`)
-        if (!this.autoReconnect) throw err
+        if (!this.autoReconnect || err instanceof ScriptControlError) throw err
         attempt += 1
         this.summary.reconnects = attempt
         const waitMs = Math.min(30000, 2000 * attempt)
         this.summary.stage = `Reconnect dalam ${Math.round(waitMs / 1000)}s...`
-        await this.flush()
+        void this.flush()
         await this._abortableSleep(waitMs)
       }
     }
 
-    if (!this.stopping) {
-      this.summary.state = 'stopped'
-      await this.flush({ state: 'stopped', stop_reason: 'Script selesai (mode non-loop)', force: true })
-      this._cleanupTimers()
+    if (!this.stopping) await this._finish('Script selesai (mode non-loop)')
+  }
+
+  _resetConnectionState() {
+    this.roomId = 1
+    this.currentMap = ''
+    this.currentCell = 'Enter'
+    this.currentPad = 'Spawn'
+    this.inventoryLoaded = false
+    this.bankLoaded = false
+    this.joinedFirstRoom = false
+    this.inCombat = false
+    this.playerDead = false
+    this.playerHp = 0
+    this.playerMaxHp = 0
+    this.logoutWarningCount = 0
+    this.actionId = 0
+    this.lastTferAt = 0
+    this.roomMonsters = []
+    this.activeCombatTarget = null
+    this.summary.target = null
+    this.userDataLoaded = false
+    this.questStrings = null
+    this.activeTurnInQuestId = null
+    this.skillLastUsed.clear()
+    this.dropMap.clear()
+    if (this.tempInventory.size > 0) {
+      this.tempInventory.clear()
+      this.dirtyInventory = true
     }
   }
 
   async _connectAndExecute() {
+    this._resetConnectionState()
     this.log(`[auth] login HTTP ke API AQW untuk ${this.username}...`)
     const auth = await aqwHttpLogin({
       username: this.username,
       password: this.password,
       loginUrl: this.loginUrl,
+      signal: this.sessionAbort.signal,
     })
+    if (this.stopping) return
+    this.authToken = auth.token
     this.userId = auth.userId
     this.username = auth.username
 
@@ -549,8 +760,9 @@ export class BotSession {
     const client = new SmartFoxClient({ host: chosen.ip, port: chosen.port })
     this.client = client
 
+    let timeout
     const loginDone = new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Timeout menunggu loginResponse')), 15000)
+      timeout = setTimeout(() => reject(new Error('Timeout menunggu loginResponse')), 15000)
       let loginSent = false
 
       client.on('tx', (pkt) => {
@@ -587,41 +799,40 @@ export class BotSession {
         clearTimeout(timeout)
         reject(new Error(msg))
       }))
-      client.on('json', (json) => this._handleJson(json))
+      client.on('json', (json) => {
+        if (!this.stopping && this.client === client) this._handleJson(json)
+      })
       client.on('error', (err) => this.log(`[socket-err] ${err.message}`))
-      client.on('close', ({ closedByCaller }) => {
-        if (!closedByCaller) {
-          clearTimeout(timeout)
-          reject(new Error('Socket ditutup oleh server.'))
-        }
+      client.on('close', () => {
+        clearTimeout(timeout)
+        if (this.client === client) this._wakeAllWaiters()
+        reject(new Error('Koneksi socket ditutup.'))
       })
     })
 
-    await client.connect()
-    await loginDone
+    try {
+      await Promise.all([client.connect(), loginDone])
+    } finally {
+      clearTimeout(timeout)
+    }
+    if (this.stopping) return
+    if (!client.connected) throw new Error('Socket ditutup setelah login.')
 
     client.loggedIn = true
     this.log(`[auth] loginResponse sukses (userId=${this.userId})`)
-
-    const initDone = new Promise((resolve) => {
-      const doneTimer = setTimeout(resolve, 7500)
-      const check = () => {
-        if (this.joinedFirstRoom && this.inventoryLoaded) {
-          clearTimeout(doneTimer)
-          resolve()
-        }
-      }
-      this.moveWaiters.push(check)
-      this.invWaiters.push(check)
-    })
-
+    const room = this._waitFor(this.moveWaiters, 7500)
+    const inventory = this._waitFor(this.invWaiters, 7500)
     client.sendXt('firstJoin', 1)
     await this._abortableSleep(600)
     if (this.stopping) return
     client.sendXt('retrieveInventory', this.roomId, this.userId)
     client.sendXt('getQuests', this.roomId)
-    await initDone
+    const [joined, loaded] = await Promise.all([room, inventory])
     if (this.stopping) return
+    if (!joined || !loaded || !client.connected) throw new Error('Inisialisasi room atau inventory belum terkonfirmasi.')
+    if (!this.userDataLoaded && this.userId) {
+      client.sendXt('retrieveUserData', this.roomId, this.userId)
+    }
 
     if (Array.isArray(this.inventory)) {
       const equippedClass = this.inventory.find((i) => (i.type === 'Class' || i.slot.toLowerCase() === 'ar') && i.equipped)
@@ -629,7 +840,7 @@ export class BotSession {
         const clsItem = this.inventory.find(
           (i) =>
             (i.type === 'Class' || i.slot.toLowerCase() === 'ar') &&
-            i.name.toLowerCase() === this.selectedClass.toLowerCase(),
+            normalizeName(i.name) === normalizeName(this.selectedClass),
         )
         if (clsItem && !clsItem.equipped) {
           client.sendXt('equipItem', this.roomId, clsItem.item_id)
@@ -700,23 +911,108 @@ export class BotSession {
     }
   }
 
-  _recordItemGain(name, qty = 1, itemId = '') {
-    if (!name) return 0
-    const key = name.toLowerCase()
-    const nextQty = (this.sessionItems.get(key) || 0) + qty
-    this.sessionItems.set(key, nextQty)
-    let entry = this.summary.items.find((i) => i.name.toLowerCase() === key)
+  _recordItemGain(name, qty, itemId) {
+    if (!name || qty <= 0) return
+    const key = normalizeName(name)
+    const total = (this.sessionItems.get(key) || 0) + qty
+    this.sessionItems.set(key, total)
+    let entry = this.summary.items.find((item) => normalizeName(item.name) === key)
     if (!entry) {
       entry = { item_id: itemId || name, name, quantity: 0 }
       this.summary.items.push(entry)
     }
-    entry.quantity = nextQty
+    entry.quantity = total
+    this._touchProgress()
+  }
 
-    if (this.stopItem && key === this.stopItem.toLowerCase() && nextQty >= this.stopQty) {
-      this.log(`[stop-cond] target tercapai: ${name} (${nextQty}/${this.stopQty})`)
-      this.stop(`Target item tercapai: ${name} (${nextQty}x)`)
+  _checkStopItem() {
+    if (this.stopping || !this.stopItem) return
+    const qty = this.sessionItems.get(normalizeName(this.stopItem)) || 0
+    if (qty >= this.stopQty) {
+      this.log(`[stop-cond] target tercapai: ${this.stopItem} (${qty}/${this.stopQty})`)
+      void this.stop(`Target item tercapai: ${this.stopItem} (${qty}x)`)
     }
-    return nextQty
+  }
+
+  _requestDrop(itemId, name = '', details = {}) {
+    if (this.stopping || !/^[1-9]\d*$/.test(itemId)) return
+    if (!name && (this.dropMode !== 'all' || parseDropList(this.dropBlacklist).length)) return
+    const now = Date.now()
+    for (const [id, drop] of this.dropMap) {
+      if (now - drop.requestedAt >= 60_000) this.dropMap.delete(id)
+    }
+    const existing = this.dropMap.get(itemId)
+    if (existing && now - existing.requestedAt < 10_000) return
+    const decision = decideDropAction(name || itemId, {
+      dropMode: this.dropMode,
+      whitelist: this.dropWhitelist,
+      blacklist: this.dropBlacklist,
+      scriptNeededItems: this.scriptNeededItems,
+      stopItem: this.stopItem,
+    })
+    if (decision.action === 'reject') {
+      this.summary.drops_rejected += 1
+      this.log(`[drop] tolak (${decision.reason}): ${name || itemId}`)
+      return
+    }
+    if (this.client?.sendXt('getDrop', this.roomId, itemId)) {
+      this.dropMap.set(itemId, { ...details, name, requestedAt: now })
+      this.log(`[drop] meminta ${name || itemId} (${decision.reason})`)
+    }
+  }
+
+  _applyItemUpdate(items, removing) {
+    for (const [key, raw] of Object.entries(items)) {
+      if (!raw || typeof raw !== 'object') continue
+      const itemId = String(raw.ItemID ?? raw.item_id ?? key)
+      const pending = this.dropMap.get(itemId)
+      const existing = this.inventory?.find((item) => item.item_id === itemId
+        && (!raw.CharItemID || item.char_item_id === String(raw.CharItemID)))
+      const name = String(raw.sName ?? raw.name ?? existing?.name ?? pending?.name ?? '').trim()
+      if (!name) continue
+      const nameKey = normalizeName(name)
+      const isTemp = Boolean(Number(raw.bTemp ?? raw.bTempItem ?? 0))
+        || (removing && !existing && this.tempInventory.has(nameKey))
+      const oldQty = isTemp ? this.tempInventory.get(nameKey) || 0 : existing?.quantity || 0
+      const delta = Number(raw.iQty ?? raw.quantity ?? 1)
+      const qty = Math.max(0, Number(raw.iQtyNow ?? (removing ? oldQty - delta : oldQty + delta)))
+      if (!Number.isFinite(qty)) continue
+
+      if (isTemp) {
+        if (qty === 0) this.tempInventory.delete(nameKey)
+        else this.tempInventory.set(nameKey, qty)
+      } else if (existing) {
+        if (qty === 0) this.inventory = this.inventory.filter((item) => item !== existing)
+        else existing.quantity = qty
+      } else if (qty > 0 && !removing) {
+        this.inventory ||= []
+        this.inventory.push(normalizeServerItem({ ...raw, ItemID: itemId, sName: name, iQty: qty }, this.inventory.length))
+      }
+
+      this.dirtyInventory = true
+      const gained = qty - oldQty
+      if (gained <= 0 || removing) continue
+      this._recordItemGain(name, gained, itemId)
+      if (pending && (!pending.name || normalizeName(pending.name) === nameKey)) {
+        this.dropMap.delete(itemId)
+        this.summary.drops_accepted += 1
+        this.log(`[drop] diterima: ${name} x${gained}`)
+        if (pending.isAc || pending.rarity >= 30 || nameKey === normalizeName(this.stopItem)) {
+          this._queueEvent('rare_drop', `Drop Didapat: ${name}`, `${this.username} mendapatkan ${name} x${gained}.`, { Item: name, Qty: String(gained) })
+        }
+      }
+      const aliases = this.targetClassUnlock.split('/').map(normalizeName).filter(Boolean)
+      const type = mapServerItemType(raw.sType ?? raw.type ?? existing?.type)
+      const slot = normalizeName(raw.sES ?? raw.slot ?? existing?.slot)
+      if ((type === 'Class' || slot === 'ar') && aliases.includes(nameKey)) {
+        this.log(`[class] ${name} berhasil didapatkan!`)
+        this._queueEvent('class_unlocked', `Class Unlock: ${name}`, `${this.username} berhasil mendapatkan class ${name}.`, { Class: name })
+        void this.stop(`Class ${name} berhasil didapatkan!`)
+        return
+      }
+    }
+    this._refreshRequirements()
+    this._checkStopItem()
   }
 
   _handleXt(pkt, onLoginOk, onLoginFail) {
@@ -738,7 +1034,15 @@ export class BotSession {
     }
 
     if (pkt.cmd === 'warning' || pkt.cmd === 'notify') {
-      this.log(`[warn] ${pkt.args.join(' ')}`)
+      const msg = pkt.args.join(' ')
+      this.log(`[warn] ${msg}`)
+      if (this.activeTurnInQuestId && /(quest|turn-?in|complete|requirement|one.?time|inventory full|failed)/i.test(msg)) {
+        this._notifyWaiters(this.turnInWaiters, {
+          ok: false,
+          questId: this.activeTurnInQuestId,
+          message: msg || 'Quest gagal diselesaikan.',
+        })
+      }
       return
     }
 
@@ -750,36 +1054,18 @@ export class BotSession {
 
     if (pkt.cmd === 'ccqr') {
       this.summary.quests_completed += 1
-      this.lastCcqrQuest = String(pkt.args[1] || '')
+      this.lastCcqrQuest = String(pkt.args[1] || pkt.args[0] || '')
       this._touchProgress()
       this.log(`[quest] quest #${pkt.args[1] || '?'} selesai! (total=${this.summary.quests_completed})`)
+      this._notifyWaiters(this.turnInWaiters, {
+        ok: true,
+        questId: this.lastCcqrQuest || this.activeTurnInQuestId || '',
+      })
       return
     }
 
     if (pkt.cmd === 'dropItem') {
-      const rawDrop = pkt.args[0] || ''
-      if (rawDrop) {
-        const decision = decideDropAction(rawDrop, {
-          dropMode: this.dropMode,
-          whitelist: this.dropWhitelist,
-          blacklist: this.dropBlacklist,
-          scriptNeededItems: this.scriptNeededItems,
-          stopItem: this.stopItem,
-        })
-        if (decision.action === 'reject') {
-          this.summary.drops_rejected += 1
-          this.log(`[drop] tolak (${decision.reason}): ${rawDrop}`)
-          return
-        }
-        if (/^\d+$/.test(rawDrop)) {
-          this.dropMap.set(rawDrop, rawDrop)
-          this.client?.sendXt('getDrop', this.roomId, rawDrop)
-        }
-        this.summary.drops_accepted += 1
-        this._recordItemGain(rawDrop, 1, rawDrop)
-        this._touchProgress()
-        this.log(`[drop] ambil drop (${decision.reason}): ${rawDrop}`)
-      }
+      this._requestDrop(String(pkt.args[0] || ''), pkt.args[1] || '')
       return
     }
 
@@ -794,6 +1080,7 @@ export class BotSession {
         this._recordRepGain(factionName, repGain)
       }
       if (goldGain > 0 || expGain > 0 || repGain > 0) {
+        this._touchProgress()
         this.log(`[reward] +${goldGain} gold, +${expGain} exp${repGain > 0 ? `, +${repGain} rep (${factionName})` : ''}`)
       }
       return
@@ -803,16 +1090,128 @@ export class BotSession {
     this.log(`[rx] ${pkt.raw}`)
   }
 
+  _applyLevelExp(data) {
+    if (!data || typeof data !== 'object') return
+    const lvlRaw = data.intLevel ?? data.iLvl
+    if (lvlRaw !== undefined && Number.isSafeInteger(Number(lvlRaw)) && Number(lvlRaw) > 0) {
+      this.playerLevel = Number(lvlRaw)
+      this.summary.player_level = this.playerLevel
+    }
+    const expRaw = data.intExp ?? data.xp
+    if (expRaw !== undefined && Number.isFinite(Number(expRaw)) && Number(expRaw) >= 0) {
+      this.playerExp = Math.trunc(Number(expRaw))
+      this.summary.player_exp = this.playerExp
+    }
+    const nextExpRaw = data.intExpToLevel
+    if (nextExpRaw !== undefined && Number.isFinite(Number(nextExpRaw)) && Number(nextExpRaw) > 0) {
+      this.playerExpToLevel = Math.trunc(Number(nextExpRaw))
+      this.summary.player_exp_to_level = this.playerExpToLevel
+    }
+  }
+
   _handleJson(json) {
     const obj = json?.b?.o || json
     const cmd = obj?.cmd
 
-    if (cmd === 'loadInventoryBig' || Array.isArray(obj?.items)) {
-      const rawItems = Array.isArray(obj.items) ? obj.items : []
-      this.inventory = rawItems.map(normalizeServerItem)
+    if (cmd === 'initUserData' || cmd === 'retrieveUserData') {
+      const data = obj?.data && typeof obj.data === 'object' ? obj.data : obj
+      const respName = String(data?.strUsername ?? data?.username ?? data?.strName ?? obj?.strUsername ?? '').trim()
+      const respId = String(data?.UserID ?? data?.userId ?? obj?.uid ?? '').trim()
+      const isOwn =
+        (respName && respName.toLowerCase() === this.username.toLowerCase()) ||
+        (respId && this.userId && respId === String(this.userId)) ||
+        (!respName && !respId)
+      if (isOwn) {
+        const nextQuestStrings = { ...(this.questStrings || {}) }
+        let hasQuestField = false
+        for (const [k, v] of Object.entries(data || {})) {
+          if (/^strQuests\d*$/.test(k) && typeof v === 'string') {
+            nextQuestStrings[k] = v
+            hasQuestField = true
+          }
+        }
+        if (hasQuestField) {
+          this.questStrings = nextQuestStrings
+          this.userDataLoaded = true
+        }
+        if (data.intGold !== undefined || data.iGold !== undefined) {
+          this.gold = Number(data.intGold ?? data.iGold)
+          this.dirtyInventory = true
+        }
+        if (data.intCoins !== undefined || data.iCoins !== undefined) {
+          this.acs = Number(data.intCoins ?? data.iCoins)
+          this.dirtyInventory = true
+        }
+        this._applyLevelExp(data)
+        this._refreshRequirements()
+        this._notifyWaiters(this.userDataWaiters, true)
+      }
+      return
+    }
+
+    if (cmd === 'updateQuest') {
+      const slot = Number(obj?.iIndex)
+      const val = Number(obj?.iValue)
+      if (Number.isSafeInteger(slot) && slot >= 0 && Number.isSafeInteger(val) && val >= 0) {
+        this.questStrings = updateQuestSlotValue(this.questStrings, slot, val)
+        this.userDataLoaded = true
+        this._refreshRequirements()
+        this.log(`[quest] progres update slot=${slot} nilai=${val}`)
+      }
+      return
+    }
+
+    if (cmd === 'levelUp' || cmd === 'balance') {
+      this._applyLevelExp(obj)
+      return
+    }
+
+    if (cmd === 'getQuests' && obj?.quests) {
+      const entries = Array.isArray(obj.quests) ? obj.quests : Object.entries(obj.quests).map(([k, q]) => ({ QuestID: k, ...(q || {}) }))
+      for (const q of entries) {
+        if (!q || typeof q !== 'object') continue
+        const qid = String(q.QuestID ?? q.id ?? '').trim()
+        if (!qid) continue
+        const slot = /^-?\d+$/.test(String(q.iSlot ?? '')) ? Number(q.iSlot) : -1
+        const value = /^\d+$/.test(String(q.iValue ?? '')) ? Number(q.iValue) : 0
+        this.questMeta.set(qid, { slot, value, name: String(q.sName ?? q.name ?? '') })
+      }
+      this._refreshRequirements()
+      this._notifyWaiters(this.questMetaWaiters, true)
+      return
+    }
+
+    if (cmd === 'buyItem') {
+      this._notifyWaiters(this.buyWaiters, obj)
+      return
+    }
+
+    if (cmd === 'loadBank' || Array.isArray(obj?.bankItems)) {
+      const items = obj?.bankItems ?? obj?.items
+      if (!items || typeof items !== 'object') return
+      this.bank = Object.values(items).filter(Boolean).map(normalizeServerItem)
+      this.bankLoaded = true
+      this.dirtyBank = true
+      this._refreshRequirements()
+      this.log(`[bank] loaded ${this.bank.length} item dari Bank`)
+      this._notifyWaiters(this.bankWaiters, true)
+      return
+    }
+
+    if (cmd === 'loadInventoryBig' || cmd === 'loadInventory' || (!cmd && Array.isArray(obj?.items))) {
+      if (!obj?.items || typeof obj.items !== 'object') return
+      const rawItems = Object.values(obj.items).filter(Boolean)
+      const previousInventory = JSON.stringify(this.inventory)
+      this.inventory = rawItems.filter((item) => !Number(item.bTemp ?? item.bTempItem ?? 0)).map(normalizeServerItem)
+      for (const item of rawItems) {
+        if (Number(item.bTemp ?? item.bTempItem ?? 0) && item.sName) {
+          const qty = Number(item.iQtyNow ?? item.iQty ?? 0)
+          if (Number.isFinite(qty)) this.tempInventory.set(normalizeName(item.sName), qty)
+        }
+      }
       if (obj.iGold !== undefined) this.gold = Number(obj.iGold)
       if (obj.iCoins !== undefined) this.acs = Number(obj.iCoins)
-      if (obj.iLvl !== undefined) this.playerLevel = Number(obj.iLvl)
+      this._applyLevelExp(obj)
       if (obj.iBagSlots !== undefined) this.bagSlots = Math.max(10, Number(obj.iBagSlots))
       if (obj.iBankSlots !== undefined) this.bankSlots = Math.max(10, Number(obj.iBankSlots))
       if (Array.isArray(obj.factions)) {
@@ -823,7 +1222,7 @@ export class BotSession {
         .map((i) => ({ name: i.name, equipped: i.equipped }))
       this.inventoryLoaded = true
       this.dirtyInventory = true
-      this._touchProgress()
+      if (previousInventory !== JSON.stringify(this.inventory)) this._touchProgress()
       this._checkResourceWarnings()
       this._refreshRequirements()
       this.log(`[inv] loaded ${this.inventory.length}/${this.bagSlots} items${this.reputation ? `, ${this.reputation.length} factions` : ''}`)
@@ -843,7 +1242,7 @@ export class BotSession {
         const owned = this.inventory.find(
           (i) =>
             (i.type === 'Class' || i.slot.toLowerCase() === 'ar') &&
-            aliases.some((a) => i.name.toLowerCase().includes(a)),
+            aliases.includes(normalizeName(i.name)),
         )
         if (owned) {
           this.log(`[class] kamu sudah memiliki ${owned.name} di inventory — tetap lanjut farming sampai kamu tekan Stop.`)
@@ -851,37 +1250,26 @@ export class BotSession {
           this.log(`[class] target unlock: ${this.targetClassUnlock} (loop terus sampai kamu tekan Stop)`)
         }
       }
-      for (const fn of this.invWaiters.splice(0)) fn()
-      return
-    }
-
-    if (cmd === 'loadBank' || (obj?.bankItems && Array.isArray(obj.bankItems))) {
-      const rawBank = Array.isArray(obj?.items)
-        ? obj.items
-        : Array.isArray(obj?.bankItems)
-          ? obj.bankItems
-          : []
-      this.bank = rawBank.map(normalizeServerItem)
-      this.bankLoaded = true
-      this.dirtyBank = true
-      this._refreshRequirements()
-      this.log(`[bank] loaded ${this.bank.length} item dari Bank`)
-      for (const fn of this.bankWaiters.splice(0)) fn()
+      this._notifyWaiters(this.invWaiters, true)
       return
     }
 
     if (cmd === 'loadShop' && obj?.shopinfo) {
-      for (const fn of this.shopWaiters.splice(0)) fn(obj.shopinfo)
+      this._notifyWaiters(this.shopWaiters, obj.shopinfo)
       return
     }
 
     if (cmd === 'moveToArea') {
+      const previousMap = this.currentMap
+      const previousRoom = this.roomId
       if (obj?.areaId) this.roomId = Number(obj.areaId)
       this.currentMap = mapBase(obj?.areaName || '')
       this.currentCell = 'Enter'
       this.currentPad = 'Spawn'
       this.inCombat = false
       this.joinedFirstRoom = true
+      if (previousMap !== this.currentMap || previousRoom !== this.roomId) this._touchProgress()
+      this.dropMap.clear()
 
       const defs = new Map()
       if (Array.isArray(obj?.mondef)) {
@@ -913,78 +1301,46 @@ export class BotSession {
 
       const mobNames = Array.from(new Set(this.roomMonsters.map((m) => m.name))).slice(0, 4).join(', ')
       this.log(`[map] masuk ${obj.areaName || this.currentMap} (roomId=${this.roomId}, mobs=${this.roomMonsters.length}${mobNames ? `: ${mobNames}` : ''})`)
-      for (const fn of this.moveWaiters.splice(0)) fn()
+      this._notifyWaiters(this.moveWaiters, this.currentMap || true)
       return
     }
 
     if (cmd === 'dropItem' && obj?.items && typeof obj.items === 'object') {
-      for (const [itemId, itemObj] of Object.entries(obj.items)) {
-        const name = String(itemObj?.sName || '')
-        const qty = Number(itemObj?.iQty || 1)
-        const isAc = Boolean(Number(itemObj?.bCoins || 0))
-        const rarity = Number(itemObj?.iRty || 0)
-        const decision = decideDropAction(name || itemId, {
-          dropMode: this.dropMode,
-          whitelist: this.dropWhitelist,
-          blacklist: this.dropBlacklist,
-          scriptNeededItems: this.scriptNeededItems,
-          stopItem: this.stopItem,
+      for (const [key, item] of Object.entries(obj.items)) {
+        this._requestDrop(String(item?.ItemID ?? key), String(item?.sName || ''), {
+          isAc: Boolean(Number(item?.bCoins || 0)),
+          rarity: Number(item?.iRty || 0),
         })
-        if (decision.action === 'reject') {
-          this.summary.drops_rejected += 1
-          this.log(`[drop] tolak (${decision.reason}): ${name || itemId} ×${qty}`)
-          continue
-        }
-        if (name) this.dropMap.set(name.toLowerCase(), String(itemId))
-        this.client?.sendXt('getDrop', this.roomId, String(itemId))
-        this.summary.drops_accepted += 1
-        this._recordItemGain(name || itemId, qty, String(itemId))
-        this._touchProgress()
-        this.log(`[drop] auto-pickup (${decision.reason}): ${name || itemId} ×${qty} (id=${itemId})`)
-        if (isAc || rarity >= 30 || (this.stopItem && name.toLowerCase().includes(this.stopItem.toLowerCase()))) {
-          this._queueEvent('rare_drop', `Drop Didapat: ${name || itemId}`, `${this.username} mendapatkan ${name || itemId} ×${qty}${isAc ? ' [AC]' : ''}.`, { Item: name || itemId, Qty: String(qty) })
-        }
       }
       return
     }
 
-    if (cmd === 'addItems' && obj?.items && typeof obj.items === 'object') {
-      for (const [itemId, itemObj] of Object.entries(obj.items)) {
-        const name = String(itemObj?.sName || '')
-        const qty = Number(itemObj?.iQtyNow ?? itemObj?.iQty ?? 1)
-        const isTemp = Boolean(Number(itemObj?.bTemp || 0))
-        if (name) {
-          if (isTemp) {
-            this.tempInventory.set(name.toLowerCase(), qty)
-          } else {
-            this.sessionItems.set(name.toLowerCase(), qty)
-          }
-          this._touchProgress()
-          if (this.targetClassUnlock && !this.targetClassUnlock.toLowerCase().startsWith('all')) {
-            const aliases = this.targetClassUnlock.split('/').map((s) => s.trim().toLowerCase()).filter(Boolean)
-            if (aliases.some((a) => name.toLowerCase().includes(a))) {
-              this.log(`[class] selamat! ${name} berhasil didapatkan!`)
-              this._queueEvent('class_unlocked', `Class Unlock: ${name}`, `Selamat! ${this.username} berhasil mendapatkan class ${name}.`, { Class: name })
-              this.stop(`Class ${name} berhasil didapatkan!`)
-            }
-          }
-        }
-      }
-      this._refreshRequirements()
+    if ((cmd === 'addItems' || cmd === 'removeItems') && obj?.items && typeof obj.items === 'object') {
+      this._applyItemUpdate(obj.items, cmd === 'removeItems')
       return
     }
 
     if (cmd === 'ccqr') {
+      const qid = String(obj.QuestID || '')
+      const ok = obj.bSuccess === undefined ? true : Boolean(Number(obj.bSuccess) !== 0 && obj.bSuccess !== false)
+      const msg = String(obj.msg ?? obj.sMsg ?? '')
+      if (!ok) {
+        this.log(`[quest] turn-in gagal #${qid || '?'}: ${msg || 'ditolak server'}`)
+        this._notifyWaiters(this.turnInWaiters, { ok: false, questId: qid, message: msg || 'Turn-in ditolak server.' })
+        return
+      }
       this.summary.quests_completed += 1
-      this.lastCcqrQuest = String(obj.QuestID || '')
+      this.lastCcqrQuest = qid
+      this._touchProgress()
       const repGain = Number(obj.iRep || 0)
       const facName = String(obj.sFactionName || this.targetFaction || '')
-      this.log(`[quest] turn-in sukses! #${obj.QuestID || '?'} (+${repGain} rep, +${obj.iGold || 0} gold)`)
+      this.log(`[quest] turn-in sukses! #${qid || '?'} (+${repGain} rep, +${obj.iGold || 0} gold)`)
       if (Number(obj.iGold) > 0) this.summary.gold += Number(obj.iGold)
       if (Number(obj.iExp) > 0) this.summary.exp += Number(obj.iExp)
       if (repGain > 0 && facName) {
         this._recordRepGain(facName, repGain)
       }
+      this._notifyWaiters(this.turnInWaiters, { ok: true, questId: qid })
       return
     }
 
@@ -1000,10 +1356,12 @@ export class BotSession {
           const target = this.roomMonsters.find((m) => m.monMapId === String(mid))
           if (target) {
             const prevState = target.state
+            const previousHp = target.hp
             if (mState.intHP !== undefined) target.hp = Math.max(0, Number(mState.intHP))
             if (mState.intHPMax !== undefined) target.hpMax = Math.max(1, Number(mState.intHPMax))
             if (mState.intState !== undefined) target.state = Number(mState.intState)
             if (this.summary.target && this.summary.target.id === target.monMapId) {
+              if (target.monMapId === this.activeCombatTarget && target.hp < previousHp) this._touchProgress()
               this.summary.target.hp = target.hp
               this.summary.target.hp_max = target.hpMax
             }
@@ -1013,8 +1371,10 @@ export class BotSession {
               if (this.summary.target && this.summary.target.id === target.monMapId) {
                 this.summary.target.hp = 0
               }
-              this.summary.kills += 1
-              this._touchProgress()
+              if (target.monMapId === this.activeCombatTarget) {
+                this.summary.kills += 1
+                this._touchProgress()
+              }
               this.log(`[kill] ${target.name} mati! (total kill=${this.summary.kills})`)
             }
           }
@@ -1067,14 +1427,9 @@ export class BotSession {
       return
     }
 
-    const shopInfo = await new Promise((resolve) => {
-      const t = setTimeout(() => resolve(null), 4000)
-      this.shopWaiters.push((info) => {
-        clearTimeout(t)
-        resolve(info)
-      })
-      client.sendXt('loadShop', this.roomId, shopId)
-    })
+    const shop = this._waitFor(this.shopWaiters, 4000)
+    client.sendXt('loadShop', this.roomId, shopId)
+    const shopInfo = await shop
 
     const shopItems = Array.isArray(shopInfo?.items) ? shopInfo.items : []
     if (shopItems.length === 0) {
@@ -1104,16 +1459,6 @@ export class BotSession {
     await this._abortableSleep(900)
   }
 
-  _waitForMove(timeoutMs = 7000) {
-    return new Promise((resolve) => {
-      const t = setTimeout(resolve, timeoutMs)
-      this.moveWaiters.push(() => {
-        clearTimeout(t)
-        resolve()
-      })
-    })
-  }
-
   async _moveToCell(client, cell, pad = 'Left') {
     const targetCell = String(cell || 'Enter')
     if (this.currentCell === targetCell) return
@@ -1139,22 +1484,28 @@ export class BotSession {
   _findMonster(targetName = '*') {
     const alive = this.roomMonsters.filter((m) => m.state !== 0 && m.hp > 0)
     if (targetName && targetName !== '*') {
-      const t = targetName.toLowerCase()
-      const aliveMatch = alive.find((m) => m.name.toLowerCase().includes(t))
-      if (aliveMatch) return aliveMatch
-      const anyMatch = this.roomMonsters.find((m) => m.name.toLowerCase().includes(t))
-      if (anyMatch) return anyMatch
+      const target = normalizeName(targetName)
+      return alive.find((mob) => normalizeName(mob.name) === target)
+        || this.roomMonsters.find((mob) => normalizeName(mob.name) === target)
+        || null
     }
     // Prefer monster in current cell first
     return alive.find((m) => m.frame === this.currentCell) || alive[0] || this.roomMonsters[0] || null
   }
 
   async _fightUntilKill(client, targetName = '*', maxMs = 40000) {
-    const mob = this._findMonster(targetName)
+    const deadline = Date.now() + maxMs
+    let mob = this._findMonster(targetName)
     if (!mob) {
-      this.log(`[combat] tidak ada monster di ${this.currentMap || 'room ini'}`)
-      return
+      this.log(`[combat] monster ${targetName} tidak ditemukan di ${this.currentMap || 'room ini'}`)
+      await this._abortableSleep(500)
+      return false
     }
+    while (!this.stopping && client.connected && Date.now() < deadline && (mob.state === 0 || mob.hp <= 0)) {
+      await this._abortableSleep(400)
+      mob = this._findMonster(targetName) || mob
+    }
+    if (this.stopping || !client.connected || Date.now() >= deadline) return false
 
     // Automatically jump to the cell where this monster actually spawns!
     if (mob.frame && mob.frame !== this.currentCell) {
@@ -1173,8 +1524,7 @@ export class BotSession {
     this.log(
       `[combat] (${this.classProfile.label} • ${effectiveMode.toUpperCase()}) serang ${mob.name} (id=${mob.monMapId}, cell=${mob.frame}, hp=${mob.hp})`,
     )
-    const deadline = Date.now() + maxMs
-    const startKills = this.summary.kills
+    this.activeCombatTarget = mob.monMapId
     let swings = 0
 
     while (!this.stopping && client.connected && Date.now() < deadline) {
@@ -1184,8 +1534,7 @@ export class BotSession {
         continue
       }
 
-      // Stop once target died or kill counter increased
-      if (mob.state === 0 || mob.hp <= 0 || this.summary.kills > startKills) {
+      if (mob.state === 0 || mob.hp <= 0) {
         break
       }
 
@@ -1202,17 +1551,142 @@ export class BotSession {
       await this._abortableSleep(950)
     }
 
+    this.activeCombatTarget = null
     if (swings > 0 && mob.state !== 0 && mob.hp > 0 && !this.stopping) {
       this.log(`[combat] ${mob.name} selesai giliran (${swings} skill)`)
     }
+    return mob.state === 0 || mob.hp <= 0
+  }
+
+  async _loadShopInfo(client, shopId) {
+    const shop = this._waitFor(this.shopWaiters, 5000, (info) => Number(info?.ShopID) === Number(shopId))
+    client.sendXt('loadShop', this.roomId, shopId)
+    return await shop
+  }
+
+  _waitPurchaseDecision(pending) {
+    return new Promise((resolve) => {
+      const done = (result) => {
+        clearTimeout(timer)
+        this.purchaseDecisionResolvers.delete(done)
+        resolve(result)
+      }
+      const timer = setTimeout(() => {
+        if (this.pendingPurchase?.purchase_id === pending.purchase_id) {
+          this.pendingPurchase = null
+          this.summary.pending_purchase = null
+        }
+        done({ purchase_id: pending.purchase_id, approve: false, reason: 'Timeout menunggu persetujuan.' })
+      }, 15 * 60 * 1000)
+      this.purchaseDecisionResolvers.add(done)
+    })
+  }
+
+  async _executeBuyItem(client, cmd) {
+    const shopId = Number(cmd.shop_id)
+    const itemName = String(cmd.item || '').trim()
+    const wantQty = Math.max(1, Number(cmd.qty || 1))
+    if (cmd.check_owned !== false) {
+      if (!this.bankLoaded) await this.requestBankLoad().catch(() => false)
+      const ownedQty = getScopedItemQty(this._getConditionState(), itemName, 'total')
+      if (ownedQty >= wantQty) {
+        this.summary.skipped_steps += 1
+        this.log(`[shop] skip beli "${itemName}" — sudah dimiliki (${ownedQty}/${wantQty})`)
+        return
+      }
+    }
+
+    const shopInfo = await this._loadShopInfo(client, shopId)
+    if (this.stopping || !client.connected) return
+    if (!shopInfo || !Array.isArray(shopInfo.items)) {
+      throw new ScriptControlError(`Shop #${shopId} gagal dimuat dari server untuk membeli "${itemName}".`)
+    }
+    const targetKey = normalizeName(itemName)
+    let shopItem = shopInfo.items.find((it) => normalizeName(it?.sName) === targetKey)
+    if (!shopItem) {
+      throw new ScriptControlError(`Item "${itemName}" tidak ditemukan di Shop #${shopId}.`)
+    }
+
+    const price = Number(shopItem.iCost ?? 0)
+    const isAc = Number(shopItem.bCoins ?? 0) !== 0
+    if (isAc) {
+      const pending = {
+        purchase_id: randomUUID(),
+        shop_id: shopId,
+        item_id: String(shopItem.ItemID ?? ''),
+        shop_item_id: String(shopItem.ShopItemID ?? ''),
+        item: String(shopItem.sName || itemName),
+        price,
+        currency: 'AC',
+        qty: 1,
+        requested_at: new Date().toISOString(),
+      }
+      this.pendingPurchase = pending
+      this.summary.pending_purchase = pending
+      this.summary.stage = `Menunggu konfirmasi beli ${pending.item} (${price} AC)`
+      this.log(`[shop] JEDA PERSETUJUAN AC: "${pending.item}" harga ${price} AC (Shop #${shopId}). Pilih Setujui atau Batal di panel.`)
+      await this.flush()
+
+      const decision = await this._waitPurchaseDecision(pending)
+      if (this.stopping || !client.connected) return
+      if (!decision?.approve) {
+        throw new ScriptControlError(`Pembelian AC "${pending.item}" (${price} AC) dibatalkan atau belum disetujui.`)
+      }
+
+      // Single-use approval verified: re-read shop price before sending buyItem
+      const verifiedShop = await this._loadShopInfo(client, shopId)
+      if (this.stopping || !client.connected) return
+      const freshItem = Array.isArray(verifiedShop?.items)
+        ? verifiedShop.items.find((it) => normalizeName(it?.sName) === targetKey)
+        : null
+      if (!freshItem) {
+        throw new ScriptControlError(`Item "${pending.item}" hilang dari Shop #${shopId} saat verifikasi ulang. Pembelian dibatalkan.`)
+      }
+      const freshPrice = Number(freshItem.iCost ?? 0)
+      const freshAc = Number(freshItem.bCoins ?? 0) !== 0
+      if (freshPrice !== price || freshAc !== isAc) {
+        throw new ScriptControlError(
+          `Harga "${pending.item}" berubah (${price} AC -> ${freshPrice} ${freshAc ? 'AC' : 'Gold'}). Pembelian dibatalkan demi keamanan.`,
+        )
+      }
+      shopItem = freshItem
+    }
+
+    const buyWait = this._waitFor(this.buyWaiters, 6000)
+    client.sendXt('buyItem', this.roomId, String(shopItem.ItemID), shopId, String(shopItem.ShopItemID))
+    const buyResult = await buyWait
+    if (this.stopping || !client.connected) return
+    if (!buyResult) {
+      throw new ScriptControlError(`Konfirmasi pembelian "${shopItem.sName}" dari server tidak diterima.`)
+    }
+    const success = Number(buyResult.bitSuccess ?? 0) !== 0
+    if (!success) {
+      throw new ScriptControlError(`Pembelian "${shopItem.sName}" gagal: ${buyResult.strMessage || 'ditolak server'}`)
+    }
+    this.log(`[shop] berhasil membeli "${shopItem.sName}" (${price} ${isAc ? 'AC' : 'Gold'})`)
+    this.refreshInventory()
+    await this._abortableSleep(500)
   }
 
   async _executeCommands(client) {
     const cmds = this.commands.length > 0 ? this.commands : [{ type: 'delay', ms: 2000, label: 'Idle' }]
     let idx = 0
+    const controlSteps = new Set()
 
     while (!this.stopping && client.connected) {
+      if (idx >= cmds.length) {
+        if (!this.loopScript) break
+        idx = 0
+        this.summary.script_restarts += 1
+      }
+      await this._abortableSleep(25)
+      if (this.stopping || !client.connected) break
       const cmd = cmds[idx]
+      const controlOnly = ['label', 'goto', 'require', 'custom'].includes(cmd.type) || cmd.type.startsWith('if_')
+      if (!controlOnly) controlSteps.clear()
+      else if (controlSteps.has(idx)) {
+        throw new ScriptControlError("Script terjebak dalam siklus kondisi atau goto. Tambahkan aksi atau delay.")
+      } else controlSteps.add(idx)
       this.summary.step = idx + 1
       this.summary.steps = cmds.length
       this.summary.stage = cmd.label || cmd.type
@@ -1221,38 +1695,51 @@ export class BotSession {
       if (cmd.type === 'require') {
         // Metadata step tracked in Requirement Tracker checklist
         idx += 1
-      } else if (['if_item', 'if_bank', 'if_rep', 'if_gold', 'if_class', 'if_map'].includes(cmd.type)) {
-        const result = evaluateCondition(cmd, this._getConditionState())
-        if (result.matched) {
-          this.summary.skipped_steps += 1
-          if (cmd.goto && this.labelIndex.has(String(cmd.goto))) {
-            this.log(`[cond] TRUE (${result.label}) → goto [${cmd.goto}]`)
-            idx = this.labelIndex.get(String(cmd.goto))
-            continue
-          }
-          const skipCount = Math.max(1, Number(cmd.skip || 1))
-          this.log(`[cond] TRUE (${result.label}) → skip ${skipCount} step`)
-          idx += skipCount + 1
-          continue
+      } else if (['if_item', 'if_bank', 'if_rep', 'if_gold', 'if_class', 'if_map', 'if_level', 'if_quest'].includes(cmd.type)) {
+        const needsBank = cmd.type === 'if_bank' || (cmd.type === 'if_item' && cmd.scope === 'bank')
+        if (needsBank && !this.bankLoaded && !await this.requestBankLoad()) {
+          if (this.stopping || !client.connected) break
+          throw new Error('Kondisi Bank tidak dapat diperiksa sebelum daftar Bank tersedia.')
         }
-        this.log(`[cond] FALSE (${result.label}) → lanjut`)
-        idx += 1
+        if (cmd.type === 'if_quest') {
+          if (cmd.quest_id && cmd.slot == null && !this.questMeta.has(String(cmd.quest_id))) {
+            const metaWait = this._waitFor(this.questMetaWaiters, 3000)
+            client.sendXt('getQuests', this.roomId, cmd.quest_id)
+            await metaWait
+            if (this.stopping || !client.connected) break
+          }
+          if (!this.userDataLoaded && this.userId) {
+            const udWait = this._waitFor(this.userDataWaiters, 2500)
+            client.sendXt('retrieveUserData', this.roomId, this.userId)
+            await udWait
+            if (this.stopping || !client.connected) break
+          }
+        }
+        const result = evaluateCondition(cmd, this._getConditionState())
+        if (result.unknown) {
+          this.log(`[halt] ${result.reason}`)
+          throw new ScriptControlError(result.reason)
+        }
+        if (result.matched && cmd.goto && this.labelIndex.has(String(cmd.goto))) {
+          this.summary.skipped_steps += 1
+          this.log(`[cond] TRUE (${result.label}) -> goto [${cmd.goto}]`)
+          idx = this.labelIndex.get(String(cmd.goto))
+        } else if (result.matched) {
+          this.summary.skipped_steps += 1
+          const skipCount = Math.max(0, Number(cmd.skip ?? 1))
+          this.log(`[cond] TRUE (${result.label}) -> skip ${skipCount} step`)
+          idx += skipCount + 1
+        } else {
+          this.log(`[cond] FALSE (${result.label}) -> lanjut`)
+          idx += 1
+        }
       } else if (cmd.type === 'bank_load') {
-        this.requestBankLoad()
-        await new Promise((resolve) => {
-          const t = setTimeout(resolve, 4000)
-          this.bankWaiters.push(() => { clearTimeout(t); resolve() })
-        })
+        const loaded = await this.requestBankLoad()
+        if (!loaded && !this.stopping && client.connected) throw new Error('Daftar Bank belum terkonfirmasi.')
         idx += 1
-      } else if (cmd.type === 'bank_in' && cmd.item) {
-        const found = (this.inventory || []).find((i) => i.name.toLowerCase().includes(String(cmd.item).toLowerCase()))
-        if (found) this.moveItemToBank(found.item_id, found.char_item_id)
-        await this._abortableSleep(450)
-        idx += 1
-      } else if (cmd.type === 'bank_out' && cmd.item) {
-        const found = (this.bank || []).find((i) => i.name.toLowerCase().includes(String(cmd.item).toLowerCase()))
-        if (found) this.moveItemToInventory(found.item_id, found.char_item_id)
-        await this._abortableSleep(450)
+      } else if (cmd.type === 'bank_in' || cmd.type === 'bank_out') {
+        const confirmed = await this._moveNamedBankItem(cmd.type === 'bank_in' ? 'to_bank' : 'to_inventory', cmd.item)
+        if (!confirmed && !this.stopping && client.connected) throw new Error(`Perubahan Bank belum terkonfirmasi: ${cmd.item}`)
         idx += 1
       } else if (cmd.type === 'join') {
         const cleanMap = normalizeMapName(cmd.map || 'battleon-99999')
@@ -1260,10 +1747,12 @@ export class BotSession {
           await this._leaveCombatForTransfer(client)
           if (this.stopping || !client.connected) break
           this.lastTferAt = Date.now()
+          const move = this._waitFor(this.moveWaiters, 7000, (map) => map === mapBase(cleanMap))
           client.sendXt('cmd', this.roomId, 'tfer', this.username, cleanMap)
-          await this._waitForMove(7000)
+          if (!await move && !this.stopping && client.connected) {
+            throw new Error(`Perpindahan ke ${cleanMap} belum terkonfirmasi.`)
+          }
           await this._abortableSleep(650)
-          this._touchProgress()
         }
         idx += 1
       } else if (cmd.type === 'move') {
@@ -1274,30 +1763,49 @@ export class BotSession {
         await this._abortableSleep(550)
         idx += 1
       } else if (cmd.type === 'quest_complete') {
-        client.sendXt('tryQuestComplete', this.roomId, cmd.quest_id || '0', -1, 'false')
-        await this._abortableSleep(700)
+        const qid = String(cmd.quest_id || '0')
+        this.activeTurnInQuestId = qid
+        const turnIn = this._waitFor(this.turnInWaiters, 6000, (res) => !res?.questId || String(res.questId) === qid)
+        client.sendXt('tryQuestComplete', this.roomId, qid, -1, 'false')
+        const res = await turnIn
+        this.activeTurnInQuestId = null
+        if (this.stopping || !client.connected) break
+        if (!res) {
+          throw new ScriptControlError(`Konfirmasi turn-in Quest #${qid} tidak diterima server (timeout).`)
+        }
+        if (!res.ok) {
+          throw new ScriptControlError(`Turn-in Quest #${qid} gagal: ${res.message || 'ditolak server'}`)
+        }
+        idx += 1
+      } else if (cmd.type === 'get_map_item') {
+        client.sendXt('getMapItem', this.roomId, String(cmd.map_item_id || '0'))
+        this.log(`[map] ambil map item #${cmd.map_item_id}`)
+        await this._abortableSleep(500)
+        idx += 1
+      } else if (cmd.type === 'buy_item') {
+        await this._executeBuyItem(client, cmd)
         idx += 1
       } else if (cmd.type === 'kill') {
         await this._fightUntilKill(client, cmd.target || '*', 40000)
         idx += 1
       } else if (cmd.type === 'kill_for') {
-        const needItem = String(cmd.item || '').toLowerCase()
         const needQty = Math.max(1, Number(cmd.qty || 1))
-        const existingTotal = getTotalItemQty(this._getConditionState(), cmd.item)
-        if (needItem && existingTotal >= needQty) {
+        if (String(cmd.scope).toLowerCase() === 'bank' && !this.bankLoaded && !await this.requestBankLoad()) {
+          if (this.stopping || !client.connected) break
+          throw new Error('Daftar Bank belum terkonfirmasi.')
+        }
+        const available = () => getScopedItemQty(this._getConditionState(), cmd.item, cmd.scope)
+        if (available() >= needQty) {
           this.summary.skipped_steps += 1
-          this.log(`[farm] skip! ${cmd.item} sudah cukup (${existingTotal}/${needQty} di inv/temp/bank)`)
         } else {
-          let rounds = 0
-          while (!this.stopping && client.connected && rounds < 25) {
-            const have = getTotalItemQty(this._getConditionState(), cmd.item)
-            if (needItem && have >= needQty) {
-              this.log(`[farm] target ${cmd.item} tercapai (${have}/${needQty})`)
-              break
-            }
+          for (let rounds = 0; available() < needQty && rounds < 25 && !this.stopping && client.connected; rounds += 1) {
             await this._fightUntilKill(client, cmd.target || '*', 35000)
-            rounds += 1
+            if (available() < needQty) await this._abortableSleep(500)
           }
+          if (available() < needQty && !this.stopping && client.connected) {
+            throw new Error(`Target ${cmd.item} belum cukup (${available()}/${needQty}).`)
+          }
+          if (available() >= needQty) this.log(`[farm] target ${cmd.item} tercapai (${available()}/${needQty})`)
         }
         idx += 1
       } else if (cmd.type === 'skill') {
@@ -1314,11 +1822,12 @@ export class BotSession {
         await this._abortableSleep(950)
         idx += 1
       } else if (cmd.type === 'get_drop') {
-        const key = String(cmd.item_id || cmd.item || '').toLowerCase()
-        const resolvedId = /^\d+$/.test(key) ? key : (this.dropMap.get(key) || '')
-        if (resolvedId) {
-          client.sendXt('getDrop', this.roomId, resolvedId)
-          this.log(`[drop] ambil ${cmd.item} (id=${resolvedId})`)
+        const key = normalizeName(cmd.item_id || cmd.item)
+        if (/^\d+$/.test(key)) this._requestDrop(key, this.dropMap.get(key)?.name)
+        else {
+          for (const [itemId, offer] of this.dropMap) {
+            if (key === '*' || normalizeName(offer.name) === key) this._requestDrop(itemId, offer.name, offer)
+          }
         }
         await this._abortableSleep(350)
         idx += 1
@@ -1328,20 +1837,10 @@ export class BotSession {
       } else if (cmd.type === 'goto' && cmd.target && this.labelIndex.has(String(cmd.target))) {
         idx = this.labelIndex.get(String(cmd.target))
         this.summary.script_restarts += 1
-        continue
       } else {
         idx += 1
       }
 
-      if (this.stopping) break
-      if (!client.connected) {
-        throw new Error('Koneksi socket terputus di tengah script.')
-      }
-      if (idx >= cmds.length) {
-        if (!this.loopScript) break
-        idx = 0
-        this.summary.script_restarts += 1
-      }
     }
     if (!this.stopping && !client.connected) {
       throw new Error('Koneksi socket ditutup oleh server.')

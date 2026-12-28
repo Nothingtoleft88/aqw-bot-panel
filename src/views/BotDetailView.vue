@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, computed, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   RefreshCw, Play, Square, Search, ArrowLeft, Terminal, Coins, Shield, Package,
@@ -96,9 +96,14 @@ const fetchingClasses = ref(false)
 const classMsg = ref('')
 
 const busy = ref(false)
+const purchaseBusy = ref(false)
 const error = ref('')
 const loading = ref(true)
 let liveTimer = null
+let page = null
+let inventoryRequest = 0
+let uploadRequest = 0
+let monitorRevision = 0
 
 const isRunning = computed(() => bot.value?.status === 'running')
 const summary = computed(() => bot.value?.latest_run?.summary || {})
@@ -295,144 +300,152 @@ watch(formScriptId, (val) => {
   }
 })
 
-function scheduleNextPoll() {
-  if (liveTimer) clearTimeout(liveTimer)
+function current(scope) {
+  return scope !== null && page === scope && !scope.signal.aborted
+}
+
+function clearLiveTimer() {
+  if (liveTimer !== null) clearTimeout(liveTimer)
+  liveTimer = null
+}
+
+function scheduleNextPoll(scope) {
+  if (!current(scope)) return
+  clearLiveTimer()
   if (sseConnected.value) return
-  const delay = isRunning.value ? 2500 : 12000
   liveTimer = setTimeout(async () => {
-    await pollLive(false)
-    scheduleNextPoll()
-  }, delay)
+    await Promise.all([pollLive(scope), loadBankAndInventory(scope)])
+    scheduleNextPoll(scope)
+  }, isRunning.value ? 2500 : 12000)
 }
 
 function closeSse() {
-  if (sseSource) {
-    sseSource.close()
-    sseSource = null
-  }
+  sseSource?.close()
+  sseSource = null
   sseConnected.value = false
 }
 
-function openSse() {
-  closeSse()
-  if (typeof EventSource === 'undefined') return
-  const src = new EventSource(`/api/bots/${botId.value}/stream`)
-  sseSource = src
+function runOf(payload) {
+  return Number(payload?.latest_run?.id) || null
+}
 
-  src.addEventListener('open', () => {
-    sseConnected.value = true
-    if (liveTimer) clearTimeout(liveTimer)
-  })
+function showBot(payload) {
+  if (!payload) return false
+  const nextRun = runOf(payload)
+  if (lastRunId.value && (!nextRun || nextRun < lastRunId.value)) return false
+  if (lastRunId.value !== nextRun) {
+    lastRunId.value = nextRun
+    lastSeq.value = 0
+    logs.value = []
+  }
+  bot.value = payload
+  return true
+}
 
-  src.addEventListener('snapshot', async (e) => {
-    try {
-      const data = JSON.parse(e.data)
-      if (data.bot) bot.value = data.bot
-      lastRunId.value = data.bot?.latest_run?.id || null
-      logs.value = (data.lines || []).slice(-500)
-      lastSeq.value = data.next || 0
-      await nextTick()
-      if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
-    } catch { /* ignore */ }
-  })
-
-  src.addEventListener('log', async (e) => {
-    try {
-      const data = JSON.parse(e.data)
-      if (!data.line) return
-      const wasNearBottom = !logEl.value || logEl.value.scrollHeight - logEl.value.scrollTop - logEl.value.clientHeight <= 32
-      logs.value = [...logs.value, data.line].slice(-500)
-      lastSeq.value = Math.max(lastSeq.value, Number(data.line.seq || 0))
-      if (wasNearBottom) {
-        await nextTick()
-        if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
-      }
-    } catch { /* ignore */ }
-  })
-
-  src.addEventListener('logs', async (e) => {
-    try {
-      const data = JSON.parse(e.data)
-      if (!Array.isArray(data.lines) || data.lines.length === 0) return
-      const wasNearBottom = !logEl.value || logEl.value.scrollHeight - logEl.value.scrollTop - logEl.value.clientHeight <= 32
-      logs.value = [...logs.value, ...data.lines].slice(-500)
-      lastSeq.value = Math.max(lastSeq.value, Number(data.next || 0))
-      if (wasNearBottom) {
-        await nextTick()
-        if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
-      }
-    } catch { /* ignore */ }
-  })
-
-  src.addEventListener('summary', (e) => {
-    try {
-      const data = JSON.parse(e.data)
-      if (!bot.value) return
-      if (!bot.value.latest_run) {
-        bot.value = { ...bot.value, latest_run: { id: data.run_id, summary: data.summary } }
-      } else {
-        bot.value = {
-          ...bot.value,
-          status: data.status || bot.value.status,
-          latest_run: { ...bot.value.latest_run, summary: data.summary },
-        }
-      }
-    } catch { /* ignore */ }
-  })
-
-  src.addEventListener('status', (e) => {
-    try {
-      const data = JSON.parse(e.data)
-      if (data.bot) bot.value = data.bot
-    } catch { /* ignore */ }
-  })
-
-  src.addEventListener('inventory', () => {
-    loadBankAndInventory()
-  })
-
-  src.onerror = () => {
-    sseConnected.value = false
-    scheduleNextPoll()
+async function addLogs(scope, runId, lines) {
+  if (!current(scope) || Number(runId) !== lastRunId.value || !Array.isArray(lines) || !lines.length) return
+  const nearBottom = !logEl.value || logEl.value.scrollHeight - logEl.value.scrollTop - logEl.value.clientHeight <= 32
+  const bySeq = new Map(logs.value.map((line) => [Number(line.seq), line]))
+  for (const line of lines) {
+    const seq = Number(line?.seq)
+    if (seq > 0) bySeq.set(seq, line)
+  }
+  logs.value = [...bySeq.entries()].sort(([a], [b]) => a - b).slice(-500).map(([, line]) => line)
+  lastSeq.value = Number(logs.value.at(-1)?.seq) || 0
+  if (nearBottom) {
+    await nextTick()
+    if (current(scope) && logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
   }
 }
 
-async function loadBankAndInventory() {
+function openSse(scope) {
+  if (!current(scope) || typeof EventSource === 'undefined') return
+  closeSse()
+  const src = new EventSource(`/api/bots/${scope.id}/stream`)
+  sseSource = src
+  const active = () => current(scope) && sseSource === src
+  const on = (type, handler) => src.addEventListener(type, (event) => {
+    if (!active()) return
+    let data
+    try { data = JSON.parse(event.data) }
+    catch { return }
+    handler(data)
+  })
+  src.addEventListener('open', () => {
+    if (!active()) return
+    sseConnected.value = true
+    clearLiveTimer()
+  })
+  on('snapshot', (data) => {
+    if (!showBot(data.bot)) return
+    monitorRevision++
+    void addLogs(scope, runOf(data.bot), data.lines)
+    void loadBankAndInventory(scope)
+  })
+  on('log', (data) => { void addLogs(scope, data.run_id, [data.line]) })
+  on('logs', (data) => { void addLogs(scope, data.run_id, data.lines) })
+  on('summary', (data) => {
+    if (!bot.value?.latest_run || Number(data.run_id) !== lastRunId.value) return
+    monitorRevision++
+    bot.value = {
+      ...bot.value,
+      latest_run: { ...bot.value.latest_run, summary: data.summary },
+    }
+  })
+  on('status', (data) => {
+    const previous = lastRunId.value
+    if (!showBot(data.bot)) return
+    monitorRevision++
+    if (previous !== lastRunId.value) void pollLive(scope, true)
+    void loadBankAndInventory(scope)
+  })
+  on('inventory', () => { void loadBankAndInventory(scope) })
+  src.onerror = () => {
+    if (!active()) return
+    sseConnected.value = false
+    if (liveTimer === null) scheduleNextPoll(scope)
+  }
+}
+
+async function loadBankAndInventory(scope = page) {
+  if (!current(scope)) return
+  const request = ++inventoryRequest
   try {
-    const [invRes, bankRes] = await Promise.all([
-      apiFetch(`/api/bots/${botId.value}/inventory`),
-      apiFetch(`/api/bots/${botId.value}/bank`),
-    ])
-    gold.value = Number(bankRes.gold ?? invRes.gold ?? 0)
-    goldCap.value = Number(bankRes.gold_cap || 100000000)
-    acs.value = Number(bankRes.acs ?? invRes.acs ?? 0)
-    bagSlots.value = Number(bankRes.bag_slots || 60)
-    bankSlots.value = Number(bankRes.bank_slots || 100)
-    items.value = invRes.items || bankRes.items || []
-    bankItems.value = bankRes.bank || []
-    tempItems.value = bankRes.temp_inventory || []
-    reputation.value = invRes.reputation || []
-    nearGoldCap.value = Boolean(bankRes.near_gold_cap)
-    nearBagFull.value = Boolean(bankRes.near_bag_full)
+    const snapshot = await apiFetch(`/api/bots/${scope.id}/bank`, { signal: scope.signal })
+    if (!current(scope) || request !== inventoryRequest) return
+    gold.value = Number(snapshot.gold ?? 0)
+    goldCap.value = Number(snapshot.gold_cap || 100000000)
+    acs.value = Number(snapshot.acs ?? 0)
+    bagSlots.value = Number(snapshot.bag_slots || 60)
+    bankSlots.value = Number(snapshot.bank_slots || 100)
+    items.value = snapshot.items || []
+    bankItems.value = snapshot.bank || []
+    tempItems.value = snapshot.temp_inventory || []
+    reputation.value = snapshot.reputation || []
+    nearGoldCap.value = Boolean(snapshot.near_gold_cap)
+    nearBagFull.value = Boolean(snapshot.near_bag_full)
     invError.value = ''
   } catch (err) {
-    invError.value = err.message
+    if (current(scope) && request === inventoryRequest) invError.value = err.message
   } finally {
-    loadingInv.value = false
+    if (current(scope) && request === inventoryRequest) loadingInv.value = false
   }
 }
 
+const canMoveBank = computed(() => isRunning.value || bot.value?.engine_mode === 'simulator')
+
 async function bankAction(action, item = null) {
+  const scope = page
+  if (!current(scope) || bankBusy.value || (action !== 'load_bank' && !canMoveBank.value)) return
   bankBusy.value = true
   try {
-    const res = await apiFetch(`/api/bots/${botId.value}/bank-action`, {
+    const res = await apiFetch(`/api/bots/${scope.id}/bank-action`, {
+      signal: scope.signal,
       method: 'POST',
-      body: JSON.stringify({
-        action,
-        item_id: item?.item_id,
-        char_item_id: item?.char_item_id,
-      }),
+      body: JSON.stringify({ action, item_id: item?.item_id, char_item_id: item?.char_item_id }),
     })
+    if (!current(scope)) return
+    if (!res?.ok) throw new Error(res?.error || 'Operasi Bank belum dikonfirmasi.')
     if (action === 'auto_bank_ac') {
       pushToast(`Auto-bank AC: ${res.moved || 0} item dipindah ke Bank.`)
     } else if (action === 'to_bank') {
@@ -440,87 +453,77 @@ async function bankAction(action, item = null) {
     } else if (action === 'to_inv') {
       pushToast(`${item?.name || 'Item'} ditarik ke Inventory.`)
     } else {
-      pushToast(res.message || 'Refresh Bank diminta.')
+      pushToast(res.message || 'Bank diperbarui.')
     }
-    await loadBankAndInventory()
+    await loadBankAndInventory(scope)
   } catch (err) {
-    pushToast(err.message, 'error')
+    if (current(scope)) pushToast(err.message, 'error')
   } finally {
-    bankBusy.value = false
+    if (current(scope)) bankBusy.value = false
   }
 }
 
-async function loadInitial() {
-  loading.value = true
-  error.value = ''
+async function loadInitial(scope) {
   try {
-    const res = await apiFetch(`/api/bots/${botId.value}`)
-    bot.value = res.bot
+    const res = await apiFetch(`/api/bots/${scope.id}`, { signal: scope.signal })
+    if (!current(scope)) return
+    showBot(res.bot)
     servers.value = res.servers || []
     scripts.value = res.scripts || []
     characters.value = res.characters || []
     syncFormFromBot(res.bot)
-    await Promise.all([pollLive(true), loadBankAndInventory()])
-    openSse()
-    scheduleNextPoll()
+    await Promise.all([pollLive(scope, true), loadBankAndInventory(scope)])
+    openSse(scope)
+    scheduleNextPoll(scope)
   } catch (err) {
-    error.value = err.message
+    if (current(scope)) error.value = err.message
   } finally {
-    loading.value = false
+    if (current(scope)) loading.value = false
   }
 }
 
-async function pollLive(reset = false) {
-  if (!bot.value && !reset) return
-  const wasNearBottom =
-    !logEl.value || logEl.value.scrollHeight - logEl.value.scrollTop - logEl.value.clientHeight <= 24
-
+async function pollLive(scope, reset = false) {
+  if (!current(scope) || !bot.value) return
+  const revision = monitorRevision
+  const query = new URLSearchParams({ after: reset ? '0' : String(lastSeq.value) })
+  if (lastRunId.value) query.set('run', String(lastRunId.value))
   try {
-    const runParam = lastRunId.value ? `&run=${lastRunId.value}` : ''
-    const afterVal = reset ? 0 : lastSeq.value
-    const res = await apiFetch(`/api/bots/${botId.value}/live?after=${afterVal}${runParam}`)
-    bot.value = res.bot
-    warning.value = res.warning || ''
-
-    const runId = res.bot?.latest_run?.id || null
-    if (reset || runId !== lastRunId.value) {
-      logs.value = (res.lines || []).slice(-500)
-      lastRunId.value = runId
-    } else if (res.lines?.length) {
-      logs.value = [...logs.value, ...res.lines].slice(-500)
+    const res = await apiFetch(`/api/bots/${scope.id}/live?${query}`, { signal: scope.signal })
+    if (!current(scope)) return
+    if (revision === monitorRevision && showBot(res.bot)) {
+      monitorRevision++
+      warning.value = res.warning || ''
     }
-    lastSeq.value = res.next || afterVal
-
-    if ((reset || wasNearBottom) && res.lines?.length) {
-      await nextTick()
-      if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
-    }
-  } catch {
-    // quiet retry on next poll
+    await addLogs(scope, runOf(res.bot), res.lines)
+  } catch (err) {
+    if (current(scope) && !sseConnected.value) warning.value = err.message
   }
 }
 
 async function loadInventory(askWorker = false) {
+  const scope = page
+  if (!current(scope)) return
   loadingInv.value = true
-  invError.value = ''
   try {
     if (askWorker && bot.value?.engine_mode !== 'simulator' && isRunning.value) {
-      await apiFetch(`/api/bots/${botId.value}/refresh-inventory`, { method: 'POST' }).catch(() => {})
-      await new Promise((r) => setTimeout(r, 600))
+      const res = await apiFetch(`/api/bots/${scope.id}/refresh-inventory`, { method: 'POST', signal: scope.signal })
+      if (!res?.worker_notified) throw new Error('Worker belum siap menyegarkan inventory.')
     }
-    const res = await apiFetch(`/api/bots/${botId.value}/inventory`)
-    gold.value = res.gold || 0
-    acs.value = res.acs || 0
-    items.value = res.items || []
-    reputation.value = res.reputation || []
+    await loadBankAndInventory(scope)
   } catch (err) {
-    invError.value = err.message
-  } finally {
-    loadingInv.value = false
+    if (current(scope)) {
+      invError.value = err.message
+      loadingInv.value = false
+    }
   }
 }
 
 async function handleSelectedFile(file) {
+  const scope = page
+  const request = ++uploadRequest
+  const valid = () => current(scope) && request === uploadRequest
+  if (!current(scope)) return
+  checkingFile.value = false
   uploadError.value = ''
   uploadedInfo.value = null
   uploadedFileRaw.value = ''
@@ -540,10 +543,13 @@ async function handleSelectedFile(file) {
   uploadedFileSize.value = Math.max(1, Math.round(file.size / 1024))
   try {
     const raw = await file.text()
+    if (!valid()) return
     const check = await apiFetch('/api/scripts/check', {
+      signal: scope.signal,
       method: 'POST',
       body: JSON.stringify({ filename: file.name, raw_content: raw }),
     })
+    if (!valid()) return
     if (check.rejected) {
       uploadError.value = check.reason || 'Script belum didukung.'
     } else {
@@ -551,9 +557,9 @@ async function handleSelectedFile(file) {
       uploadedInfo.value = check
     }
   } catch (err) {
-    uploadError.value = err.message || 'Gagal memeriksa script.'
+    if (valid()) uploadError.value = err.message || 'Gagal memeriksa script.'
   } finally {
-    checkingFile.value = false
+    if (valid()) checkingFile.value = false
   }
 }
 
@@ -570,6 +576,8 @@ function onDropFile(e) {
 }
 
 function clearUploadedFile() {
+  uploadRequest++
+  checkingFile.value = false
   uploadedFileName.value = ''
   uploadedFileSize.value = 0
   uploadedFileRaw.value = ''
@@ -578,16 +586,21 @@ function clearUploadedFile() {
 }
 
 async function refreshServerList() {
+  const scope = page
+  if (!current(scope)) return
   try {
-    const res = await apiFetch('/api/servers?refresh=1')
+    const res = await apiFetch('/api/servers?refresh=1', { signal: scope.signal })
+    if (!current(scope)) return
     servers.value = res.servers || servers.value
     pushToast(res.live ? 'Jumlah pemain server diperbarui.' : 'Server AQW offline, memakai daftar cadangan.')
   } catch (err) {
-    pushToast(err.message, 'error')
+    if (current(scope)) pushToast(err.message, 'error')
   }
 }
 
 async function fetchClasses() {
+  const scope = page
+  if (!current(scope) || fetchingClasses.value) return
   const u = formUsername.value.trim()
   const p = formPassword.value
   const hasSavedPassword = Boolean(selectedCharacter.value?.has_password)
@@ -604,7 +617,8 @@ async function fetchClasses() {
   fetchingClasses.value = true
   classMsg.value = 'Login sebentar ke AQW untuk membaca class (10–30 detik)...'
   try {
-    const res = await apiFetch(`/api/bots/${botId.value}/classes`, {
+    const res = await apiFetch(`/api/bots/${scope.id}/classes`, {
+      signal: scope.signal,
       method: 'POST',
       body: JSON.stringify({
         character_id: formCharacterId.value,
@@ -614,6 +628,7 @@ async function fetchClasses() {
         save_to_vault: formSaveToVault.value,
       }),
     })
+    if (!current(scope)) return
     fetchedClasses.value = res.classes || []
     if (res.live) {
       pushToast(`Sinkron AQW berhasil: ${fetchedClasses.value.length} class & ${res.items_count || 0} item.`)
@@ -621,8 +636,11 @@ async function fetchClasses() {
         fetchedClasses.value.length > 0
           ? `${fetchedClasses.value.length} class asli ditemukan dari ${res.username} (${res.server}).`
           : 'Karakter ini belum punya class di inventory.'
-      await Promise.all([loadInventory(false), loadInitialCharacters()])
+      const detail = await apiFetch(`/api/bots/${scope.id}`, { signal: scope.signal })
+      if (!current(scope)) return
+      characters.value = detail.characters || []
       formCharacterId.value = res.character_id
+      await loadBankAndInventory(scope)
     } else {
       classMsg.value =
         fetchedClasses.value.length > 0
@@ -630,24 +648,18 @@ async function fetchClasses() {
           : 'Karakter ini belum punya class di cache.'
     }
   } catch (err) {
-    classMsg.value = err.message
-    pushToast(err.message, 'error')
+    if (current(scope)) {
+      classMsg.value = err.message
+      pushToast(err.message, 'error')
+    }
   } finally {
-    fetchingClasses.value = false
-  }
-}
-
-async function loadInitialCharacters() {
-  try {
-    const res = await apiFetch(`/api/bots/${botId.value}`)
-    characters.value = res.characters || []
-    bot.value = res.bot
-  } catch {
-    // ignore
+    if (current(scope)) fetchingClasses.value = false
   }
 }
 
 async function start() {
+  const scope = page
+  if (!current(scope) || busy.value) return
   busy.value = true
   error.value = ''
   try {
@@ -680,57 +692,115 @@ async function start() {
       body.script_id = formScriptId.value
     }
 
-    const res = await apiFetch(`/api/bots/${botId.value}/start`, {
+    const res = await apiFetch(`/api/bots/${scope.id}/start`, {
+      signal: scope.signal,
       method: 'POST',
       body: JSON.stringify(body),
     })
-    bot.value = res.bot
+    if (!current(scope)) return
+    if (showBot(res.bot)) monitorRevision++
     formPassword.value = ''
     pushToast(`${bot.value.label} dimulai.`)
-    await pollLive(true)
-    scheduleNextPoll()
+    await Promise.all([pollLive(scope, true), loadBankAndInventory(scope)])
+    scheduleNextPoll(scope)
   } catch (err) {
-    error.value = err.message
-    pushToast(err.message, 'error')
+    if (current(scope)) {
+      error.value = err.message
+      pushToast(err.message, 'error')
+    }
   } finally {
-    busy.value = false
+    if (current(scope)) busy.value = false
   }
 }
 
 async function stop() {
+  const scope = page
+  if (!current(scope) || busy.value) return
   busy.value = true
   error.value = ''
   try {
-    const res = await apiFetch(`/api/bots/${botId.value}/stop`, {
+    const res = await apiFetch(`/api/bots/${scope.id}/stop`, {
+      signal: scope.signal,
       method: 'POST',
       body: JSON.stringify({ reason: 'Dihentikan dari monitor panel' }),
     })
-    bot.value = res.bot
+    if (!current(scope)) return
+    if (showBot(res.bot)) monitorRevision++
     pushToast(`${bot.value.label} dihentikan.`)
-    await pollLive(false)
-    scheduleNextPoll()
+    await Promise.all([pollLive(scope), loadBankAndInventory(scope)])
+    scheduleNextPoll(scope)
   } catch (err) {
-    error.value = err.message
-    pushToast(err.message, 'error')
+    if (current(scope)) {
+      error.value = err.message
+      pushToast(err.message, 'error')
+    }
   } finally {
-    busy.value = false
+    if (current(scope)) busy.value = false
   }
 }
 
-watch(botId, () => {
+async function respondPurchase(approve) {
+  const scope = page
+  const pending = summary.value?.pending_purchase
+  if (!current(scope) || !pending || purchaseBusy.value) return
+  purchaseBusy.value = true
+  error.value = ''
+  try {
+    const res = await apiFetch(`/api/bots/${scope.id}/purchase-decision`, {
+      signal: scope.signal,
+      method: 'POST',
+      body: JSON.stringify({
+        purchase_id: pending.purchase_id,
+        approve: Boolean(approve),
+      }),
+    })
+    if (!current(scope)) return
+    pushToast(
+      approve ? `Pembelian "${pending.item}" (${pending.price} AC) disetujui.` : `Pembelian "${pending.item}" dibatalkan.`,
+      approve ? 'info' : 'error',
+    )
+    if (res?.ok) await pollLive(scope)
+  } catch (err) {
+    if (current(scope)) {
+      error.value = err.message
+      pushToast(err.message, 'error')
+    }
+  } finally {
+    if (current(scope)) purchaseBusy.value = false
+  }
+}
+
+function closePage() {
+  page?.controller.abort()
+  page = null
   closeSse()
+  clearLiveTimer()
+}
+
+watch(botId, (id) => {
+  closePage()
+  if (!id) return
+  const controller = new AbortController()
+  page = { id, controller, signal: controller.signal }
+  bot.value = null
+  warning.value = ''
+  error.value = ''
+  loading.value = true
+  loadingInv.value = true
+  busy.value = false
+  bankBusy.value = false
+  fetchingClasses.value = false
+  fetchedClasses.value = null
+  classMsg.value = ''
+  formPassword.value = ''
   lastSeq.value = 0
   lastRunId.value = null
   logs.value = []
   clearUploadedFile()
-  loadInitial()
-})
+  void loadInitial(page)
+}, { immediate: true })
 
-onMounted(loadInitial)
-onBeforeUnmount(() => {
-  closeSse()
-  if (liveTimer) clearTimeout(liveTimer)
-})
+onBeforeUnmount(closePage)
 </script>
 
 <template>
@@ -1235,6 +1305,49 @@ onBeforeUnmount(() => {
             <h2 class="plaque">Hasil sesi ini</h2>
           </div>
 
+          <div
+            v-if="summary.pending_purchase"
+            class="rounded-md border border-amber-500/80 bg-amber-950/60 p-4 space-y-3"
+          >
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
+                  <AlertTriangle class="h-4 w-4 shrink-0" />
+                  <span>Konfirmasi Pembelian AC Diperlukan</span>
+                </div>
+                <p class="text-sm text-[#f1eadb]">
+                  Item: <strong class="text-[#f9db85]">{{ summary.pending_purchase.item }}</strong>
+                  <span class="text-[#b8aa97]"> (Shop #{{ summary.pending_purchase.shop_id }})</span>
+                </p>
+                <p class="text-sm text-[#f1eadb]">
+                  Harga aktual server:
+                  <strong class="text-amber-300">{{ formatNumber(summary.pending_purchase.price) }} {{ summary.pending_purchase.currency || 'AC' }}</strong>
+                </p>
+                <p class="text-xs text-[#b8aa97]">
+                  Persetujuan hanya berlaku untuk 1 pembelian pada sesi ini. Jika harga berubah saat verifikasi ulang, pembelian dibatalkan otomatis.
+                </p>
+              </div>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  class="rounded border border-emerald-500/80 bg-emerald-800/80 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  :disabled="purchaseBusy"
+                  @click="respondPurchase(true)"
+                >
+                  Setujui ({{ formatNumber(summary.pending_purchase.price) }} AC)
+                </button>
+                <button
+                  type="button"
+                  class="rounded border border-red-600/80 bg-red-900/70 px-4 py-2 text-xs font-semibold text-red-100 hover:bg-red-800 disabled:opacity-50"
+                  :disabled="purchaseBusy"
+                  @click="respondPurchase(false)"
+                >
+                  Batal
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div v-if="summary.steps > 0" class="space-y-1.5">
             <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span class="font-semibold text-[#f1eadb]">
@@ -1256,13 +1369,17 @@ onBeforeUnmount(() => {
             </p>
           </div>
 
-          <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
             <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
               <div class="text-xs text-[#b8aa97]">Gold</div>
               <div class="mt-0.5 text-lg font-semibold text-[#f9db85]">{{ formatNumber(summary.gold) }}</div>
             </div>
             <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
-              <div class="text-xs text-[#b8aa97]">Exp</div>
+              <div class="text-xs text-[#b8aa97]">Level karakter</div>
+              <div class="mt-0.5 text-lg font-semibold text-[#f1eadb]">{{ summary.player_level ?? '—' }}</div>
+            </div>
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
+              <div class="text-xs text-[#b8aa97]">EXP sesi</div>
               <div class="mt-0.5 text-lg font-semibold text-[#f1eadb]">{{ formatNumber(summary.exp) }}</div>
             </div>
             <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
@@ -1273,9 +1390,34 @@ onBeforeUnmount(() => {
               <div class="text-xs text-[#b8aa97]">Mati</div>
               <div class="mt-0.5 text-lg font-semibold text-[#f1eadb]">{{ formatNumber(summary.deaths) }}</div>
             </div>
-            <div class="col-span-2 md:col-span-1 rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
               <div class="text-xs text-[#b8aa97]">Quest</div>
               <div class="mt-0.5 text-lg font-semibold text-[#f1eadb]">{{ formatNumber(summary.quests_completed) }}</div>
+            </div>
+          </div>
+
+          <div
+            v-if="summary.player_exp != null && summary.player_exp_to_level != null"
+            class="grid grid-cols-1 sm:grid-cols-2 gap-3"
+          >
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
+              <div class="text-xs text-[#b8aa97]">EXP karakter saat ini</div>
+              <div class="mt-0.5 text-base font-semibold text-[#f1eadb]">{{ formatNumber(summary.player_exp) }}</div>
+            </div>
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
+              <div class="flex items-center justify-between text-xs text-[#b8aa97]">
+                <span>Target level berikutnya</span>
+                <span class="text-[#f9db85]">
+                  {{ Math.min(100, Math.round((Number(summary.player_exp || 0) / Math.max(1, Number(summary.player_exp_to_level || 1))) * 100)) }}%
+                </span>
+              </div>
+              <div class="mt-0.5 text-base font-semibold text-[#f9db85]">{{ formatNumber(summary.player_exp_to_level) }}</div>
+              <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/50">
+                <div
+                  class="h-full rounded-full bg-[#e6b333] transition-all"
+                  :style="{ width: `${Math.min(100, Math.round((Number(summary.player_exp || 0) / Math.max(1, Number(summary.player_exp_to_level || 1))) * 100))}%` }"
+                />
+              </div>
             </div>
           </div>
 
@@ -1308,9 +1450,9 @@ onBeforeUnmount(() => {
                   <span class="truncate font-medium text-[#f1eadb]">{{ req.label }}</span>
                   <span
                     class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase"
-                    :class="req.done ? 'bg-emerald-900/80 text-emerald-300' : 'bg-[#3c3120] text-[#f9db85]'"
+                    :class="req.done ? 'bg-emerald-900/80 text-emerald-300' : (req.unknown ? 'bg-amber-900/80 text-amber-200' : 'bg-[#3c3120] text-[#f9db85]')"
                   >
-                    {{ req.done ? 'DONE' : `${req.current}/${req.required}` }}
+                    {{ req.done ? 'DONE' : (req.unknown ? 'UNKNOWN' : `${req.current}/${req.required}`) }}
                   </span>
                 </div>
                 <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/50">
@@ -1494,7 +1636,7 @@ onBeforeUnmount(() => {
                   placeholder="Cari nama item"
                 />
               </div>
-              <button type="button" class="btn-outline px-3 py-1.5 text-xs" :disabled="bankBusy" @click="bankAction('auto_bank_ac')">
+              <button type="button" class="btn-outline px-3 py-1.5 text-xs" :disabled="bankBusy || !canMoveBank" @click="bankAction('auto_bank_ac')">
                 Auto-Bank AC
               </button>
               <button type="button" class="btn-outline px-3 py-1.5 text-xs" :disabled="bankBusy" @click="bankAction('load_bank')">
@@ -1592,7 +1734,7 @@ onBeforeUnmount(() => {
                       v-if="invTab === 'inv' && !item.equipped && item.char_item_id"
                       type="button"
                       class="rounded border border-[#5d4c32]/70 bg-black/50 px-1.5 py-0.5 text-[10px] text-[#f9db85] hover:bg-[#3c3120] cursor-pointer"
-                      :disabled="bankBusy"
+                      :disabled="bankBusy || !canMoveBank"
                       title="Simpan ke Bank"
                       @click="bankAction('to_bank', item)"
                     >
@@ -1602,7 +1744,7 @@ onBeforeUnmount(() => {
                       v-else-if="invTab === 'bank' && item.char_item_id"
                       type="button"
                       class="rounded border border-[#5d4c32]/70 bg-black/50 px-1.5 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-950/60 cursor-pointer"
-                      :disabled="bankBusy"
+                      :disabled="bankBusy || !canMoveBank"
                       title="Tarik ke Inventory"
                       @click="bankAction('to_inv', item)"
                     >

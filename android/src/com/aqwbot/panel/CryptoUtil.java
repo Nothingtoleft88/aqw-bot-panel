@@ -2,8 +2,8 @@ package com.aqwbot.panel;
 
 import android.content.Context;
 import android.util.Base64;
+import android.util.AtomicFile;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,29 +21,30 @@ public final class CryptoUtil {
 
     public static synchronized void init(Context ctx) {
         if (secretKeyBytes != null) return;
-        File keyFile = new File(ctx.getFilesDir(), ".secret.key");
+        AtomicFile keyFile = new AtomicFile(new File(ctx.getFilesDir(), ".secret.key"));
         try {
-            if (keyFile.exists()) {
-                byte[] buf = new byte[(int) keyFile.length()];
-                try (FileInputStream fis = new FileInputStream(keyFile)) {
-                    int n = fis.read(buf);
-                    String hex = new String(buf, 0, Math.max(0, n), StandardCharsets.UTF_8).trim();
-                    if (hex.length() == 64) {
-                        secretKeyBytes = hexToBytes(hex);
-                        return;
-                    }
+            byte[] persisted;
+            try { persisted = keyFile.readFully(); }
+            catch (java.io.FileNotFoundException e) {
+                if (keyFile.getBaseFile().exists() || ctx.getDatabasePath("panel.db").exists()) throw e;
+                byte[] generated = new byte[32];
+                RNG.nextBytes(generated);
+                FileOutputStream writer = keyFile.startWrite();
+                try {
+                    writer.write(bytesToHex(generated).getBytes(StandardCharsets.US_ASCII));
+                    keyFile.finishWrite(writer);
+                } catch (Exception writeError) {
+                    keyFile.failWrite(writer);
+                    throw writeError;
                 }
+                secretKeyBytes = generated;
+                return;
             }
-            byte[] gen = new byte[32];
-            RNG.nextBytes(gen);
-            try (FileOutputStream fos = new FileOutputStream(keyFile)) {
-                fos.write(bytesToHex(gen).getBytes(StandardCharsets.UTF_8));
-            }
-            secretKeyBytes = gen;
+            String hex = new String(persisted, StandardCharsets.US_ASCII).trim();
+            if (!hex.matches("[0-9a-fA-F]{64}")) throw new IllegalStateException("Format kunci tidak valid.");
+            secretKeyBytes = hexToBytes(hex);
         } catch (Exception e) {
-            byte[] fallback = new byte[32];
-            RNG.nextBytes(fallback);
-            secretKeyBytes = fallback;
+            throw new IllegalStateException("Kunci Vault tidak terbaca. Pulihkan kunci yang cocok dengan database panel.", e);
         }
     }
 
@@ -82,7 +83,8 @@ public final class CryptoUtil {
 
     private static byte[] pbkdf2(String password, byte[] salt, int iters, int lenBytes) throws Exception {
         PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, iters, lenBytes * 8);
-        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+        try { return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded(); }
+        finally { spec.clearPassword(); }
     }
 
     public static String createSessionToken() {
@@ -108,7 +110,7 @@ public final class CryptoUtil {
             System.arraycopy(ct, 0, out, iv.length, ct.length);
             return "gcm:" + Base64.encodeToString(out, Base64.NO_WRAP);
         } catch (Exception e) {
-            return "";
+            throw new IllegalStateException("Secret Vault gagal disimpan.", e);
         }
     }
 
@@ -117,14 +119,14 @@ public final class CryptoUtil {
         try {
             if (!enc.startsWith("gcm:")) return enc;
             byte[] raw = Base64.decode(enc.substring(4), Base64.DEFAULT);
-            if (raw.length < 13) return "";
+            if (raw.length < 28) throw new IllegalArgumentException("Payload GCM tidak lengkap.");
             byte[] iv = Arrays.copyOfRange(raw, 0, 12);
             byte[] ct = Arrays.copyOfRange(raw, 12, raw.length);
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(secretKeyBytes, "AES"), new GCMParameterSpec(128, iv));
             return new String(c.doFinal(ct), StandardCharsets.UTF_8);
         } catch (Exception e) {
-            return "";
+            throw new IllegalStateException("Secret Vault tidak terbaca.", e);
         }
     }
 

@@ -9,8 +9,10 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -44,63 +46,111 @@ public final class AqwApi {
     }
 
     public static AuthResult login(String username, String password) throws Exception {
+        return login(username, password, null);
+    }
+
+    static final class LoginRequest {
+        private final FutureTask<AuthResult> task;
+        private volatile HttpURLConnection connection;
+
+        LoginRequest(String username, String password) {
+            task = new FutureTask<>(() -> login(username, password, this));
+        }
+
+        AuthResult execute() throws Exception {
+            Thread worker = new Thread(task, "aqw-http-login");
+            worker.setDaemon(true);
+            worker.start();
+            try {
+                return task.get(35, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.ExecutionException e) {
+                if (e.getCause() instanceof Exception) throw (Exception) e.getCause();
+                throw e;
+            } finally {
+                cancel();
+            }
+        }
+
+        void cancel() {
+            if (!task.cancel(true)) return;
+            HttpURLConnection active = connection;
+            if (active != null) {
+                Thread closer = new Thread(active::disconnect, "aqw-http-login-close");
+                closer.setDaemon(true);
+                closer.start();
+            }
+        }
+
+        void attach(HttpURLConnection active) throws InterruptedException {
+            connection = active;
+            if (task.isCancelled() || Thread.currentThread().isInterrupted()) throw new InterruptedException();
+        }
+    }
+
+    private static AuthResult login(String username, String password, LoginRequest request) throws Exception {
         if (username == null || username.trim().isEmpty() || password == null || password.isEmpty()) {
             throw new Exception("Username dan password AQW wajib diisi.");
         }
         HttpURLConnection conn = (HttpURLConnection) new URL(LOGIN_URL).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(15000);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("Accept", "application/json");
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AQWBotPanel/1.0");
+        try {
+            if (request != null) request.attach(conn);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(15000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AQWBotPanel/1.0");
 
-        JSONObject body = new JSONObject();
-        body.put("user", username.trim());
-        body.put("pass", password);
-        body.put("option", 1);
+            JSONObject body = new JSONObject();
+            body.put("user", username.trim());
+            body.put("pass", password);
+            body.put("option", 1);
 
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
-        }
-
-        int code = conn.getResponseCode();
-        String resp = readStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
-        if (code >= 400) throw new Exception("AQW login API HTTP " + code);
-
-        JSONObject data = new JSONObject(resp);
-        JSONObject login = data.optJSONObject("login") != null ? data.optJSONObject("login") : data;
-        Object rawOk = login.opt("bSuccess");
-        if (rawOk == null) rawOk = data.opt("bSuccess");
-        boolean ok = "1".equals(String.valueOf(rawOk)) || Boolean.TRUE.equals(rawOk);
-        if (!ok) {
-            String msg = login.optString("sMsg", data.optString("sMsg", data.optString("message", "Login AQW gagal.")));
-            throw new Exception(msg);
-        }
-
-        List<ServerInfo> servers = new ArrayList<>();
-        JSONArray rawServers = data.optJSONArray("servers");
-        if (rawServers == null) rawServers = login.optJSONArray("servers");
-        if (rawServers != null) {
-            for (int i = 0; i < rawServers.length(); i++) {
-                JSONObject s = rawServers.optJSONObject(i);
-                if (s == null) continue;
-                servers.add(new ServerInfo(
-                    s.optString("sName", ""),
-                    s.optString("sIP", "sock7.aq.com"),
-                    s.optInt("iPort", 5588),
-                    s.optInt("iCount", 0),
-                    s.optInt("iMax", 1500),
-                    s.optInt("bOnline", 1) != 0
-                ));
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
-        }
 
-        String uid = login.optString("userid", login.optString("UserID", data.optString("userid", "")));
-        String unm = login.optString("unm", login.optString("strUsername", username.trim()));
-        String tok = login.optString("sToken", login.optString("strToken", data.optString("sToken", "")));
-        return new AuthResult(uid, unm, tok, servers);
+            int code = conn.getResponseCode();
+            String resp = readStream(code < 200 || code >= 300 ? conn.getErrorStream() : conn.getInputStream());
+            if (code < 200 || code >= 300) throw new Exception("AQW login API HTTP " + code);
+
+            JSONObject data = new JSONObject(resp);
+            JSONObject login = data.optJSONObject("login") != null ? data.optJSONObject("login") : data;
+            Object rawOk = login.opt("bSuccess");
+            if (rawOk == null) rawOk = data.opt("bSuccess");
+            boolean ok = "1".equals(String.valueOf(rawOk)) || Boolean.TRUE.equals(rawOk);
+            if (!ok) {
+                String msg = login.optString("sMsg", data.optString("sMsg", data.optString("message", "Login AQW gagal.")));
+                throw new Exception(msg);
+            }
+
+            List<ServerInfo> servers = new ArrayList<>();
+            JSONArray rawServers = data.optJSONArray("servers");
+            if (rawServers == null) rawServers = login.optJSONArray("servers");
+            if (rawServers != null) {
+                for (int i = 0; i < rawServers.length(); i++) {
+                    JSONObject s = rawServers.optJSONObject(i);
+                    if (s == null) continue;
+                    servers.add(new ServerInfo(
+                        s.optString("sName", ""),
+                        s.optString("sIP", "sock7.aq.com"),
+                        s.optInt("iPort", 5588),
+                        s.optInt("iCount", 0),
+                        s.optInt("iMax", 1500),
+                        s.optInt("bOnline", 1) != 0
+                    ));
+                }
+            }
+
+            String uid = login.optString("userid", login.optString("UserID", data.optString("userid", "")));
+            String unm = login.optString("unm", login.optString("strUsername", username.trim()));
+            String tok = login.optString("sToken", login.optString("strToken", data.optString("sToken", "")));
+            return new AuthResult(uid, unm, tok, servers);
+        } finally {
+            conn.disconnect();
+        }
     }
 
     public static JSONObject fetchLiveServers(boolean force, JSONArray fallback) {
@@ -114,8 +164,13 @@ public final class AqwApi {
             conn.setReadTimeout(6000);
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AQWBotPanel/1.0");
-            if (conn.getResponseCode() != 200) throw new Exception("HTTP " + conn.getResponseCode());
-            String resp = readStream(conn.getInputStream());
+            String resp;
+            try {
+                if (conn.getResponseCode() != 200) throw new Exception("HTTP " + conn.getResponseCode());
+                resp = readStream(conn.getInputStream());
+            } finally {
+                conn.disconnect();
+            }
             JSONArray raw = new JSONArray(resp);
             JSONArray out = new JSONArray();
             for (int i = 0; i < raw.length(); i++) {
@@ -160,68 +215,44 @@ public final class AqwApi {
         }
         if (chosen == null) chosen = new ServerInfo("Artix", "sock7.aq.com", 5588, 0, 1500, true);
 
-        final AtomicReference<String> userIdRef = new AtomicReference<>(auth.userId);
-        final AtomicReference<JSONObject> invRef = new AtomicReference<>(null);
-        final AtomicReference<String> errRef = new AtomicReference<>(null);
-        final AtomicReference<Integer> roomRef = new AtomicReference<>(1);
-        final CountDownLatch loginLatch = new CountDownLatch(1);
-        final CountDownLatch invLatch = new CountDownLatch(1);
-        final SmartFoxClient[] clientRef = new SmartFoxClient[1];
-
+        final CompletableFuture<JSONObject> inventory = new CompletableFuture<>();
+        final AtomicReference<String> requestedUser = new AtomicReference<>();
+        final AtomicLong inventoryAfterBatch = new AtomicLong(Long.MAX_VALUE);
+        final SmartFoxClient[] active = new SmartFoxClient[1];
         SmartFoxClient client = new SmartFoxClient(chosen.ip, chosen.port, new SmartFoxClient.Listener() {
-            boolean sentLogin = false;
-            @Override public void onApiOk() {
-                if (!sentLogin) { sentLogin = true; clientRef[0].sendLogin(auth.username, auth.token); }
-            }
-            @Override public void onRndK() {
-                if (!sentLogin) { sentLogin = true; clientRef[0].sendLogin(auth.username, auth.token); }
-            }
-            @Override public void onApiKo() { errRef.set("Server menolak versi client (apiKO)."); loginLatch.countDown(); }
-            @Override public void onJoinOk(int roomId) { roomRef.set(roomId); }
-            @Override public void onXt(String cmd, String roomId, String[] args, String raw) {
-                if ("loginResponse".equals(cmd)) {
-                    boolean ok = args.length > 0 && ("true".equals(args[0]) || "1".equals(args[0]));
-                    if (ok) {
-                        if (args.length > 1 && !"-1".equals(args[1])) userIdRef.set(args[1]);
-                    } else {
-                        errRef.set("loginResponse ditolak server.");
-                    }
-                    loginLatch.countDown();
-                }
-            }
+            @Override public void onApiOk() {}
+            @Override public void onRndK() {}
+            @Override public void onApiKo() {}
+            @Override public void onJoinOk(int roomId) {}
+            @Override public void onXt(String cmd, String roomId, String[] args, String raw) {}
             @Override public void onJson(JSONObject json) {
-                JSONObject b = json.optJSONObject("b");
-                JSONObject o = b != null ? b.optJSONObject("o") : json;
-                if (o == null) return;
-                String cmd = o.optString("cmd", "");
-                if ("loadInventoryBig".equals(cmd) || o.optJSONArray("items") != null) {
-                    invRef.set(o);
-                    invLatch.countDown();
-                }
+                JSONObject obj = SmartFoxClient.payload(json);
+                String user = requestedUser.get();
+                if (user != null && active[0].frameAfter(inventoryAfterBatch.get()) && isInventorySnapshot(obj, user)) inventory.complete(obj);
             }
-            @Override public void onError(Exception e) { errRef.set(e.getMessage()); loginLatch.countDown(); invLatch.countDown(); }
-            @Override public void onClose(boolean byCaller) { if (!byCaller) { loginLatch.countDown(); invLatch.countDown(); } }
+            @Override public void onError(Exception e) { inventory.completeExceptionally(e); }
+            @Override public void onClose(boolean byCaller) {
+                inventory.completeExceptionally(new java.io.IOException("Socket terputus saat membaca inventory."));
+            }
         });
-        clientRef[0] = client;
 
+        active[0] = client;
         try {
-            // attach reference
             client.connect();
-            if (!loginLatch.await(15, TimeUnit.SECONDS)) throw new Exception("Timeout menunggu loginResponse.");
-            if (errRef.get() != null) throw new Exception(errRef.get());
-            client.sendXt("firstJoin", 1);
-            Thread.sleep(600);
-            client.sendXt("retrieveInventory", roomRef.get(), userIdRef.get());
-            if (!invLatch.await(12, TimeUnit.SECONDS) || invRef.get() == null) {
-                throw new Exception("Timeout membaca inventory/class dari " + chosen.name);
-            }
-            JSONObject obj = invRef.get();
-            JSONArray rawItems = obj.optJSONArray("items");
+            String userId = client.authenticate(auth.username, auth.token, auth.userId);
+            int room = client.firstJoin();
+            inventoryAfterBatch.set(client.receivedBatch());
+            requestedUser.set(userId);
+            if (!client.sendXtChecked("retrieveInventory", room, userId)) throw new java.io.IOException("Gagal meminta inventory.");
+            JSONObject obj = SmartFoxClient.await(inventory, 12, "inventory/class dari " + chosen.name);
+            JSONArray rawItems = itemArray(obj, "items");
             if (rawItems == null) rawItems = new JSONArray();
             JSONArray items = new JSONArray();
             JSONArray classes = new JSONArray();
             for (int i = 0; i < rawItems.length(); i++) {
-                JSONObject norm = BotSession.normalizeItem(rawItems.optJSONObject(i), i);
+                JSONObject raw = rawItems.optJSONObject(i);
+                if (raw == null || raw.optInt("bTemp", raw.optInt("bTempItem", 0)) != 0) continue;
+                JSONObject norm = BotSession.normalizeItem(raw, i);
                 items.put(norm);
                 if ("Class".equals(norm.optString("type")) || "ar".equalsIgnoreCase(norm.optString("slot"))) {
                     classes.put(new JSONObject()
@@ -249,6 +280,58 @@ public final class AqwApi {
         } finally {
             client.destroy();
         }
+    }
+
+    static boolean isInventorySnapshot(JSONObject obj, String userId) {
+        if (obj == null) return false;
+        String cmd = obj.optString("cmd");
+        if (!"loadInventoryBig".equals(cmd) && !"loadInventory".equals(cmd)) return false;
+        if (obj.optJSONArray("items") == null && obj.optJSONObject("items") == null) return false;
+        String responseUserId = obj.optString("UserID", obj.optString("userId", ""));
+        return responseUserId.isEmpty() || responseUserId.equals(userId);
+    }
+
+    static JSONArray bankItems(JSONObject obj) {
+        JSONArray items = itemArray(obj, "bankItems");
+        if (items != null) return items;
+        return "loadBank".equals(obj.optString("cmd")) ? itemArray(obj, "items") : null;
+    }
+
+    static boolean isOwnUserData(JSONObject data, String username, String userId) {
+        String responseName = data.optString("strUsername", data.optString("username", data.optString("strName", "")));
+        if (!responseName.isEmpty()) return responseName.equalsIgnoreCase(username);
+        String responseId = data.optString("UserID", data.optString("userId", ""));
+        return !responseId.isEmpty() && responseId.equals(userId);
+    }
+
+    static Long balance(JSONObject data, String shortKey, String longKey) {
+        long value = data.optLong(shortKey, data.optLong(longKey, -1));
+        return value < 0 ? null : Long.valueOf(value);
+    }
+
+    static Integer intField(JSONObject data, String... keys) {
+        if (data == null) return null;
+        for (String key : keys) {
+            if (!data.has(key) || data.isNull(key)) continue;
+            long val = data.optLong(key, Long.MIN_VALUE);
+            if (val != Long.MIN_VALUE && val <= Integer.MAX_VALUE && val >= Integer.MIN_VALUE) {
+                return Integer.valueOf((int) val);
+            }
+        }
+        return null;
+    }
+
+    static JSONArray itemArray(JSONObject payload, String name) {
+        JSONArray array = payload.optJSONArray(name);
+        if (array != null) return array;
+        JSONObject map = payload.optJSONObject(name);
+        if (map == null) return null;
+        JSONArray items = new JSONArray();
+        for (java.util.Iterator<String> keys = map.keys(); keys.hasNext();) {
+            JSONObject entry = map.optJSONObject(keys.next());
+            if (entry != null) items.put(entry);
+        }
+        return items;
     }
 
     public static String readStream(InputStream in) {

@@ -3,7 +3,7 @@
  * Configurable via AQW_LOGIN_URL for testing against a local mock or future API shifts.
  * Handles both nested (`data.login`) and flat top-level response formats.
  */
-export async function aqwHttpLogin({ username, password, loginUrl, timeoutMs = 15000 }) {
+export async function aqwHttpLogin({ username, password, loginUrl, timeoutMs = 15000, signal }) {
   const url = loginUrl || process.env.AQW_LOGIN_URL || 'https://game.aq.com/game/api/login/now'
   if (!username || !password) {
     throw new Error('Username dan password AQW wajib diisi untuk mode external.')
@@ -21,7 +21,7 @@ export async function aqwHttpLogin({ username, password, loginUrl, timeoutMs = 1
       pass: password,
       option: 1,
     }),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
   })
 
   if (!res.ok) {
@@ -40,8 +40,11 @@ export async function aqwHttpLogin({ username, password, loginUrl, timeoutMs = 1
       data?.message ||
       data?.error ||
       `Login AQW gagal (bSuccess=${String(rawSuccess)}).`
-    throw new Error(String(msg))
+    throw new Error(String(msg).replaceAll(String(password), '[REDACTED]'))
   }
+
+  const token = String(login.sToken ?? login.strToken ?? data?.sToken ?? '')
+  if (!token) throw new Error('Login AQW tidak mengembalikan token sesi.')
 
   const rawServers = Array.isArray(data?.servers)
     ? data.servers
@@ -63,7 +66,7 @@ export async function aqwHttpLogin({ username, password, loginUrl, timeoutMs = 1
   return {
     userId: String(login.userid ?? login.UserID ?? data?.userid ?? ''),
     username: String(login.unm ?? login.strUsername ?? username),
-    token: String(login.sToken ?? login.strToken ?? data?.sToken ?? ''),
+    token,
     access: Number(login.iAccess ?? 0),
     upgradeDays: Number(login.iUpgDays ?? 0),
     servers,

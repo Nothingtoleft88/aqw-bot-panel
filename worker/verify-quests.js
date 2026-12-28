@@ -67,6 +67,8 @@ export async function verifyQuestIdsLive({
         level: Number(q.iLvl ?? 0),
         member: Boolean(Number(q.bUpg ?? 0)),
         once: Boolean(Number(q.bOnce ?? 0)),
+        completion_slot: /^-?\d+$/.test(String(q.iSlot ?? '')) ? Number(q.iSlot) : null,
+        completion_value: /^\d+$/.test(String(q.iValue ?? '')) ? Number(q.iValue) : null,
       }
     })
     const foundCount = results.filter((r) => r.found).length

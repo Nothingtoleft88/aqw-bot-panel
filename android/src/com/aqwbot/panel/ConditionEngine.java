@@ -24,7 +24,49 @@ public final class ConditionEngine {
     public static final class EvalResult {
         public final boolean matched;
         public final String label;
-        public EvalResult(boolean matched, String label) { this.matched = matched; this.label = label; }
+        public final boolean unknown;
+        public final String reason;
+        public EvalResult(boolean matched, String label) {
+            this(matched, label, false, "");
+        }
+        public EvalResult(boolean matched, String label, boolean unknown, String reason) {
+            this.matched = matched;
+            this.label = label;
+            this.unknown = unknown;
+            this.reason = reason == null ? "" : reason;
+        }
+    }
+
+    public static final class QuestProgress {
+        public final String status;
+        public final String questId;
+        public final int slot;
+        public final int required;
+        public final Integer actual;
+        public final String label;
+        public final String reason;
+        public QuestProgress(String status, String questId, int slot, int required, Integer actual, String label, String reason) {
+            this.status = status;
+            this.questId = questId;
+            this.slot = slot;
+            this.required = required;
+            this.actual = actual;
+            this.label = label;
+            this.reason = reason;
+        }
+    }
+
+    static String itemKey(String raw) {
+        return raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+    }
+
+    static boolean classNameMatches(String name, String aliases) {
+        String key = itemKey(name);
+        if (key.isEmpty() || aliases == null) return false;
+        for (String alias : aliases.split("/")) {
+            if (key.equals(itemKey(alias))) return true;
+        }
+        return false;
     }
 
     public static List<String> parseDropList(String raw) {
@@ -46,7 +88,7 @@ public final class ConditionEngine {
             if (cmd == null) continue;
             String type = cmd.optString("type", "");
             if ("kill_for".equals(type) || "get_drop".equals(type) || "if_item".equals(type)
-                || "if_bank".equals(type) || "bank_in".equals(type) || "bank_out".equals(type)) {
+                || "if_bank".equals(type) || "bank_in".equals(type) || "bank_out".equals(type) || "buy_item".equals(type)) {
                 String item = cmd.optString("item", "").trim().toLowerCase(Locale.ROOT);
                 if (!item.isEmpty() && !"*".equals(item)) set.add(item);
             } else if ("require".equals(type)) {
@@ -64,25 +106,25 @@ public final class ConditionEngine {
         String itemName, String dropMode, String whitelistRaw, String blacklistRaw,
         Set<String> scriptNeeded, String stopItem
     ) {
-        String name = itemName == null ? "" : itemName.trim().toLowerCase(Locale.ROOT);
-        if (name.isEmpty()) return new DropDecision(true, "empty_name");
+        String name = itemKey(itemName);
+        if (name.isEmpty()) return new DropDecision(false, "empty_name");
 
         for (String b : parseDropList(blacklistRaw)) {
-            if (name.equals(b) || name.contains(b)) return new DropDecision(false, "blacklist");
+            if (name.equals(b)) return new DropDecision(false, "blacklist");
         }
         String stop = stopItem == null ? "" : stopItem.trim().toLowerCase(Locale.ROOT);
-        if (!stop.isEmpty() && (name.equals(stop) || name.contains(stop))) {
+        if (!stop.isEmpty() && (name.equals(stop))) {
             return new DropDecision(true, "stop_item");
         }
         if (!"whitelist".equals(dropMode)) return new DropDecision(true, "allow_all");
 
         if (scriptNeeded != null) {
             for (String req : scriptNeeded) {
-                if (name.equals(req) || name.contains(req)) return new DropDecision(true, "script_required");
+                if (name.equals(itemKey(req))) return new DropDecision(true, "script_required");
             }
         }
         for (String w : parseDropList(whitelistRaw)) {
-            if (name.equals(w) || name.contains(w)) return new DropDecision(true, "whitelist");
+            if (name.equals(w)) return new DropDecision(true, "whitelist");
         }
         return new DropDecision(false, "not_in_whitelist");
     }
@@ -107,7 +149,7 @@ public final class ConditionEngine {
             JSONObject o = list.optJSONObject(i);
             if (o == null) continue;
             String nm = o.optString("name", o.optString("sName", "")).trim().toLowerCase(Locale.ROOT);
-            if (nm.equals(t) || nm.contains(t)) total += o.optLong("quantity", o.optLong("iQty", 1));
+            if (nm.equals(t)) total += o.optLong("quantity", o.optLong("iQty", 1));
         }
         return total;
     }
@@ -118,17 +160,29 @@ public final class ConditionEngine {
         long total = 0;
         for (Map.Entry<String, Integer> e : temp.entrySet()) {
             String k = e.getKey().toLowerCase(Locale.ROOT);
-            if (k.equals(t) || k.contains(t)) total += e.getValue();
+            if (k.equals(t)) total += e.getValue();
         }
         return total;
     }
 
     public static long getTotalQty(JSONArray inv, JSONArray bank, Map<String, Integer> temp, Map<String, Integer> sessionItems, String item) {
-        long invQ = getQty(inv, item);
-        long bankQ = getQty(bank, item);
-        long tempQ = getTempQty(temp, item);
-        long sessQ = getTempQty(sessionItems, item);
-        return Math.max(invQ + tempQ + bankQ, sessQ + bankQ);
+        return getScopedQty(inv, bank, temp, sessionItems, item, "total");
+    }
+
+    public static long getScopedQty(JSONArray inv, JSONArray bank, Map<String, Integer> temp, Map<String, Integer> confirmedInventory, String item, String scope) {
+        String key = itemKey(item);
+        long invQty = confirmedInventory != null && confirmedInventory.containsKey(key)
+            ? confirmedInventory.get(key) : getQty(inv, key);
+        long tempQty = getTempQty(temp, key);
+        long bankQty = getQty(bank, key);
+        switch (itemKey(scope)) {
+            case "inv":
+            case "inventory": return invQty;
+            case "temp": return tempQty;
+            case "bank": return bankQty;
+            case "available": return invQty + tempQty;
+            default: return invQty + tempQty + bankQty;
+        }
     }
 
     public static int getFactionRank(JSONArray rep, String faction) {
@@ -137,7 +191,7 @@ public final class ConditionEngine {
         for (int i = 0; i < rep.length(); i++) {
             JSONObject f = rep.optJSONObject(i);
             if (f == null) continue;
-            if (f.optString("name", "").toLowerCase(Locale.ROOT).contains(t)) {
+            if (itemKey(f.optString("name", "")).equals(t)) {
                 return f.optInt("rank", 0);
             }
         }
@@ -146,7 +200,6 @@ public final class ConditionEngine {
 
     public static boolean hasClass(JSONArray inv, JSONArray bank, String className) {
         if (className == null || className.trim().isEmpty()) return false;
-        String[] aliases = className.toLowerCase(Locale.ROOT).split("/");
         for (JSONArray list : new JSONArray[]{inv, bank}) {
             if (list == null) continue;
             for (int i = 0; i < list.length(); i++) {
@@ -154,31 +207,93 @@ public final class ConditionEngine {
                 if (it == null) continue;
                 String type = it.optString("type", "");
                 String slot = it.optString("slot", "").toLowerCase(Locale.ROOT);
-                if (!"Class".equals(type) && !"ar".equals(slot)) continue;
-                String nm = it.optString("name", "").toLowerCase(Locale.ROOT);
-                for (String a : aliases) {
-                    String at = a.trim();
-                    if (!at.isEmpty() && nm.contains(at)) return true;
-                }
+                if (!"Class".equalsIgnoreCase(type) && !"ar".equals(slot)) continue;
+                if (classNameMatches(it.optString("name"), className)) return true;
             }
         }
         return false;
+    }
+
+    public static Integer getQuestSlotValue(Map<String, String> questStrings, int slot) {
+        if (slot < 0 || questStrings == null || questStrings.isEmpty()) return null;
+        int chunk = slot / 100;
+        String field = chunk > 0 ? "strQuests" + (chunk + 1) : "strQuests";
+        String str = questStrings.get(field);
+        if (str == null) return null;
+        int index = slot % 100;
+        if (index >= str.length()) return null;
+        int val = Character.digit(str.charAt(index), 36);
+        return val >= 0 ? Integer.valueOf(val) : null;
+    }
+
+    public static void updateQuestSlotValue(Map<String, String> questStrings, int slot, int value) {
+        if (questStrings == null || slot < 0 || value < 0 || value > 35) return;
+        int chunk = slot / 100;
+        String field = chunk > 0 ? "strQuests" + (chunk + 1) : "strQuests";
+        int index = slot % 100;
+        String cur = questStrings.get(field);
+        StringBuilder sb = new StringBuilder(cur == null ? "" : cur);
+        while (sb.length() <= index) sb.append('0');
+        sb.setCharAt(index, Character.forDigit(value, 36));
+        questStrings.put(field, sb.toString());
+    }
+
+    public static QuestProgress evaluateQuestProgress(JSONObject cmd, Map<String, String> questStrings, Map<String, JSONObject> questMeta) {
+        String qid = cmd == null ? "" : cmd.optString("quest_id", "").trim();
+        JSONObject meta = (questMeta != null && !qid.isEmpty()) ? questMeta.get(qid) : null;
+        int slot = (cmd != null && cmd.has("slot") && !cmd.isNull("slot")) ? cmd.optInt("slot", -1)
+            : (meta != null ? meta.optInt("slot", -1) : -1);
+        int required = (cmd != null && cmd.has("value") && !cmd.isNull("value")) ? cmd.optInt("value", 0)
+            : (meta != null ? meta.optInt("value", 0) : 0);
+        String qLabel = "Quest #" + (qid.isEmpty() ? "?" : qid) + " (slot=" + (slot >= 0 ? slot : "?") + ")";
+        if (slot < 0 || required <= 0) {
+            return new QuestProgress("unknown", qid, slot, required, null, qLabel,
+                "Metadata progres Quest #" + (qid.isEmpty() ? "?" : qid) + " (iSlot/iValue) belum tersedia dari server.");
+        }
+        Integer actual = getQuestSlotValue(questStrings, slot);
+        if (actual == null) {
+            return new QuestProgress("unknown", qid, slot, required, null, qLabel,
+                "Nilai progres karakter untuk Quest #" + (qid.isEmpty() ? "?" : qid) + " (slot " + slot + ") belum diterima dari server (initUserData).");
+        }
+        boolean completed = actual >= required;
+        return new QuestProgress(completed ? "completed" : "incomplete", qid, slot, required, actual,
+            "Quest #" + (qid.isEmpty() ? "?" : qid) + " (" + actual + "/" + required + ")",
+            completed ? "completed" : "incomplete");
     }
 
     public static EvalResult evaluate(
         JSONObject cmd, JSONArray inv, JSONArray bank, Map<String, Integer> temp,
         Map<String, Integer> sessionItems, JSONArray rep, long gold, String currentMap
     ) {
+        return evaluate(cmd, inv, bank, temp, sessionItems, rep, gold, currentMap, 0, null, null);
+    }
+
+    public static EvalResult evaluate(
+        JSONObject cmd, JSONArray inv, JSONArray bank, Map<String, Integer> temp,
+        Map<String, Integer> sessionItems, JSONArray rep, long gold, String currentMap,
+        int playerLevel, Map<String, String> questStrings, Map<String, JSONObject> questMeta
+    ) {
         String type = cmd.optString("type", "").toLowerCase(Locale.ROOT);
         String op = cmd.optString("op", ">=");
+        if ("if_quest".equals(type)) {
+            QuestProgress p = evaluateQuestProgress(cmd, questStrings, questMeta);
+            if ("unknown".equals(p.status)) {
+                return new EvalResult(false, p.label, true, p.reason);
+            }
+            String mode = "incomplete".equalsIgnoreCase(cmd.optString("match", "completed")) ? "incomplete" : "completed";
+            return new EvalResult(mode.equals(p.status), p.label);
+        }
+        if ("if_level".equals(type)) {
+            int reqLvl = cmd.optInt("level", cmd.optInt("value", 1));
+            if (playerLevel <= 0) {
+                return new EvalResult(false, "Level " + reqLvl, true, "Level karakter dari server belum diketahui.");
+            }
+            return new EvalResult(compare(playerLevel, op, reqLvl), "Level (" + playerLevel + "/" + reqLvl + ")");
+        }
         if ("if_item".equals(type) || "if_qty".equals(type)) {
             String item = cmd.optString("item", "");
             String scope = cmd.optString("scope", "total").toLowerCase(Locale.ROOT);
-            long cur;
-            if ("inv".equals(scope) || "inventory".equals(scope)) cur = getQty(inv, item);
-            else if ("temp".equals(scope)) cur = getTempQty(temp, item);
-            else if ("bank".equals(scope)) cur = getQty(bank, item);
-            else cur = getTotalQty(inv, bank, temp, sessionItems, item);
+            long cur = getScopedQty(inv, bank, temp, sessionItems, item, scope);
             long req = cmd.optLong("qty", cmd.optLong("value", 1));
             return new EvalResult(compare(cur, op, req), item + " (" + cur + "/" + req + ")");
         }
@@ -204,8 +319,11 @@ public final class ConditionEngine {
             return new EvalResult(ok, "Class " + nm);
         }
         if ("if_map".equals(type)) {
-            String target = cmd.optString("map", "").toLowerCase(Locale.ROOT).split("-")[0];
-            boolean ok = !target.isEmpty() && target.equalsIgnoreCase(currentMap == null ? "" : currentMap);
+            String target = itemKey(cmd.optString("map", "")).replaceFirst("-[0-9]+$", "");
+            String requested = itemKey(cmd.optString("map", ""));
+            String area = itemKey(currentMap);
+            boolean ok = !target.isEmpty() && (requested.equals(area)
+                || (requested.equals(target) && target.equals(area.replaceFirst("-[0-9]+$", ""))));
             return new EvalResult(ok, "Map " + target);
         }
         return new EvalResult(false, cmd.optString("label", type));
@@ -215,6 +333,15 @@ public final class ConditionEngine {
         JSONArray commands, String scriptName, JSONArray inv, JSONArray bank,
         Map<String, Integer> temp, Map<String, Integer> sessionItems, JSONArray rep,
         long gold, String stopItem, int stopQty
+    ) {
+        return buildRequirements(commands, scriptName, inv, bank, temp, sessionItems, rep, gold, stopItem, stopQty, 0, null, null);
+    }
+
+    public static JSONArray buildRequirements(
+        JSONArray commands, String scriptName, JSONArray inv, JSONArray bank,
+        Map<String, Integer> temp, Map<String, Integer> sessionItems, JSONArray rep,
+        long gold, String stopItem, int stopQty, int playerLevel,
+        Map<String, String> questStrings, Map<String, JSONObject> questMeta
     ) {
         JSONArray out = new JSONArray();
         Set<String> seen = new HashSet<>();
@@ -244,14 +371,14 @@ public final class ConditionEngine {
                 if ("kill_for".equals(t)) {
                     String item = c.optString("item", "");
                     if (!item.isEmpty() && !"*".equals(item)) {
-                        long cur = getTotalQty(inv, bank, temp, sessionItems, item);
+                        long cur = getScopedQty(inv, bank, temp, sessionItems, item, c.optString("scope", "available"));
                         long req = Math.max(1, c.optLong("qty", 1));
                         addReq(out, seen, "item-" + item.toLowerCase(Locale.ROOT), "item", item, item, cur, req, cur >= req);
                     }
                 } else if ("if_item".equals(t)) {
                     String item = c.optString("item", "");
                     if (!item.isEmpty()) {
-                        long cur = getTotalQty(inv, bank, temp, sessionItems, item);
+                        long cur = getScopedQty(inv, bank, temp, sessionItems, item, c.optString("scope", "total"));
                         long req = Math.max(1, c.optLong("qty", 1));
                         addReq(out, seen, "item-" + item.toLowerCase(Locale.ROOT), "item", item, item, cur, req, compare(cur, c.optString("op", ">="), req));
                     }
@@ -260,6 +387,27 @@ public final class ConditionEngine {
                     int cur = getFactionRank(rep, fac);
                     int req = c.optInt("rank", 10);
                     addReq(out, seen, "rep-" + fac.toLowerCase(Locale.ROOT), "rep", fac, "Rep " + fac, cur, req, compare(cur, c.optString("op", ">="), req));
+                } else if ("if_level".equals(t)) {
+                    int req = Math.max(1, c.optInt("level", 1));
+                    addReq(out, seen, "lvl-" + req, "level", "Level", "Level " + req, Math.max(0, playerLevel), req, playerLevel > 0 && compare(playerLevel, c.optString("op", ">="), req));
+                } else if ("if_quest".equals(t)) {
+                    String qid = c.optString("quest_id", "");
+                    if (!qid.isEmpty()) {
+                        QuestProgress qp = evaluateQuestProgress(c, questStrings, questMeta);
+                        String key = "quest-" + qid;
+                        if (seen.add(key)) {
+                            try {
+                                JSONObject qo = new JSONObject();
+                                qo.put("id", key).put("type", "quest").put("target", qid)
+                                    .put("label", c.optString("label", "Quest #" + qid))
+                                    .put("current", qp.actual != null ? qp.actual : 0)
+                                    .put("required", Math.max(1, qp.required))
+                                    .put("done", "completed".equals(qp.status))
+                                    .put("unknown", "unknown".equals(qp.status));
+                                out.put(qo);
+                            } catch (Exception ignored) {}
+                        }
+                    }
                 } else if ("require".equals(t)) {
                     String kind = c.optString("kind", "item");
                     String target = c.optString("target", "");
@@ -281,7 +429,7 @@ public final class ConditionEngine {
         }
 
         if (stopItem != null && !stopItem.trim().isEmpty()) {
-            long cur = getTotalQty(inv, bank, temp, sessionItems, stopItem);
+            long cur = getScopedQty(inv, bank, temp, sessionItems, stopItem, "available");
             long req = Math.max(1, stopQty);
             addReq(out, seen, "stop-" + stopItem.toLowerCase(Locale.ROOT), "stop_item", stopItem, "Stop Item: " + stopItem, cur, req, cur >= req);
         }

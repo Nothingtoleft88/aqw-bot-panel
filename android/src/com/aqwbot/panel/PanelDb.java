@@ -2,6 +2,9 @@ package com.aqwbot.panel;
 
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.util.Log;
+import java.io.ByteArrayOutputStream;
 import android.content.res.AssetManager;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -17,7 +20,10 @@ import org.json.JSONObject;
 
 public final class PanelDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "panel.db";
-    private static final int DB_VERSION = 1;
+    private static final int DB_VERSION = 2;
+    private static final String BOOTSTRAP_PREFS = "panel_bootstrap";
+    private static final String BOOTSTRAP_PASSWORD = "initial_password";
+    private static final String BOOTSTRAP_USER = "initial_user";
     private final Context appCtx;
     public final JSONArray defaultServers;
     public final JSONArray defaultFactions;
@@ -36,17 +42,26 @@ public final class PanelDb extends SQLiteOpenHelper {
         try {
             AssetManager am = appCtx.getAssets();
             try (InputStream is = am.open(path)) {
-                byte[] buf = new byte[is.available()];
-                int n = 0;
-                while (n < buf.length) {
-                    int r = is.read(buf, n, buf.length - n);
-                    if (r < 0) break;
-                    n += r;
-                }
-                return new JSONArray(new String(buf, 0, n, StandardCharsets.UTF_8));
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                byte[] chunk = new byte[8192];
+                for (int count; (count = is.read(chunk)) != -1;) bytes.write(chunk, 0, count);
+                return new JSONArray(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
             }
         } catch (Exception e) {
-            return new JSONArray();
+            throw new IllegalStateException("Aset seed tidak terbaca: " + path, e);
+        }
+    }
+
+    static final String INITIAL_PIN = "1234";
+
+    long bootstrapUserId() {
+        return appCtx.getSharedPreferences(BOOTSTRAP_PREFS, Context.MODE_PRIVATE).getLong(BOOTSTRAP_USER, 0);
+    }
+
+    void clearBootstrapPassword(long userId) {
+        SharedPreferences prefs = appCtx.getSharedPreferences(BOOTSTRAP_PREFS, Context.MODE_PRIVATE);
+        if (prefs.getLong(BOOTSTRAP_USER, 0) == userId) {
+            prefs.edit().remove(BOOTSTRAP_PASSWORD).remove(BOOTSTRAP_USER).apply();
         }
     }
 
@@ -124,30 +139,60 @@ public final class PanelDb extends SQLiteOpenHelper {
             + "telegram_chat_id TEXT NOT NULL DEFAULT '', "
             + "events_json TEXT NOT NULL DEFAULT '{\"class_unlocked\":true,\"rank10\":true,\"rare_drop\":true,\"bot_stopped\":true,\"watchdog_hop\":true,\"gold_cap\":true,\"bag_full\":true}', "
             + "updated_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)");
+        addReferenceCleanup(db);
     }
 
     @Override
-    public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {}
+    public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        if (oldVersion < 2) addReferenceCleanup(db);
+    }
+
+    private static void addReferenceCleanup(SQLiteDatabase db) {
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS clear_deleted_script AFTER DELETE ON scripts BEGIN "
+            + "UPDATE bots SET script_id = NULL WHERE script_id = OLD.id; "
+            + "UPDATE schedules SET script_id = NULL WHERE script_id = OLD.id; END");
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS clear_deleted_character AFTER DELETE ON characters BEGIN "
+            + "UPDATE bots SET character_id = NULL WHERE character_id = OLD.id; END");
+        db.execSQL("UPDATE bots SET character_id = NULL WHERE character_id IS NOT NULL "
+            + "AND NOT EXISTS (SELECT 1 FROM characters WHERE id = bots.character_id AND user_id = bots.user_id)");
+        db.execSQL("UPDATE bots SET script_id = NULL WHERE script_id IS NOT NULL "
+            + "AND NOT EXISTS (SELECT 1 FROM scripts WHERE id = bots.script_id AND user_id = bots.user_id)");
+        db.execSQL("UPDATE schedules SET script_id = NULL WHERE script_id IS NOT NULL "
+            + "AND NOT EXISTS (SELECT 1 FROM scripts WHERE id = schedules.script_id AND user_id = schedules.user_id)");
+    }
 
     private void ensureSeeded() {
         SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            seedOrRecover(db);
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+
+    private void seedOrRecover(SQLiteDatabase db) {
+        SharedPreferences prefs = appCtx.getSharedPreferences(BOOTSTRAP_PREFS, Context.MODE_PRIVATE);
+        String bootstrap = prefs.getString(BOOTSTRAP_PASSWORD, "");
         long userCount = 0;
         try (Cursor c = db.rawQuery("SELECT COUNT(*) FROM users", null)) {
             if (c.moveToFirst()) userCount = c.getLong(0);
         }
         if (userCount == 0) {
+            JSONArray seedScripts = readAssetJsonArray("seed/scripts.json");
+            if (seedScripts.length() == 0) throw new IllegalStateException("Daftar script seed kosong.");
+            bootstrap = INITIAL_PIN;
             String now = nowIso();
             ContentValues uv = new ContentValues();
             uv.put("username", "operator");
             uv.put("email", "operator@local.dev");
             uv.put("name", "Operator");
-            uv.put("password_hash", CryptoUtil.hashPassword("changeme123"));
+            uv.put("password_hash", CryptoUtil.hashPassword(bootstrap));
             uv.put("is_admin", 1);
             uv.put("created_at", now);
             uv.put("updated_at", now);
-            long uid = db.insert("users", null, uv);
+            long uid = db.insertOrThrow("users", null, uv);
+            storeBootstrap(prefs, uid, bootstrap);
 
-            JSONArray seedScripts = readAssetJsonArray("seed/scripts.json");
             long firstScriptId = -1;
             for (int i = 0; i < seedScripts.length(); i++) {
                 JSONObject s = seedScripts.optJSONObject(i);
@@ -164,7 +209,7 @@ public final class PanelDb extends SQLiteOpenHelper {
                 sv.put("command_count", s.optInt("command_count", 0));
                 sv.put("created_at", now);
                 sv.put("updated_at", now);
-                long sid = db.insert("scripts", null, sv);
+                long sid = db.insertOrThrow("scripts", null, sv);
                 if (firstScriptId < 0) firstScriptId = sid;
             }
 
@@ -178,9 +223,28 @@ public final class PanelDb extends SQLiteOpenHelper {
             bv.put("loop_script", 1);
             bv.put("created_at", now);
             bv.put("updated_at", now);
-            db.insert("bots", null, bv);
+            db.insertOrThrow("bots", null, bv);
         } else {
-            // Reset any orphaned running bots on cold start
+            try (Cursor user = db.rawQuery("SELECT id, password_hash FROM users WHERE username = 'operator' AND is_admin = 1", null)) {
+                if (user.moveToFirst()) {
+                    long uid = user.getLong(0);
+                    String hash = user.getString(1);
+                    boolean legacyDefault = CryptoUtil.verifyPassword("changeme123", hash);
+                    boolean knownBootstrap = prefs.getLong(BOOTSTRAP_USER, 0) == uid
+                        && !bootstrap.isEmpty() && CryptoUtil.verifyPassword(bootstrap, hash);
+                    if (legacyDefault || (knownBootstrap && !INITIAL_PIN.equals(bootstrap))) {
+                        ContentValues account = new ContentValues();
+                        account.put("password_hash", CryptoUtil.hashPassword(INITIAL_PIN));
+                        account.put("updated_at", nowIso());
+                        db.update("users", account, "id = ?", new String[]{String.valueOf(uid)});
+                        if (legacyDefault) db.delete("sessions", "user_id = ?", new String[]{String.valueOf(uid)});
+                        storeBootstrap(prefs, uid, INITIAL_PIN);
+                    } else if (!knownBootstrap && !bootstrap.isEmpty()) {
+                        clearBootstrapPassword(uid);
+                    }
+                }
+            }
+            // Reset any orphaned running bots on cold start & sync new/unedited starter scripts
             String now = nowIso();
             ContentValues cv = new ContentValues();
             cv.put("status", "stopped");
@@ -192,26 +256,72 @@ public final class PanelDb extends SQLiteOpenHelper {
             rv.put("finished_at", now);
             rv.put("updated_at", now);
             db.update("bot_runs", rv, "state = ?", new String[]{"running"});
+            db.execSQL("UPDATE characters SET temp_inventory_json = '[]' WHERE temp_inventory_json != '[]'");
+
+            try (Cursor anyUser = db.rawQuery("SELECT id FROM users ORDER BY id ASC LIMIT 1", null)) {
+                if (anyUser.moveToFirst()) {
+                    long primaryUid = anyUser.getLong(0);
+                    JSONArray seedScripts = readAssetJsonArray("seed/scripts.json");
+                    for (int i = 0; i < seedScripts.length(); i++) {
+                        JSONObject s = seedScripts.optJSONObject(i);
+                        if (s == null) continue;
+                        String sName = s.optString("name");
+                        if (sName.isEmpty()) continue;
+                        JSONArray cmds = s.optJSONArray("commands");
+                        ContentValues sv = new ContentValues();
+                        sv.put("category", s.optString("category", "Custom"));
+                        sv.put("description", s.optString("description", ""));
+                        sv.put("source_format", s.optString("source_format", "simple-json"));
+                        sv.put("raw_content", s.optString("raw_content", "[]"));
+                        sv.put("commands_json", cmds == null ? "[]" : cmds.toString());
+                        sv.put("command_count", s.optInt("command_count", 0));
+                        try (Cursor ex = db.rawQuery("SELECT id, created_at, updated_at FROM scripts WHERE user_id = ? AND name = ? LIMIT 1",
+                                new String[]{String.valueOf(primaryUid), sName})) {
+                            if (ex.moveToFirst()) {
+                                if (ex.getString(1).equals(ex.getString(2))) {
+                                    db.update("scripts", sv, "id = ?", new String[]{String.valueOf(ex.getLong(0))});
+                                }
+                            } else {
+                                sv.put("user_id", primaryUid);
+                                sv.put("name", sName);
+                                sv.put("created_at", now);
+                                sv.put("updated_at", now);
+                                db.insert("scripts", null, sv);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void storeBootstrap(SharedPreferences prefs, long userId, String password) {
+        if (!prefs.edit().putLong(BOOTSTRAP_USER, userId).putString(BOOTSTRAP_PASSWORD, password).commit()) {
+            throw new IllegalStateException("Sandi awal panel tidak dapat disimpan.");
         }
     }
 
     public JSONObject appendLog(long runId, long botId, String text) {
         SQLiteDatabase db = getWritableDatabase();
-        long seq = 0;
-        try (Cursor c = db.rawQuery("SELECT COALESCE(MAX(seq), 0) FROM bot_logs WHERE run_id = ?", new String[]{String.valueOf(runId)})) {
-            if (c.moveToFirst()) seq = c.getLong(0);
-        }
-        seq += 1;
         String time = nowTime();
-        ContentValues v = new ContentValues();
-        v.put("run_id", runId);
-        v.put("seq", seq);
-        v.put("text", text);
-        v.put("time", time);
-        db.insert("bot_logs", null, v);
-        if (seq > 500 && seq % 25 == 0) {
-            db.delete("bot_logs", "run_id = ? AND seq <= ?", new String[]{String.valueOf(runId), String.valueOf(seq - 500)});
-        }
+        long seq = 0;
+        db.beginTransaction();
+        try {
+            try (Cursor c = db.rawQuery("SELECT COALESCE(MAX(seq), 0) FROM bot_logs WHERE run_id = ?", new String[]{String.valueOf(runId)})) {
+                if (c.moveToFirst()) seq = c.getLong(0);
+            }
+            seq += 1;
+            ContentValues v = new ContentValues();
+            v.put("run_id", runId);
+            v.put("seq", seq);
+            v.put("text", text);
+            v.put("time", time);
+            db.insertOrThrow("bot_logs", null, v);
+            if (seq > 500 && seq % 25 == 0) {
+                db.delete("bot_logs", "run_id = ? AND seq <= ?", new String[]{String.valueOf(runId), String.valueOf(seq - 500)});
+            }
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
         JSONObject line = new JSONObject();
         try {
             line.put("seq", seq).put("text", text).put("time", time);
@@ -343,24 +453,45 @@ public final class PanelDb extends SQLiteOpenHelper {
         JSONObject defEvents = new JSONObject();
         try {
             defEvents.put("class_unlocked", true).put("rank10", true).put("rare_drop", true)
-                .put("bot_stopped", true).put("watchdog_hop", true).put("gold_cap", true).put("bag_full", true);
+                .put("bot_stopped", true).put("watchdog_hop", true).put("gold_cap", true).put("bag_full", true).put("schedule_started", true);
         } catch (Exception ignored) {}
         try (Cursor c = getReadableDatabase().rawQuery("SELECT * FROM notification_settings WHERE user_id = ?", new String[]{String.valueOf(userId)})) {
             if (!c.moveToFirst()) {
                 return new JSONObject().put("discord_webhook_url", "").put("telegram_bot_token", "")
                     .put("telegram_chat_id", "").put("events", defEvents);
             }
-            JSONObject ev;
-            try { ev = new JSONObject(c.getString(c.getColumnIndexOrThrow("events_json"))); } catch (Exception e) { ev = defEvents; }
+            JSONObject ev = defEvents;
+            try {
+                JSONObject saved = new JSONObject(c.getString(c.getColumnIndexOrThrow("events_json")));
+                java.util.Iterator<String> keys = saved.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    ev.put(key, saved.get(key));
+                }
+            } catch (org.json.JSONException e) {
+                Log.w("AqwPanel", "Invalid saved notification options");
+            }
+            String discordCipher = c.getString(c.getColumnIndexOrThrow("discord_webhook_enc"));
+            String telegramCipher = c.getString(c.getColumnIndexOrThrow("telegram_token_enc"));
+            String discord = readNotificationSecret(discordCipher);
+            String telegram = readNotificationSecret(telegramCipher);
             return new JSONObject()
-                .put("discord_webhook_url", CryptoUtil.decryptSecret(c.getString(c.getColumnIndexOrThrow("discord_webhook_enc"))))
-                .put("telegram_bot_token", CryptoUtil.decryptSecret(c.getString(c.getColumnIndexOrThrow("telegram_token_enc"))))
+                .put("discord_webhook_url", discord)
+                .put("telegram_bot_token", telegram)
+                .put("secret_unavailable", (!discordCipher.isEmpty() && discord.isEmpty()) || (!telegramCipher.isEmpty() && telegram.isEmpty()))
+                .put("has_discord", !discordCipher.isEmpty())
+                .put("has_telegram", !telegramCipher.isEmpty())
                 .put("telegram_chat_id", c.getString(c.getColumnIndexOrThrow("telegram_chat_id")))
                 .put("events", ev)
                 .put("updated_at", c.getString(c.getColumnIndexOrThrow("updated_at")));
         } catch (Exception e) {
-            return new JSONObject();
+            throw new IllegalStateException("Pengaturan webhook tidak terbaca.", e);
         }
+    }
+
+    private static String readNotificationSecret(String ciphertext) {
+        try { return CryptoUtil.decryptSecret(ciphertext); }
+        catch (IllegalStateException e) { return ""; }
     }
 
     public JSONObject getPublicNotificationSettings(long userId) {
@@ -369,15 +500,16 @@ public final class PanelDb extends SQLiteOpenHelper {
             String d = r.optString("discord_webhook_url", "");
             String t = r.optString("telegram_bot_token", "");
             return new JSONObject()
-                .put("has_discord", !d.isEmpty())
+                .put("has_discord", r.optBoolean("has_discord", !d.isEmpty()))
+                .put("secret_unavailable", r.optBoolean("secret_unavailable"))
                 .put("discord_preview", d.length() > 44 ? d.substring(0, 38) + "..." + d.substring(d.length() - 6) : "")
-                .put("has_telegram", !t.isEmpty())
+                .put("has_telegram", r.optBoolean("has_telegram", !t.isEmpty()))
                 .put("telegram_preview", t.length() > 10 ? t.substring(0, 6) + "..." + t.substring(t.length() - 4) : "")
                 .put("telegram_chat_id", r.optString("telegram_chat_id", ""))
                 .put("events", r.optJSONObject("events"))
                 .put("updated_at", r.opt("updated_at"));
         } catch (Exception e) {
-            return new JSONObject();
+            throw new IllegalStateException("Pengaturan webhook tidak terbaca.", e);
         }
     }
 }

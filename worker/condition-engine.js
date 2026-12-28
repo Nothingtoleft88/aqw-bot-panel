@@ -18,7 +18,7 @@ export function parseDropList(raw) {
 export function extractScriptItemNames(commands = []) {
   const names = new Set()
   for (const cmd of commands || []) {
-    if ((cmd.type === 'kill_for' || cmd.type === 'get_drop' || cmd.type === 'if_item' || cmd.type === 'if_bank' || cmd.type === 'bank_in' || cmd.type === 'bank_out') && cmd.item && cmd.item !== '*') {
+    if ((cmd.type === 'kill_for' || cmd.type === 'get_drop' || cmd.type === 'if_item' || cmd.type === 'if_bank' || cmd.type === 'bank_in' || cmd.type === 'bank_out' || cmd.type === 'buy_item') && cmd.item && cmd.item !== '*') {
       names.add(String(cmd.item).trim().toLowerCase())
     }
     if (cmd.type === 'require' && (cmd.kind === 'item' || cmd.kind === 'temp') && cmd.target) {
@@ -42,11 +42,11 @@ export function decideDropAction(itemName, opts = {}) {
 
   if (!name) return { action: 'accept', reason: 'empty_name' }
 
-  if (blacklist.some((b) => name === b || name.includes(b))) {
+  if (blacklist.some((b) => name === b)) {
     return { action: 'reject', reason: 'blacklist' }
   }
 
-  if (stopItem && (name === stopItem || name.includes(stopItem))) {
+  if (stopItem && name === stopItem) {
     return { action: 'accept', reason: 'stop_item' }
   }
 
@@ -55,12 +55,12 @@ export function decideDropAction(itemName, opts = {}) {
   }
 
   for (const reqItem of scriptItems) {
-    if (name === reqItem || name.includes(reqItem)) {
+    if (name === reqItem) {
       return { action: 'accept', reason: 'script_required' }
     }
   }
 
-  if (whitelist.some((w) => name === w || name.includes(w))) {
+  if (whitelist.some((w) => name === w)) {
     return { action: 'accept', reason: 'whitelist' }
   }
 
@@ -98,7 +98,7 @@ export function getItemQtyFromList(list, itemName) {
   let total = 0
   for (const it of list) {
     const nm = String(it?.name || it?.sName || '').trim().toLowerCase()
-    if (nm === target || nm.includes(target)) {
+    if (nm === target) {
       total += Number(it?.quantity ?? it?.iQty ?? 1)
     }
   }
@@ -111,7 +111,7 @@ export function getTempQty(tempInventory, itemName) {
   if (tempInventory instanceof Map) {
     let total = 0
     for (const [k, v] of tempInventory.entries()) {
-      if (k === target || k.includes(target)) total += Number(v || 0)
+      if (k === target) total += Number(v || 0)
     }
     return total
   }
@@ -122,7 +122,7 @@ export function getTempQty(tempInventory, itemName) {
     let total = 0
     for (const [k, v] of Object.entries(tempInventory)) {
       const kl = k.toLowerCase()
-      if (kl === target || kl.includes(target)) total += Number(v || 0)
+      if (kl === target) total += Number(v || 0)
     }
     return total
   }
@@ -132,7 +132,7 @@ export function getTempQty(tempInventory, itemName) {
 export function getFactionInfo(reputation, factionName) {
   if (!Array.isArray(reputation) || !factionName) return { rank: 0, xp: 0, maxed: false }
   const target = String(factionName).trim().toLowerCase()
-  const fac = reputation.find((f) => String(f?.name || '').toLowerCase().includes(target))
+  const fac = reputation.find((f) => String(f?.name || '').trim().toLowerCase() === target)
   if (!fac) return { rank: 0, xp: 0, maxed: false }
   return {
     name: fac.name,
@@ -153,20 +153,120 @@ export function hasOwnedClass(inventory, bank, className) {
     list.some(
       (i) =>
         (i?.type === 'Class' || String(i?.slot || '').toLowerCase() === 'ar') &&
-        aliases.some((a) => String(i?.name || '').toLowerCase().includes(a)),
+        aliases.some((a) => String(i?.name || '').trim().toLowerCase() === a),
     )
   return check(inventory) || check(bank)
 }
 
 export function getTotalItemQty(state, itemName) {
+  return getScopedItemQty(state, itemName, 'total')
+}
+
+export function getScopedItemQty(state, itemName, scope = 'total') {
+  const selectedScope = String(scope).toLowerCase()
   const invQty = getItemQtyFromList(state.inventory, itemName)
   const bankQty = getItemQtyFromList(state.bank, itemName)
   const tempQty = getTempQty(state.tempInventory, itemName)
-  const sessionQty =
-    state.sessionItems instanceof Map
-      ? Number(state.sessionItems.get(String(itemName || '').trim().toLowerCase()) || 0)
-      : Number(state.sessionItems?.[String(itemName || '').trim().toLowerCase()] || 0)
-  return Math.max(invQty + tempQty + bankQty, sessionQty + bankQty)
+  if (selectedScope === 'inv' || selectedScope === 'inventory') return invQty
+  if (selectedScope === 'bank') return bankQty
+  if (selectedScope === 'temp') return tempQty
+  if (selectedScope === 'available') return invQty + tempQty
+  return invQty + tempQty + bankQty
+}
+
+/**
+ * Resolve AQW World.getQuestValue(slot) from strQuests / strQuests2 / strQuests3...
+ * Returns integer 0..35 when verified from server user data, or null when unknown.
+ */
+export function getQuestSlotValue(questStrings, slot) {
+  const slotNum = Number(slot)
+  if (!Number.isSafeInteger(slotNum) || slotNum < 0) return null
+  if (!questStrings || typeof questStrings !== 'object') return null
+  const chunk = Math.floor(slotNum / 100)
+  const field = chunk > 0 ? `strQuests${chunk + 1}` : 'strQuests'
+  const str = questStrings[field]
+  if (typeof str !== 'string') return null
+  const index = slotNum % 100
+  if (index >= str.length) return null
+  const val = Number.parseInt(str.charAt(index), 36)
+  return Number.isFinite(val) && val >= 0 ? val : null
+}
+
+/**
+ * Apply updateQuest (iIndex, iValue) to strQuests* using base-36 single-char encoding.
+ */
+export function updateQuestSlotValue(questStrings, slot, value) {
+  const slotNum = Number(slot)
+  const valNum = Number(value)
+  if (!Number.isSafeInteger(slotNum) || slotNum < 0) return questStrings
+  if (!Number.isSafeInteger(valNum) || valNum < 0 || valNum > 35) return questStrings
+  const next = questStrings && typeof questStrings === 'object' ? { ...questStrings } : {}
+  const chunk = Math.floor(slotNum / 100)
+  const field = chunk > 0 ? `strQuests${chunk + 1}` : 'strQuests'
+  const index = slotNum % 100
+  const base = typeof next[field] === 'string' ? next[field] : ''
+  const padded = base.length <= index ? base.padEnd(index + 1, '0') : base
+  next[field] = padded.slice(0, index) + valNum.toString(36) + padded.slice(index + 1)
+  return next
+}
+
+export function evaluateQuestProgress(cmd = {}, state = {}) {
+  const qid = cmd.quest_id != null ? String(cmd.quest_id).trim() : ''
+  const metaMap = state.questMeta
+  const meta =
+    metaMap instanceof Map
+      ? metaMap.get(qid)
+      : metaMap && typeof metaMap === 'object'
+        ? metaMap[qid]
+        : null
+
+  const slot = Number.isSafeInteger(Number(cmd.slot)) && Number(cmd.slot) >= 0
+    ? Number(cmd.slot)
+    : Number.isSafeInteger(Number(meta?.slot)) && Number(meta.slot) >= 0
+      ? Number(meta.slot)
+      : -1
+  const required = Number.isSafeInteger(Number(cmd.value)) && Number(cmd.value) > 0
+    ? Number(cmd.value)
+    : Number.isSafeInteger(Number(meta?.value)) && Number(meta.value) > 0
+      ? Number(meta.value)
+      : 0
+
+  const label = `Quest #${qid || '?'} (slot=${slot >= 0 ? slot : '?'})`
+  if (slot < 0 || required <= 0) {
+    return {
+      status: 'unknown',
+      questId: qid,
+      slot,
+      required,
+      actual: null,
+      label,
+      reason: `Metadata progres Quest #${qid || '?'} (iSlot/iValue) belum tersedia dari server.`,
+    }
+  }
+
+  const actual = getQuestSlotValue(state.questStrings, slot)
+  if (actual === null) {
+    return {
+      status: 'unknown',
+      questId: qid,
+      slot,
+      required,
+      actual: null,
+      label,
+      reason: `Nilai progres karakter untuk Quest #${qid || '?'} (slot ${slot}) belum diterima dari server (initUserData).`,
+    }
+  }
+
+  const completed = actual >= required
+  return {
+    status: completed ? 'completed' : 'incomplete',
+    questId: qid,
+    slot,
+    required,
+    actual,
+    label: `Quest #${qid || '?'} (${actual}/${required})`,
+    reason: completed ? 'completed' : 'incomplete',
+  }
 }
 
 /**
@@ -174,13 +274,53 @@ export function getTotalItemQty(state, itemName) {
  */
 export function evaluateCondition(cmd, state = {}) {
   const t = String(cmd?.type || '').toLowerCase()
+  if (t === 'if_quest') {
+    const progress = evaluateQuestProgress(cmd, state)
+    if (progress.status === 'unknown') {
+      return {
+        matched: false,
+        unknown: true,
+        status: 'unknown',
+        current: null,
+        required: progress.required,
+        label: progress.label,
+        reason: progress.reason,
+      }
+    }
+    const mode = String(cmd.match || 'completed').toLowerCase() === 'incomplete' ? 'incomplete' : 'completed'
+    return {
+      matched: progress.status === mode,
+      unknown: false,
+      status: progress.status,
+      current: progress.actual,
+      required: progress.required,
+      label: progress.label,
+    }
+  }
+  if (t === 'if_level') {
+    const hasLevel = Number.isSafeInteger(Number(state.playerLevel)) && Number(state.playerLevel) > 0
+    if (!hasLevel) {
+      return {
+        matched: false,
+        unknown: true,
+        status: 'unknown',
+        current: null,
+        required: Number(cmd.level ?? 1),
+        label: `Level ${cmd.level ?? 1}`,
+        reason: 'Level karakter dari server belum diketahui.',
+      }
+    }
+    const current = Number(state.playerLevel)
+    const target = Number(cmd.level ?? cmd.value ?? 1)
+    return {
+      matched: compareOp(current, cmd.op || '>=', target),
+      current,
+      required: target,
+      label: `Level (${current}/${target})`,
+    }
+  }
   if (t === 'if_item' || t === 'if_qty') {
-    const scope = String(cmd.scope || 'total').toLowerCase()
-    let current = 0
-    if (scope === 'inv' || scope === 'inventory') current = getItemQtyFromList(state.inventory, cmd.item)
-    else if (scope === 'temp') current = getTempQty(state.tempInventory, cmd.item)
-    else if (scope === 'bank') current = getItemQtyFromList(state.bank, cmd.item)
-    else current = getTotalItemQty(state, cmd.item)
+    const current = getScopedItemQty(state, cmd.item, cmd.scope)
     const target = Number(cmd.qty ?? cmd.value ?? 1)
     return {
       matched: compareOp(current, cmd.op || '>=', target),
@@ -343,7 +483,7 @@ export function buildRequirements(commands = [], scriptName = '', state = {}) {
         })
       }
     } else if (cmd.type === 'kill_for' && cmd.item && cmd.item !== '*') {
-      const qty = getTotalItemQty(state, cmd.item)
+      const qty = getScopedItemQty(state, cmd.item, cmd.scope)
       const need = Number(cmd.qty || 1)
       add({
         id: `farm-${cmd.item}`,
@@ -406,11 +546,38 @@ export function buildRequirements(commands = [], scriptName = '', state = {}) {
         done: owned,
         source: 'condition',
       })
+    } else if (cmd.type === 'if_level') {
+      const curLvl = Number.isSafeInteger(Number(state.playerLevel)) ? Number(state.playerLevel) : 0
+      const needLvl = Number(cmd.level || 1)
+      add({
+        id: `if-level-${needLvl}`,
+        type: 'level',
+        target: 'Level',
+        label: `Level ${needLvl}`,
+        current: curLvl,
+        required: needLvl,
+        done: curLvl > 0 && compareOp(curLvl, cmd.op || '>=', needLvl),
+        source: 'condition',
+      })
+    } else if (cmd.type === 'if_quest' && cmd.quest_id) {
+      const qProgress = evaluateQuestProgress(cmd, state)
+      add({
+        id: `if-quest-${cmd.quest_id}`,
+        type: 'quest',
+        target: String(cmd.quest_id),
+        label: cmd.label || `Quest #${cmd.quest_id}`,
+        current: qProgress.actual ?? 0,
+        required: qProgress.required || 1,
+        done: qProgress.status === 'completed',
+        unknown: qProgress.status === 'unknown',
+        source: 'condition',
+      })
     }
   }
 
   if (state.stopItem) {
-    const qty = getTotalItemQty(state, state.stopItem)
+    const key = String(state.stopItem).trim().toLowerCase()
+    const qty = state.sessionItems instanceof Map ? state.sessionItems.get(key) || 0 : 0
     const need = Math.max(1, Number(state.stopQty || 1))
     add({
       id: `stop-${state.stopItem}`,

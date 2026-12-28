@@ -2,21 +2,15 @@
 title AQW Bot Panel
 cd /d "%~dp0"
 
-if not exist "dist\index.html" (
-  echo [AQW Bot Panel] Building UI pertama kali...
-  call npm run build
-  if errorlevel 1 (
-    echo Build gagal. Tekan tombol apa saja untuk keluar.
-    pause >nul
-    exit /b 1
-  )
-)
-
-powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:3100/api/health' -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }"
+call :panel_ready
 if errorlevel 1 (
+  echo [AQW Bot Panel] Building UI...
+  call npm.cmd run build
+  if errorlevel 1 goto launch_failed
   echo [AQW Bot Panel] Menyalakan server + socket engine...
-  start "AQW Bot Panel Server" /min cmd /c "cd /d \"%~dp0\" && node server/index.js"
-  timeout /t 2 /nobreak >nul
+  start "AQW Bot Panel Server" /min node server/index.js
+  powershell -NoProfile -Command "for ($i = 0; $i -lt 15; $i++) { try { if ((Invoke-RestMethod -Uri 'http://127.0.0.1:3100/api/health' -TimeoutSec 1).ok) { exit 0 } } catch {}; Start-Sleep -Milliseconds 500 }; exit 1"
+  if errorlevel 1 goto launch_failed
 )
 
 set "CHROME=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
@@ -30,3 +24,12 @@ if exist "%CHROME%" (
   start "" http://127.0.0.1:3100
 )
 exit /b 0
+
+:panel_ready
+powershell -NoProfile -Command "try { if ((Invoke-RestMethod -Uri 'http://127.0.0.1:3100/api/health' -TimeoutSec 2).ok) { exit 0 } } catch {}; exit 1"
+exit /b %errorlevel%
+
+:launch_failed
+echo AQW Bot Panel gagal dimulai. Periksa output build dan server.
+pause >nul
+exit /b 1

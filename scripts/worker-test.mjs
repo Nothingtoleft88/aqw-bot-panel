@@ -111,6 +111,10 @@ function handleMockFrame(socket, frame) {
       // Simulate monster dying + drop appearing on attack
       sendFrame(socket, JSON.stringify({ b: { o: { cmd: 'ct', m: { 7: { intHP: 0, intState: 0 } } } } }))
       sendFrame(socket, JSON.stringify({ b: { o: { cmd: 'dropItem', items: { 5551: { sName: 'Legion Token', iQty: 1 } } } } }))
+    } else if (frame.includes('%getDrop%42%5551%')) {
+      sendFrame(socket, JSON.stringify({
+        b: { o: { cmd: 'addItems', items: { 5551: { ItemID: 5551, sName: 'Legion Token', iQty: 1, iQtyNow: 1, bTemp: 1 } } } },
+      }))
     } else if (frame.includes('%tryQuestComplete%')) {
       sendFrame(socket, `%xt%ccqr%-1%4849%`)
       sendFrame(socket, `%xt%addGoldExp%-1%1500%3000%`)

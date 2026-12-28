@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import {
   Clock, Bell, Plus, Trash2, Play, Send, CheckCircle2, AlertTriangle, RefreshCw,
 } from 'lucide-vue-next'
@@ -24,7 +24,8 @@ const EVENT_LABELS = [
   { key: 'watchdog_hop', label: 'Watchdog stuck & Auto Server-Hop' },
   { key: 'gold_cap', label: 'Gold mendekati cap (95M+)' },
   { key: 'bag_full', label: 'Slot bag hampir penuh' },
-  { key: 'bot_stopped', label: 'Bot berhenti / scheduler mulai' },
+  { key: 'bot_stopped', label: 'Bot berhenti' },
+  { key: 'schedule_started', label: 'Bot dimulai oleh jadwal' },
 ]
 
 const loading = ref(true)
@@ -57,16 +58,48 @@ const telegramChatInput = ref('')
 const savingNotif = ref(false)
 const testingNotif = ref(false)
 const testResult = ref(null)
+const controller = new AbortController()
+const pending = ref(new Set())
+let scheduleTimer = null
+let scheduleRevision = 0
+let refreshing = false
+
+async function refreshSchedules() {
+  if (refreshing || savingSch.value || pending.value.size || controller.signal.aborted) return
+  refreshing = true
+  const revision = scheduleRevision
+  try {
+    const res = await apiFetch('/api/schedules', { signal: controller.signal })
+    if (!controller.signal.aborted && revision === scheduleRevision) schedules.value = res.schedules || []
+  } catch (err) {
+    if (!controller.signal.aborted) pushToast(err.message, 'error')
+  } finally {
+    refreshing = false
+  }
+}
+
+function beginSchedule(id) {
+  if (pending.value.has(id)) return false
+  pending.value.add(id)
+  scheduleRevision++
+  return true
+}
+
+function finishSchedule(id) {
+  pending.value.delete(id)
+  scheduleRevision++
+}
 
 async function loadAll() {
   loading.value = true
   try {
     const [schRes, botRes, scrRes, notifRes] = await Promise.all([
-      apiFetch('/api/schedules'),
-      apiFetch('/api/bots'),
-      apiFetch('/api/scripts'),
-      apiFetch('/api/settings/notifications'),
+      apiFetch('/api/schedules', { signal: controller.signal }),
+      apiFetch('/api/bots', { signal: controller.signal }),
+      apiFetch('/api/scripts', { signal: controller.signal }),
+      apiFetch('/api/settings/notifications', { signal: controller.signal }),
     ])
+    if (controller.signal.aborted) return
     schedules.value = schRes.schedules || []
     bots.value = botRes.bots || []
     scripts.value = scrRes.scripts || []
@@ -81,10 +114,12 @@ async function loadAll() {
 }
 
 async function createSchedule() {
-  if (!schName.value.trim() || !schBotId.value) return
+  if (savingSch.value || !schName.value.trim() || !schBotId.value) return
   savingSch.value = true
+  scheduleRevision++
   try {
     const res = await apiFetch('/api/schedules', {
+      signal: controller.signal,
       method: 'POST',
       body: JSON.stringify({
         name: schName.value.trim(),
@@ -104,41 +139,52 @@ async function createSchedule() {
     pushToast(err.message, 'error')
   } finally {
     savingSch.value = false
+    scheduleRevision++
   }
 }
 
 async function toggleSchedule(s) {
+  if (!beginSchedule(s.id)) return
   try {
     const res = await apiFetch(`/api/schedules/${s.id}`, {
+      signal: controller.signal,
       method: 'PATCH',
       body: JSON.stringify({ enabled: !s.enabled }),
     })
     const idx = schedules.value.findIndex((x) => x.id === s.id)
     if (idx !== -1) schedules.value[idx] = res.schedule
   } catch (err) {
-    pushToast(err.message, 'error')
+    if (!controller.signal.aborted) pushToast(err.message, 'error')
+  } finally {
+    finishSchedule(s.id)
   }
 }
 
 async function runNow(s) {
+  if (!beginSchedule(s.id)) return
   try {
-    const res = await apiFetch(`/api/schedules/${s.id}/run-now`, { method: 'POST' })
+    const res = await apiFetch(`/api/schedules/${s.id}/run-now`, { method: 'POST', signal: controller.signal })
     const idx = schedules.value.findIndex((x) => x.id === s.id)
     if (idx !== -1) schedules.value[idx] = res.schedule
     if (res.ok) pushToast(`Jadwal "${s.name}" dijalankan.`)
     else pushToast(res.error || res.status || 'Gagal menjalankan jadwal.', 'error')
   } catch (err) {
-    pushToast(err.message, 'error')
+    if (!controller.signal.aborted) pushToast(err.message, 'error')
+  } finally {
+    finishSchedule(s.id)
   }
 }
 
 async function deleteSchedule(s) {
+  if (!beginSchedule(s.id)) return
   try {
-    await apiFetch(`/api/schedules/${s.id}`, { method: 'DELETE' })
+    await apiFetch(`/api/schedules/${s.id}`, { method: 'DELETE', signal: controller.signal })
     schedules.value = schedules.value.filter((x) => x.id !== s.id)
     pushToast(`Jadwal "${s.name}" dihapus.`)
   } catch (err) {
-    pushToast(err.message, 'error')
+    if (!controller.signal.aborted) pushToast(err.message, 'error')
+  } finally {
+    finishSchedule(s.id)
   }
 }
 
@@ -147,6 +193,7 @@ async function saveNotifications(extra = {}) {
   try {
     const res = await apiFetch('/api/settings/notifications', {
       method: 'PUT',
+      signal: controller.signal,
       body: JSON.stringify({
         discord_webhook_url: discordUrlInput.value.trim(),
         telegram_bot_token: telegramTokenInput.value.trim(),
@@ -171,10 +218,10 @@ async function sendTest() {
   testingNotif.value = true
   testResult.value = null
   try {
-    const res = await apiFetch('/api/settings/notifications/test', { method: 'POST' })
+    const res = await apiFetch('/api/settings/notifications/test', { method: 'POST', signal: controller.signal })
     testResult.value = res
     if (res.sent) pushToast('Test alert terkirim!')
-    else pushToast('Tidak ada channel webhook aktif atau pengiriman gagal.', 'warning')
+    else pushToast(res.error || 'Tidak ada channel webhook aktif atau pengiriman gagal.', 'warning')
   } catch (err) {
     pushToast(err.message, 'error')
   } finally {
@@ -186,14 +233,24 @@ function fmtIso(iso) {
   if (!iso) return '-'
   try {
     return new Date(iso).toLocaleString('id-ID', {
-      day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+      day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short',
     })
   } catch {
     return iso
   }
 }
 
-onMounted(loadAll)
+onMounted(async () => {
+  await loadAll()
+  if (controller.signal.aborted) return
+  scheduleTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') void refreshSchedules()
+  }, 15000)
+})
+onBeforeUnmount(() => {
+  controller.abort()
+  clearInterval(scheduleTimer)
+})
 </script>
 
 <template>
@@ -210,7 +267,7 @@ onMounted(loadAll)
             <Clock class="h-4 w-4 text-[#e6b333]" />
             <span>Scheduler Reset &amp; Auto-Run ({{ schedules.length }})</span>
           </h2>
-          <button type="button" class="btn-outline px-3 py-1.5 text-xs" @click="loadAll">
+          <button type="button" class="btn-outline px-3 py-1.5 text-xs" @click="refreshSchedules">
             <RefreshCw class="h-3.5 w-3.5" />
             <span>Refresh</span>
           </button>
@@ -271,8 +328,8 @@ onMounted(loadAll)
         </p>
 
         <div v-else class="overflow-x-auto">
-          <table class="w-full text-left text-xs">
-            <thead class="border-b border-[#5d4c32]/70 text-[#b8aa97]">
+          <table class="schedule-table w-full text-left text-xs" role="table">
+            <thead class="border-b border-[#5d4c32]/70 text-[#b8aa97] max-sm:sr-only">
               <tr>
                 <th class="py-2 pr-3">Jadwal</th>
                 <th class="py-2 pr-3">Bot / Script</th>
@@ -282,33 +339,33 @@ onMounted(loadAll)
                 <th class="py-2 text-right">Aksi</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-[#5d4c32]/30">
-              <tr v-for="s in schedules" :key="s.id">
-                <td class="py-2.5 pr-3 font-medium text-[#f1eadb]">{{ s.name }}</td>
-                <td class="py-2.5 pr-3">
+            <tbody class="divide-y divide-[#5d4c32]/30" role="rowgroup">
+              <tr v-for="s in schedules" :key="s.id" role="row">
+                <td role="cell" class="py-2.5 pr-3 font-medium text-[#f1eadb]">{{ s.name }}</td>
+                <td role="cell" class="py-2.5 pr-3">
                   <div class="text-[#f9db85]">{{ s.bot_label }}</div>
                   <div class="text-[11px] text-[#b8aa97] max-w-[200px] truncate">{{ s.script_name }}</div>
                 </td>
-                <td class="py-2.5 pr-3 text-[#b8aa97]">
+                <td role="cell" class="py-2.5 pr-3 text-[#b8aa97]">
                   <template v-if="s.schedule_type === 'interval'">Tiap {{ s.interval_minutes }}m</template>
                   <template v-else-if="s.schedule_type === 'weekly'">{{ DAYS[s.day_of_week ?? 1]?.label }} {{ s.run_time }} UTC</template>
                   <template v-else>Harian {{ s.run_time }} UTC</template>
                 </td>
-                <td class="py-2.5 pr-3 text-[#f1eadb]">{{ fmtIso(s.next_run_at) }}</td>
-                <td class="py-2.5 pr-3 text-[11px] text-[#b8aa97]">{{ s.last_status || '-' }}</td>
-                <td class="py-2.5 text-right whitespace-nowrap space-x-1.5">
+                <td role="cell" class="py-2.5 pr-3 text-[#f1eadb]"><span class="sm:hidden">Berikutnya · </span>{{ fmtIso(s.next_run_at) }}</td>
+                <td role="cell" class="py-2.5 pr-3 text-[11px] text-[#b8aa97]"><span class="sm:hidden">Status · </span>{{ s.last_status || '-' }}</td>
+                <td role="cell" class="py-2.5 text-right whitespace-nowrap space-x-1.5">
                   <button
                     type="button"
                     class="rounded border px-2 py-1 text-[11px] font-semibold cursor-pointer"
                     :class="s.enabled ? 'border-emerald-600/70 bg-emerald-950/60 text-emerald-300' : 'border-[#5d4c32] bg-black/40 text-[#b8aa97]'"
-                    @click="toggleSchedule(s)"
+                    :disabled="pending.has(s.id)" @click="toggleSchedule(s)"
                   >
                     {{ s.enabled ? 'Aktif' : 'Off' }}
                   </button>
-                  <button type="button" class="btn-outline px-2 py-1 text-[11px]" @click="runNow(s)" title="Jalankan sekarang">
+                  <button type="button" class="btn-outline px-2 py-1 text-[11px]" :disabled="pending.has(s.id)" @click="runNow(s)" title="Jalankan sekarang" aria-label="Jalankan sekarang">
                     <Play class="h-3 w-3" />
                   </button>
-                  <button type="button" class="rounded border border-red-800/70 bg-red-950/40 px-2 py-1 text-[11px] text-red-300 hover:bg-red-900/60 cursor-pointer" @click="deleteSchedule(s)" title="Hapus">
+                  <button type="button" class="rounded border border-red-800/70 bg-red-950/40 px-2 py-1 text-[11px] text-red-300 hover:bg-red-900/60 cursor-pointer" :disabled="pending.has(s.id)" @click="deleteSchedule(s)" title="Hapus" aria-label="Hapus jadwal">
                     <Trash2 class="h-3 w-3" />
                   </button>
                 </td>
@@ -429,3 +486,32 @@ onMounted(loadAll)
     </div>
   </AppShell>
 </template>
+
+<style scoped>
+@media (width < 640px) {
+  .schedule-table,
+  .schedule-table tbody {
+    display: block;
+  }
+  .schedule-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: .75rem;
+  }
+  .schedule-table td {
+    padding: .2rem 0;
+    overflow-wrap: anywhere;
+  }
+  .schedule-table td:last-child {
+    text-align: start;
+    padding-top: .5rem;
+  }
+  .schedule-table button {
+    min-height: 2.25rem;
+    min-width: 2.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+</style>

@@ -11,14 +11,22 @@ import characterRoutes from './routes/characters.js'
 import scheduleRoutes from './routes/schedules.js'
 import settingsRoutes from './routes/settings.js'
 import { startScheduler, stopScheduler } from './scheduler.js'
+import { closeBotStreams } from './events.js'
 import { fetchLiveServers } from './data/servers.js'
 
 initDatabase()
-resumeRunningBotsOnBoot()
-startScheduler()
+resumeRunningBotsOnBoot().then(() => {
+  if (!shuttingDown) startScheduler()
+}).catch((error) => console.error('[runner] gagal memulihkan bot:', error.message))
+
+let shuttingDown = false
 
 const app = express()
 app.disable('x-powered-by')
+app.use((req, res, next) => {
+  if (!shuttingDown || (req.method === 'POST' && /^\/api\/bots\/\d+\/ingest$/.test(req.path))) return next()
+  res.status(503).json({ error: 'Panel sedang dimatikan.' })
+})
 app.use(express.json({ limit: '5mb' }))
 
 app.use((_req, res, next) => {
@@ -64,10 +72,24 @@ const server = app.listen(config.port, config.host, () => {
   console.log(`[aqw-bot-panel] server listening on http://${config.host}:${config.port} (engine=${config.engineMode})`)
 })
 
-function gracefulShutdown() {
+async function gracefulShutdown() {
+  if (shuttingDown) return
+  shuttingDown = true
   stopScheduler()
-  shutdownAllTimers()
-  server.close(() => process.exit(0))
+  closeBotStreams()
+  const deadline = setTimeout(() => {
+    server.closeAllConnections()
+    process.exit(1)
+  }, 35_000)
+  deadline.unref()
+  try {
+    await shutdownAllTimers()
+  } finally {
+    server.close(() => {
+      clearTimeout(deadline)
+      process.exit(0)
+    })
+  }
 }
 
 process.on('SIGINT', gracefulShutdown)

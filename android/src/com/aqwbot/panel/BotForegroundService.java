@@ -11,6 +11,11 @@ import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class BotForegroundService extends Service {
     public static final String ACTION_START = "com.aqwbot.panel.START";
@@ -18,50 +23,102 @@ public final class BotForegroundService extends Service {
     private static final String CHANNEL_ID = "aqw_bot_service";
     private static final int NOTIF_ID = 1001;
 
+    private static final ExecutorService ENGINE = Executors.newSingleThreadExecutor(job -> {
+        Thread thread = new Thread(job, "aqw-engine-lifecycle");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static volatile String startupError;
+    private static volatile boolean ready;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile LocalHttpServer httpServer;
     private PanelDb db;
-    private LocalHttpServer httpServer;
     private Scheduler scheduler;
     private PowerManager.WakeLock wakeLock;
+    private volatile boolean closing;
+    private boolean started;
+
+    static boolean isReady() { return ready; }
+    static String getStartupError() { return startupError; }
 
     @Override
     public void onCreate() {
         super.onCreate();
-        CryptoUtil.init(this);
-        db = new PanelDb(this);
-        httpServer = new LocalHttpServer(this, db, this::updateNotification);
-        scheduler = new Scheduler(db, httpServer);
-        httpServer.setScheduler(scheduler);
+        startupError = null;
+        ready = false;
         createChannel();
-        acquireWakeLock();
-        try {
-            httpServer.start();
-            scheduler.start();
-        } catch (Exception ignored) {}
+        PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (power != null) {
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aqwbot:engine");
+            wakeLock.setReferenceCounted(false);
+        }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP_ALL.equals(intent.getAction())) {
-            httpServer.stopAllBots("Dihentikan dari notifikasi");
-            updateNotification();
+        if (closing) {
+            stopSelf(startId);
             return START_NOT_STICKY;
         }
-        Notification notif = buildNotification();
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE);
         } else {
-            startForeground(NOTIF_ID, notif);
+            startForeground(NOTIF_ID, buildNotification());
+        }
+        if (!started) {
+            started = true;
+            ENGINE.execute(this::initialize);
+        }
+        if (intent != null && ACTION_STOP_ALL.equals(intent.getAction())) {
+            ENGINE.execute(() -> {
+                LocalHttpServer panel = httpServer;
+                if (panel != null && !closing) panel.stopAllBots("Dihentikan dari notifikasi");
+            });
         }
         return START_NOT_STICKY;
     }
 
-    // Operator requirement: stop bot cleanly when app is swiped closed!
+    private void initialize() {
+        if (closing) return;
+        try {
+            CryptoUtil.init(this);
+            db = new PanelDb(this);
+            if (closing) return;
+            LocalHttpServer panel = new LocalHttpServer(this, db, () -> main.post(this::updateNotification));
+            Scheduler schedules = new Scheduler(db, panel);
+            panel.setScheduler(schedules);
+            panel.start();
+            httpServer = panel;
+            scheduler = schedules;
+            if (closing) {
+                panel.closeHttp();
+                return;
+            }
+            schedules.start();
+            ready = true;
+            main.post(this::updateNotification);
+        } catch (Exception e) {
+            startupError = e instanceof java.net.BindException
+                ? "Port panel Android sudah digunakan."
+                : "Engine gagal dimulai. " + (e instanceof IllegalStateException && e.getMessage() != null ? e.getMessage() : "Periksa penyimpanan aplikasi.");
+            Log.w("AqwPanel", "Engine startup failed: " + e.getClass().getSimpleName());
+            main.post(this::stopEngine);
+        }
+    }
+
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        shutdownEverything();
-        stopForeground(STOP_FOREGROUND_REMOVE);
-        stopSelf();
+        stopEngine();
         super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        startupError = "Batas waktu engine background Android tercapai. Buka kembali panel untuk memulai sesi baru.";
+        stopEngine();
     }
 
     @Override
@@ -73,23 +130,27 @@ public final class BotForegroundService extends Service {
     @Override
     public IBinder onBind(Intent intent) { return null; }
 
-    private void shutdownEverything() {
-        if (scheduler != null) scheduler.stop();
-        if (httpServer != null) httpServer.stop();
-        if (wakeLock != null && wakeLock.isHeld()) {
-            try { wakeLock.release(); } catch (Exception ignored) {}
-        }
+    private void stopEngine() {
+        shutdownEverything();
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
     }
 
-    private void acquireWakeLock() {
-        try {
-            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (pm != null) {
-                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aqwbot:engine");
-                wakeLock.setReferenceCounted(false);
-                wakeLock.acquire(12 * 60 * 60 * 1000L);
+    private void shutdownEverything() {
+        if (closing) return;
+        closing = true;
+        ready = false;
+        LocalHttpServer panel = httpServer;
+        if (panel != null) panel.closeHttp();
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        ENGINE.execute(() -> {
+            try {
+                if (scheduler != null) scheduler.stop();
+                if (httpServer != null) httpServer.stop();
+            } catch (Exception e) {
+                Log.w("AqwPanel", "Engine shutdown failed: " + e.getClass().getSimpleName());
             }
-        } catch (Exception ignored) {}
+        });
     }
 
     private void createChannel() {
@@ -100,6 +161,14 @@ public final class BotForegroundService extends Service {
     }
 
     private void updateNotification() {
+        if (closing) return;
+        int active = httpServer == null ? 0 : httpServer.activeBotCount();
+        if (wakeLock != null) {
+            // The operator can end the session in the panel or through the notification.
+            // Holding the lock across the active session keeps the CPU available with the display off.
+            if (active > 0 && !wakeLock.isHeld()) wakeLock.acquire();
+            if (active == 0 && wakeLock.isHeld()) wakeLock.release();
+        }
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) nm.notify(NOTIF_ID, buildNotification());
     }
@@ -107,8 +176,8 @@ public final class BotForegroundService extends Service {
     private Notification buildNotification() {
         int active = httpServer != null ? httpServer.activeBotCount() : 0;
         String text = active > 0
-            ? (active + " bot aktif berjalan • tutup app untuk stop")
-            : "Panel siap (127.0.0.1:3100) • tutup app untuk stop";
+            ? (active + " bot aktif • tetap berjalan saat layar mati")
+            : (ready ? "Panel siap • tutup aplikasi untuk berhenti" : "Menyalakan engine lokal…");
 
         Intent openIntent = new Intent(this, MainActivity.class);
         PendingIntent openPi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);

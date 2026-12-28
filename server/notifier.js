@@ -6,6 +6,7 @@ export const DEFAULT_NOTIFY_EVENTS = {
   rank10: true,
   rare_drop: true,
   bot_stopped: true,
+  schedule_started: true,
   watchdog_hop: true,
   gold_cap: true,
   bag_full: true,
@@ -16,6 +17,7 @@ const EVENT_COLORS = {
   rank10: 0xe6b333,
   rare_drop: 0x38bdf8,
   bot_stopped: 0x94a3b8,
+  schedule_started: 0x22c55e,
   watchdog_hop: 0xf59e0b,
   gold_cap: 0xef4444,
   bag_full: 0xf97316,
@@ -70,93 +72,93 @@ export function getRawNotificationSettings(userId) {
   }
 }
 
+const DISCORD_HOSTS = new Set(['discord.com', 'discordapp.com', 'canary.discord.com', 'ptb.discord.com'])
+const DISCORD_PATH = /^\/api(?:\/v[0-9]+)?\/webhooks\/[0-9]+\/[A-Za-z0-9_-]+$/
+const TELEGRAM_TOKEN = /^[0-9]+:[A-Za-z0-9_-]+$/
+
+function parseDiscordWebhook(raw) {
+  let url
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error('URL webhook Discord tidak valid.')
+  }
+  if (url.protocol !== 'https:' || !DISCORD_HOSTS.has(url.hostname) || url.port ||
+      url.username || url.password || url.hash || !DISCORD_PATH.test(url.pathname)) {
+    throw new Error('URL webhook Discord harus memakai HTTPS dan path /api/webhooks/ID/TOKEN.')
+  }
+  return url
+}
+
 export function getPublicNotificationSettings(userId) {
-  const s = getRawNotificationSettings(userId)
-  const discordPreview = s.discord_webhook_url
-    ? `${s.discord_webhook_url.slice(0, 38)}...${s.discord_webhook_url.slice(-6)}`
-    : ''
-  const telegramPreview = s.telegram_bot_token
-    ? `${s.telegram_bot_token.slice(0, 6)}...${s.telegram_bot_token.slice(-4)}`
-    : ''
+  const row = db.prepare('SELECT * FROM notification_settings WHERE user_id = ?').get(userId)
   return {
-    has_discord: Boolean(s.discord_webhook_url),
-    discord_preview: discordPreview,
-    has_telegram: Boolean(s.telegram_bot_token),
-    telegram_preview: telegramPreview,
-    telegram_chat_id: s.telegram_chat_id,
-    events: s.events,
-    updated_at: s.updated_at,
+    has_discord: Boolean(row?.discord_webhook_enc),
+    discord_preview: row?.discord_webhook_enc ? '••••••••' : '',
+    has_telegram: Boolean(row?.telegram_token_enc),
+    telegram_preview: row?.telegram_token_enc ? '••••••••' : '',
+    telegram_chat_id: row?.telegram_chat_id || '',
+    events: parseEvents(row?.events_json),
+    updated_at: row?.updated_at || null,
   }
 }
 
 export function saveNotificationSettings(userId, input = {}) {
-  const current = getRawNotificationSettings(userId)
-  let discordUrl = current.discord_webhook_url
-  let telegramToken = current.telegram_bot_token
-  let telegramChatId = current.telegram_chat_id
+  const current = db.prepare('SELECT * FROM notification_settings WHERE user_id = ?').get(userId)
+  let discordCiphertext = current?.discord_webhook_enc || ''
+  let telegramCiphertext = current?.telegram_token_enc || ''
+  let telegramChatId = current?.telegram_chat_id || ''
 
-  if (input.clear_discord) discordUrl = ''
+  if (input.clear_discord) discordCiphertext = ''
   else if (typeof input.discord_webhook_url === 'string' && input.discord_webhook_url.trim()) {
-    const candidate = input.discord_webhook_url.trim()
-    if (!/^https:\/\/(discord\.com|discordapp\.com|canary\.discord\.com|ptb\.discord\.com)\/api\/webhooks\//i.test(candidate)) {
-      throw new Error('URL Discord Webhook harus diawali https://discord.com/api/webhooks/...')
-    }
-    discordUrl = candidate
+    discordCiphertext = encryptSecret(parseDiscordWebhook(input.discord_webhook_url.trim()).href)
   }
 
   if (input.clear_telegram) {
-    telegramToken = ''
+    telegramCiphertext = ''
     telegramChatId = ''
   } else {
     if (typeof input.telegram_bot_token === 'string' && input.telegram_bot_token.trim()) {
-      telegramToken = input.telegram_bot_token.trim()
+      const token = input.telegram_bot_token.trim()
+      if (!TELEGRAM_TOKEN.test(token)) throw new Error('Token bot Telegram tidak valid.')
+      telegramCiphertext = encryptSecret(token)
     }
-    if (typeof input.telegram_chat_id === 'string') {
-      telegramChatId = input.telegram_chat_id.trim()
-    }
+    if (typeof input.telegram_chat_id === 'string') telegramChatId = input.telegram_chat_id.trim()
   }
 
-  const events = { ...DEFAULT_NOTIFY_EVENTS }
+  const events = parseEvents(current?.events_json)
   if (input.events && typeof input.events === 'object') {
-    for (const k of Object.keys(DEFAULT_NOTIFY_EVENTS)) {
-      if (input.events[k] !== undefined) events[k] = Boolean(input.events[k])
+    for (const key of Object.keys(DEFAULT_NOTIFY_EVENTS)) {
+      if (typeof input.events[key] === 'boolean') events[key] = input.events[key]
     }
-  } else {
-    Object.assign(events, current.events)
   }
 
-  const now = new Date().toISOString()
-  const existing = db
-    .prepare('SELECT id FROM notification_settings WHERE user_id = ?')
-    .get(Number(userId))
-  if (existing) {
-    db.prepare(`
-      UPDATE notification_settings
-      SET discord_webhook_enc = ?, telegram_token_enc = ?, telegram_chat_id = ?, events_json = ?, updated_at = ?
-      WHERE user_id = ?
-    `).run(
-      discordUrl ? encryptSecret(discordUrl) : '',
-      telegramToken ? encryptSecret(telegramToken) : '',
-      telegramChatId,
-      JSON.stringify(events),
-      now,
-      Number(userId),
-    )
-  } else {
-    db.prepare(`
-      INSERT INTO notification_settings (user_id, discord_webhook_enc, telegram_token_enc, telegram_chat_id, events_json, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(
-      Number(userId),
-      discordUrl ? encryptSecret(discordUrl) : '',
-      telegramToken ? encryptSecret(telegramToken) : '',
-      telegramChatId,
-      JSON.stringify(events),
-      now,
-    )
-  }
+  db.prepare(`
+    INSERT INTO notification_settings (user_id, discord_webhook_enc, telegram_token_enc, telegram_chat_id, events_json, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET discord_webhook_enc = excluded.discord_webhook_enc,
+      telegram_token_enc = excluded.telegram_token_enc, telegram_chat_id = excluded.telegram_chat_id,
+      events_json = excluded.events_json, updated_at = excluded.updated_at
+  `).run(userId, discordCiphertext, telegramCiphertext, telegramChatId, JSON.stringify(events), new Date().toISOString())
 
   return getPublicNotificationSettings(userId)
+}
+
+async function postNotification(url, body, channel) {
+  let response
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      redirect: 'error',
+      signal: AbortSignal.timeout(6000),
+    })
+  } catch {
+    throw new Error(`${channel} gagal dihubungi atau pengiriman melewati batas waktu.`)
+  }
+  await response.body?.cancel().catch(() => {})
+  if (!response.ok) throw new Error(`${channel} HTTP ${response.status}`)
 }
 
 async function postDiscord(webhookUrl, { eventType, title, message, botLabel, details }) {
@@ -170,48 +172,33 @@ async function postDiscord(webhookUrl, { eventType, title, message, botLabel, de
     }
   }
 
-  const res = await fetch(webhookUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      username: 'AQW Bot Panel',
-      embeds: [
-        {
-          title: String(title || 'AQW Bot Notification'),
-          description: String(message || ''),
-          color: EVENT_COLORS[eventType] || 0xe6b333,
-          fields: fields.slice(0, 8),
-          timestamp: new Date().toISOString(),
-        },
-      ],
-    }),
-    signal: AbortSignal.timeout(6000),
-  })
-  if (!res.ok) {
-    throw new Error(`Discord HTTP ${res.status}`)
-  }
+  await postNotification(parseDiscordWebhook(webhookUrl), {
+    username: 'AQW Bot Panel',
+    allowed_mentions: { parse: [] },
+    embeds: [
+      {
+        title: String(title || 'AQW Bot Notification').slice(0, 256),
+        description: String(message || '').slice(0, 4096),
+        color: EVENT_COLORS[eventType] || 0xe6b333,
+        fields: fields.slice(0, 8),
+        timestamp: new Date().toISOString(),
+      },
+    ],
+  }, 'Discord')
 }
 
 async function postTelegram(botToken, chatId, { title, message, botLabel }) {
+  if (!TELEGRAM_TOKEN.test(botToken)) throw new Error('Token bot Telegram tidak valid.')
   const lines = [`<b>${escapeHtml(title || 'AQW Bot')}</b>`]
   if (botLabel) lines.push(`Bot: <code>${escapeHtml(botLabel)}</code>`)
   if (message) lines.push(escapeHtml(message))
 
-  const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: lines.join('\n'),
-      parse_mode: 'HTML',
-      disable_web_page_preview: true,
-    }),
-    signal: AbortSignal.timeout(6000),
-  })
-  if (!res.ok) {
-    const body = await res.text().catch(() => '')
-    throw new Error(`Telegram HTTP ${res.status}: ${body.slice(0, 120)}`)
-  }
+  await postNotification(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    chat_id: chatId,
+    text: lines.join('\n'),
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+  }, 'Telegram')
 }
 
 function escapeHtml(str) {

@@ -6,10 +6,11 @@ import {
   isBagNearFull,
   isNearGoldCap,
 } from '../worker/condition-engine.js'
+import { BotSession } from '../worker/bot-session.js'
 import { parseGbot } from '../server/gbot.js'
 import { computeNextRunAt } from '../server/scheduler.js'
 
-const BASE = 'http://127.0.0.1:3100'
+const BASE = process.env.TEST_BASE_URL || 'http://127.0.0.1:3100'
 
 function assertStatus(res, expected, label) {
   assert.equal(res.status, expected, `${label}: expected ${expected}, got ${res.status}`)
@@ -66,8 +67,9 @@ async function runUnitTests() {
     'bank_in Spirit Orb',
     'bank_out Legion Token',
     'if_rep Good >= 10',
+    'label SKIP',
   ].join('\n'))
-  assert.equal(parsedPlain.commands.length, 6)
+  assert.equal(parsedPlain.commands.length, 7)
   assert.equal(parsedPlain.commands[0].type, 'require')
   assert.equal(parsedPlain.commands[1].type, 'if_item')
   assert.equal(parsedPlain.commands[1].goto, 'SKIP')
@@ -98,6 +100,43 @@ async function runUnitTests() {
   assert.equal(interval, '2026-12-24T04:30:00.000Z')
   const weekly = computeNextRunAt({ schedule_type: 'weekly', day_of_week: 5, run_time: '05:00' }, ref) // 2026-12-24 is Thursday (4)
   assert.equal(weekly, '2026-12-25T05:00:00.000Z')
+}
+
+async function runWorkerRegressions() {
+  const makeBot = (commands = []) => new BotSession({
+    bot_id: 1, run_id: 1, commands, loop_script: false,
+  }, { panelUrl: 'http://127.0.0.1:1' })
+  const condition = makeBot([{ type: 'if_gold', amount: 0, skip: 1 }])
+  await condition._executeCommands({ connected: true })
+  const cyclic = makeBot(parseGbot('label A\ngoto A').commands)
+  await assert.rejects(cyclic._executeCommands({ connected: true }), /siklus kondisi atau goto/)
+
+  const bot = makeBot()
+  bot.inventory = [{ name: 'Bag Item' }]
+  bot._handleJson({ cmd: 'loadBank', items: [{ ItemID: 12, sName: 'Bank Item' }] })
+  assert.equal(bot.inventory[0].name, 'Bag Item')
+  assert.equal(bot.bank[0].name, 'Bank Item')
+  assert.equal(bot.bankLoaded, true)
+
+  bot._handleJson({ cmd: 'addItems', items: { 11: { ItemID: 11, sName: 'Dust', bTemp: 1, iQtyNow: 4 } } })
+  assert.equal(bot.tempInventory.get('dust'), 4)
+  assert.equal(bot.dirtyInventory, true)
+
+  const sent = []
+  const realFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async (_url, options) => {
+      sent.push(options.body)
+      return new Response(null, { status: sent.length === 1 ? 503 : 200 })
+    }
+    bot.log('Retry fixture')
+    assert.equal(await bot.flush(), false)
+    assert.equal(await bot.flush(), true)
+    assert.equal(sent[0], sent[1], 'retry sends exactly the same batch and sequence')
+    assert.ok(JSON.parse(sent[0]).logs.some((line) => line.text === 'Retry fixture'))
+  } finally {
+    globalThis.fetch = realFetch
+  }
 }
 
 async function runApiTests() {
@@ -242,5 +281,6 @@ async function runApiTests() {
 }
 
 await runUnitTests()
+await runWorkerRegressions()
 await runApiTests()
 console.log('FEATURES_TEST_PASSED: condition engine + req tracker + drop filter + bank roundtrip + SSE snapshot + scheduler CRUD + webhook settings OK')

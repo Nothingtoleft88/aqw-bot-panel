@@ -11,6 +11,7 @@ const router = useRouter()
 const mode = ref('login')
 const allowRegister = ref(false)
 const demoHint = ref(null)
+const androidUpdater = ref(false)
 
 const identity = ref('')
 const password = ref('')
@@ -25,6 +26,7 @@ onMounted(async () => {
   try {
     const cfg = await apiFetch('/api/auth/config')
     allowRegister.value = Boolean(cfg.allow_register)
+    androidUpdater.value = cfg.android_updater === true
     demoHint.value = cfg.demo_hint
     if (cfg.demo_hint) {
       identity.value = cfg.demo_hint.username
@@ -178,6 +180,9 @@ async function submitRegister() {
             {{ loading ? 'Memeriksa...' : 'Lanjut' }}
           </button>
 
+          <a v-if="androidUpdater" href="aqw-panel://updates" class="block text-center text-xs text-[#f9db85]">
+            Periksa update APK
+          </a>
           <p v-if="demoHint" class="text-center text-xs text-[#b8aa97]">
             Default lokal: <code class="text-[#f9db85]">{{ demoHint.username }}</code> /
             <code class="text-[#f9db85]">{{ demoHint.password }}</code> (ubah di Profil).

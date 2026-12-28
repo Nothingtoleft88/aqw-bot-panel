@@ -7,6 +7,7 @@ import { currentUser } from '@/router'
 
 const name = ref('')
 const email = ref('')
+const androidUpdater = ref(false)
 const profileMsg = ref('')
 const profileErr = ref('')
 const savingProfile = ref(false)
@@ -24,6 +25,7 @@ const newCharNote = ref('')
 const charErr = ref('')
 
 onMounted(async () => {
+  apiFetch('/api/auth/config').then((config) => { androidUpdater.value = config.android_updater === true }).catch(() => {})
   name.value = currentUser.value?.name || ''
   email.value = currentUser.value?.email || ''
   await loadCharacters()
@@ -126,6 +128,10 @@ async function deleteCharacter(ch) {
           <div>
             <label class="mb-1 block text-sm font-medium">Email</label>
             <input v-model="email" type="email" class="field-input" required />
+          </div>
+          <div v-if="androidUpdater" class="flex flex-wrap gap-4 text-xs text-[#f9db85]">
+            <a href="aqw-panel://updates">Periksa update APK</a>
+            <a href="aqw-panel://battery">Bot saat layar mati</a>
           </div>
           <p v-if="profileErr" class="text-xs text-red-300">{{ profileErr }}</p>
           <p v-if="profileMsg" class="text-xs text-emerald-300">{{ profileMsg }}</p>
