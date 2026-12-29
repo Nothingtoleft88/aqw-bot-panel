@@ -106,7 +106,7 @@ public final class SmartFoxClient {
         if (!loggedIn) throw new java.io.IOException("Login SmartFox belum selesai.");
         firstJoinAfterBatch = readBatch;
         if (!sendXtChecked("firstJoin", 1)) throw new java.io.IOException("Gagal mengirim firstJoin.");
-        return await(initialRoom, 10, "room awal");
+        return await(initialRoom, 15, "room awal");
     }
 
     long receivedBatch() { return readBatch; }

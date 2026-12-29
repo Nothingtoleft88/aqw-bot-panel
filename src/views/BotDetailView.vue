@@ -1,11 +1,11 @@
 <script setup>
-import { ref, computed, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   RefreshCw, Play, Square, Search, ArrowLeft, Terminal, Coins, Shield, Package,
   Upload, X, Check, AlertTriangle, FileCode, Zap, FlaskConical, Swords, ShoppingBag,
   Radio, TrendingUp, ExternalLink, Trash2, Pause, CheckCircle2, Compass, Layers, Clock,
-  ChevronDown, ChevronRight, Maximize2,
+  ChevronDown, ChevronRight, Maximize2, Star, RotateCcw,
 } from 'lucide-vue-next'
 import AppShell from '@/components/AppShell.vue'
 import BotStage from '@/components/BotStage.vue'
@@ -176,6 +176,9 @@ let monitorRevision = 0
 
 const isRunning = computed(() => bot.value?.status === 'running')
 const summary = computed(() => bot.value?.latest_run?.summary || {})
+const isAkiwekRun = computed(() =>
+  summary.value.source_format === 'akiwek-cs' || bot.value?.script?.source_format === 'akiwek-cs',
+)
 const stepCurrent = computed(() => Number(summary.value.step) || 0)
 const stepTotal = computed(() => Math.max(1, Number(summary.value.steps) || 1))
 const stepPercent = computed(() => Math.min(100, Math.round((stepCurrent.value / stepTotal.value) * 100)))
@@ -225,11 +228,48 @@ function scriptCategoryBadgeClass(cat) {
   }
 }
 
+function loadStoredNameList(key) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || '[]')
+    return Array.isArray(raw) ? raw.map(String) : []
+  } catch {
+    return []
+  }
+}
+
+const favoriteScriptNames = ref(loadStoredNameList('aqw_fav_scripts'))
+const recentScriptNames = ref(loadStoredNameList('aqw_recent_scripts'))
+
+function isFavoriteScript(sc) {
+  return Boolean(sc?.name && favoriteScriptNames.value.includes(sc.name))
+}
+
+function toggleFavoriteScript(sc) {
+  if (!sc?.name) return
+  const idx = favoriteScriptNames.value.indexOf(sc.name)
+  const next = idx === -1
+    ? [sc.name, ...favoriteScriptNames.value]
+    : favoriteScriptNames.value.filter((n) => n !== sc.name)
+  favoriteScriptNames.value = next
+  try { localStorage.setItem('aqw_fav_scripts', JSON.stringify(next)) } catch {}
+}
+
+function recordRecentScript(sc) {
+  if (!sc?.name) return
+  const next = [sc.name, ...recentScriptNames.value.filter((n) => n !== sc.name)].slice(0, 12)
+  recentScriptNames.value = next
+  try { localStorage.setItem('aqw_recent_scripts', JSON.stringify(next)) } catch {}
+}
+
 const scriptCategoryTabs = computed(() => {
   const counts = new Map()
+  let favCount = 0
+  let recentCount = 0
   for (const s of scripts.value) {
     const c = s.category || 'Custom'
     counts.set(c, (counts.get(c) || 0) + 1)
+    if (favoriteScriptNames.value.includes(s.name)) favCount += 1
+    if (recentScriptNames.value.includes(s.name)) recentCount += 1
   }
   const present = Array.from(counts.keys()).sort((a, b) => {
     const ia = SCRIPT_CATEGORY_ORDER.indexOf(a)
@@ -239,14 +279,17 @@ const scriptCategoryTabs = computed(() => {
     if (ib !== -1) return 1
     return a.localeCompare(b)
   })
+  const tabs = [{ name: 'Semua', count: scripts.value.length }]
+  if (favCount > 0) tabs.push({ name: 'Favorit', count: favCount })
+  if (recentCount > 0) tabs.push({ name: 'Terakhir', count: recentCount })
   return [
-    { name: 'Semua', count: scripts.value.length },
+    ...tabs,
     ...present.map((name) => ({ name, count: counts.get(name) || 0 })),
   ]
 })
 
 const availableSubGroups = computed(() => {
-  if (scriptCategory.value === 'Semua') return []
+  if (['Semua', 'Favorit', 'Terakhir'].includes(scriptCategory.value)) return []
   const counts = new Map()
   for (const s of scripts.value) {
     if ((s.category || 'Custom') !== scriptCategory.value) continue
@@ -272,9 +315,15 @@ const filteredScripts = computed(() => {
   return scripts.value.filter((s) => {
     const cat = s.category || 'Custom'
     const sg = scriptSubGroupOf(s)
-    const matchCat = scriptCategory.value === 'Semua' || cat === scriptCategory.value
-    const matchSub =
+    const matchCat =
       scriptCategory.value === 'Semua' ||
+      (scriptCategory.value === 'Favorit'
+        ? favoriteScriptNames.value.includes(s.name)
+        : scriptCategory.value === 'Terakhir'
+          ? recentScriptNames.value.includes(s.name)
+          : cat === scriptCategory.value)
+    const matchSub =
+      ['Semua', 'Favorit', 'Terakhir'].includes(scriptCategory.value) ||
       scriptSubGroup.value === 'Semua Grup' ||
       sg === scriptSubGroup.value
     const matchFormat =
@@ -350,6 +399,7 @@ function setAllPickGroupsCollapsed(collapsed) {
 
 function chooseTemplateScript(sc, closeModal = false) {
   formScriptId.value = sc.id
+  recordRecentScript(sc)
   if (closeModal) scriptBrowserModal.value = false
 }
 
@@ -954,6 +1004,8 @@ function addTaskQueueItem() {
     id: `tq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     script_id: sc.id,
     script_name: sc.name,
+    source_format: sc.source_format || 'simple-json',
+    akiwek_options: sc.source_format === 'akiwek-cs' ? { ...formAkiwekOptions.value } : undefined,
     stop_item: newQueueStopItem.value.trim(),
     stop_qty: 1,
     target_level: Math.max(0, Math.min(100, Number(newQueueTargetLevel.value) || 0)),
@@ -1245,6 +1297,15 @@ watch(activeAkiwekOptionDefs, (defs) => {
   }
 }, { immediate: true })
 
+function resetAkiwekOptions() {
+  const next = {}
+  for (const opt of activeAkiwekOptionDefs.value || []) {
+    const k = opt.Name ?? opt.name
+    if (k) next[k] = opt.DefaultValue ?? opt.default ?? ''
+  }
+  formAkiwekOptions.value = next
+}
+
 async function handleSelectedFile(file) {
   const scope = page
   const request = ++uploadRequest
@@ -1429,6 +1490,8 @@ async function start(options = {}) {
       body.inline_filename = uploadedFileName.value
     } else {
       body.script_id = formScriptId.value
+      const chosenSc = scripts.value.find((s) => s.id === formScriptId.value)
+      if (chosenSc) recordRecentScript(chosenSc)
     }
 
     const res = await apiFetch(`/api/bots/${scope.id}/start`, {
@@ -1539,7 +1602,17 @@ watch(botId, (id) => {
   void loadInitial(page)
 }, { immediate: true })
 
-onBeforeUnmount(closePage)
+function onModalKeydown(e) {
+  if (e.key === 'Escape' && scriptBrowserModal.value) {
+    scriptBrowserModal.value = false
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onModalKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onModalKeydown)
+  closePage()
+})
 </script>
 
 <template>
@@ -1783,13 +1856,25 @@ onBeforeUnmount(closePage)
                     <CheckCircle2 class="h-4 w-4 text-[#e6b333] shrink-0" />
                     <span class="font-semibold text-xs text-[#f9db85] truncate">{{ selectedScriptRecord.name }}</span>
                   </div>
-                  <button
-                    type="button"
-                    class="inline-flex items-center gap-1 rounded border border-[#5d4c32] bg-black/40 px-2 py-0.5 text-[11px] text-[#f9db85] hover:border-[#e6b333] cursor-pointer"
-                    @click="scriptBrowserModal = true"
-                  >
-                    <Maximize2 class="h-3 w-3" /> Browser Penuh
-                  </button>
+                  <div class="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded border border-[#5d4c32] bg-black/40 px-2 py-0.5 text-[11px] hover:border-[#e6b333] cursor-pointer"
+                      :class="isFavoriteScript(selectedScriptRecord) ? 'text-[#e6b333]' : 'text-[#b8aa97]'"
+                      :title="isFavoriteScript(selectedScriptRecord) ? 'Hapus dari Favorit' : 'Simpan ke Favorit'"
+                      @click="toggleFavoriteScript(selectedScriptRecord)"
+                    >
+                      <Star class="h-3 w-3" :class="isFavoriteScript(selectedScriptRecord) ? 'fill-[#e6b333]' : ''" />
+                      <span>Favorit</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded border border-[#5d4c32] bg-black/40 px-2 py-0.5 text-[11px] text-[#f9db85] hover:border-[#e6b333] cursor-pointer"
+                      @click="scriptBrowserModal = true"
+                    >
+                      <Maximize2 class="h-3 w-3" /> Browser Penuh
+                    </button>
+                  </div>
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
                   <span class="rounded border px-1.5 py-0.5 font-semibold" :class="scriptCategoryBadgeClass(selectedScriptRecord.category)">
@@ -1970,19 +2055,21 @@ onBeforeUnmount(closePage)
                   </button>
 
                   <div v-if="!collapsedPickGroups[sec.key]" class="border-t border-[#5d4c32]/30 p-1.5 space-y-1">
-                    <button
+                    <div
                       v-for="sc in sec.scripts"
                       :key="sc.id"
-                      type="button"
-                      class="flex w-full items-start justify-between gap-3 rounded px-2.5 py-2 text-left text-xs transition-colors cursor-pointer"
+                      class="flex w-full items-start justify-between gap-2 rounded px-2.5 py-2 text-left text-xs transition-colors"
                       :class="
                         formScriptId === sc.id
                           ? 'bg-[#3c3120] border border-[#e6b333]/85 text-[#f9db85]'
                           : 'border border-transparent bg-[#18130f]/80 text-[#f1eadb] hover:border-[#5d4c32]/70 hover:bg-[#221b15]'
                       "
-                      @click="chooseTemplateScript(sc, false)"
                     >
-                      <div class="min-w-0 space-y-0.5">
+                      <button
+                        type="button"
+                        class="min-w-0 flex-1 text-left space-y-0.5 cursor-pointer"
+                        @click="chooseTemplateScript(sc, false)"
+                      >
                         <div class="flex flex-wrap items-center gap-1.5">
                           <span class="font-semibold truncate">{{ sc.name }}</span>
                           <span
@@ -2013,9 +2100,20 @@ onBeforeUnmount(closePage)
                         <p v-if="sc.description" class="text-[11px] text-[#b8aa97] line-clamp-1">
                           {{ sc.description }}
                         </p>
+                      </button>
+                      <div class="shrink-0 flex items-center gap-1.5 mt-0.5">
+                        <button
+                          type="button"
+                          class="p-0.5 hover:text-[#e6b333] cursor-pointer"
+                          :class="isFavoriteScript(sc) ? 'text-[#e6b333]' : 'text-[#7f705b]'"
+                          :aria-label="isFavoriteScript(sc) ? 'Hapus favorit' : 'Tambah favorit'"
+                          @click.stop="toggleFavoriteScript(sc)"
+                        >
+                          <Star class="h-3.5 w-3.5" :class="isFavoriteScript(sc) ? 'fill-[#e6b333]' : ''" />
+                        </button>
+                        <Check v-if="formScriptId === sc.id" class="h-4 w-4 text-[#e6b333]" />
                       </div>
-                      <Check v-if="formScriptId === sc.id" class="h-4 w-4 text-[#e6b333] shrink-0 mt-0.5" />
-                    </button>
+                    </div>
                   </div>
                 </div>
 
@@ -2120,19 +2218,17 @@ onBeforeUnmount(closePage)
                         <span class="text-[11px] text-[#b8aa97]">{{ sec.scripts.length }}</span>
                       </div>
                       <div class="p-1.5 grid gap-1.5 sm:grid-cols-2">
-                        <button
+                        <div
                           v-for="sc in sec.scripts"
                           :key="`modal-sc-${sc.id}`"
-                          type="button"
-                          class="flex items-start justify-between gap-2 rounded p-2 text-left text-xs transition-colors cursor-pointer"
+                          class="flex items-start justify-between gap-2 rounded p-2 text-left text-xs transition-colors"
                           :class="
                             formScriptId === sc.id
                               ? 'bg-[#3c3120] border border-[#e6b333] text-[#f9db85]'
                               : 'border border-[#5d4c32]/35 bg-[#18130f] text-[#f1eadb] hover:border-[#e6b333]/60'
                           "
-                          @click="chooseTemplateScript(sc, true)"
                         >
-                          <div class="min-w-0">
+                          <button type="button" class="min-w-0 flex-1 text-left cursor-pointer" @click="chooseTemplateScript(sc, true)">
                             <div class="font-semibold truncate">{{ sc.name }}</div>
                             <div class="mt-0.5 flex flex-wrap gap-1 text-[9px]">
                               <span class="rounded border px-1 py-0.5" :class="sc.source_format === 'akiwek-cs' ? 'border-emerald-600/60 text-emerald-300' : 'border-[#5d4c32] text-[#b8aa97]'">
@@ -2141,9 +2237,19 @@ onBeforeUnmount(closePage)
                               <span v-if="isMemberScript(sc)" class="rounded border border-amber-500/60 text-amber-300 px-1 py-0.5">Mem</span>
                               <span v-if="scriptOptionCount(sc) > 0" class="rounded border border-violet-500/60 text-violet-300 px-1 py-0.5">{{ scriptOptionCount(sc) }} Opsi</span>
                             </div>
+                          </button>
+                          <div class="shrink-0 flex items-center gap-1">
+                            <button
+                              type="button"
+                              class="p-0.5 hover:text-[#e6b333] cursor-pointer"
+                              :class="isFavoriteScript(sc) ? 'text-[#e6b333]' : 'text-[#7f705b]'"
+                              @click.stop="toggleFavoriteScript(sc)"
+                            >
+                              <Star class="h-3.5 w-3.5" :class="isFavoriteScript(sc) ? 'fill-[#e6b333]' : ''" />
+                            </button>
+                            <Check v-if="formScriptId === sc.id" class="h-4 w-4 text-[#e6b333]" />
                           </div>
-                          <Check v-if="formScriptId === sc.id" class="h-4 w-4 text-[#e6b333] shrink-0" />
-                        </button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2205,10 +2311,19 @@ onBeforeUnmount(closePage)
             </div>
 
             <!-- Dynamic Akiwek C# Script Options -->
-            <div v-if="activeAkiwekOptionDefs.length > 0" class="mt-3 rounded border border-emerald-700/50 bg-emerald-950/20 p-3 space-y-2">
-              <div class="text-xs font-semibold text-emerald-300">Opsi Script Akiwek (.cs)</div>
-              <div class="grid gap-2 sm:grid-cols-2">
-                <div v-for="opt in activeAkiwekOptionDefs" :key="(opt.Group || opt.group || 'Options') + ':' + (opt.Name || opt.name)" class="flex flex-col gap-1 text-xs">
+            <div v-if="activeAkiwekOptionDefs.length > 0" class="mt-3 rounded border border-emerald-700/50 bg-emerald-950/20 p-3 space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-emerald-300">Opsi Script Akiwek (.cs) · {{ activeAkiwekOptionDefs.length }} opsi</span>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 rounded border border-emerald-700/50 bg-black/40 px-2 py-0.5 text-[10px] text-emerald-200 hover:border-emerald-400 cursor-pointer"
+                  @click="resetAkiwekOptions"
+                >
+                  <RotateCcw class="h-3 w-3" /> Reset Default
+                </button>
+              </div>
+              <div class="grid gap-2.5 sm:grid-cols-2">
+                <div v-for="opt in activeAkiwekOptionDefs" :key="(opt.Group || opt.group || 'Options') + ':' + (opt.Name || opt.name)" class="flex flex-col gap-1 text-xs rounded border border-emerald-900/40 bg-black/25 p-2">
                   <label class="text-[#f1eadb] font-medium">{{ opt.DisplayName || opt.displayName || opt.Name || opt.name }}</label>
                   <select
                     v-if="(opt.Type || opt.type) === 'enum'"
@@ -2217,7 +2332,7 @@ onBeforeUnmount(closePage)
                   >
                     <option v-for="ev in (opt.EnumValues || opt.enumValues || [])" :key="ev" :value="ev">{{ ev }}</option>
                   </select>
-                  <label v-else-if="(opt.Type || opt.type) === 'bool'" class="flex items-center gap-2 text-[#b8aa97]">
+                  <label v-else-if="(opt.Type || opt.type) === 'bool'" class="flex items-center gap-2 text-[#b8aa97] cursor-pointer">
                     <input
                       type="checkbox"
                       :checked="String(formAkiwekOptions[opt.Name || opt.name]) === 'true' || formAkiwekOptions[opt.Name || opt.name] === true"
@@ -2233,6 +2348,9 @@ onBeforeUnmount(closePage)
                     class="field-input py-1 text-xs"
                     :placeholder="opt.Description || opt.description || ''"
                   />
+                  <p v-if="(opt.Type || opt.type) !== 'bool' && (opt.Description || opt.description)" class="text-[10px] text-[#b8aa97] leading-snug">
+                    {{ opt.Description || opt.description }}
+                  </p>
                 </div>
               </div>
             </div>
@@ -2789,7 +2907,26 @@ onBeforeUnmount(closePage)
             </div>
           </div>
 
-          <div v-if="summary.steps > 0" class="space-y-1.5">
+          <div v-if="isAkiwekRun" class="space-y-1.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span class="font-semibold text-emerald-300">Progres Akiwek C#</span>
+              <span class="text-[#b8aa97]">
+                Tahap <strong class="text-[#f9db85]">{{ stepCurrent }}</strong> · {{ formatNumber(summary.akiwek_actions || 0) }} aksi
+              </span>
+            </div>
+            <div class="h-2 w-full overflow-hidden rounded-full bg-black/40 border border-emerald-700/40">
+              <div
+                class="h-full rounded-full transition-all duration-300"
+                :class="isRunning ? 'bg-emerald-400 animate-pulse w-full' : 'bg-[#e6b333] w-full'"
+              />
+            </div>
+            <p v-if="summary.stage" class="text-xs text-[#b8aa97]">
+              Aktivitas sekarang:
+              <span class="text-[#f9db85]">{{ summary.stage }}</span>
+            </p>
+          </div>
+
+          <div v-else-if="summary.steps > 0" class="space-y-1.5">
             <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span class="font-semibold text-[#f1eadb]">
                 {{ summary.loop === false ? 'Progres misi' : 'Langkah script' }}

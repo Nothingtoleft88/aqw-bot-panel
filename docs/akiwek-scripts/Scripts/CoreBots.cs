@@ -61,7 +61,7 @@ public class CoreBots
     public int LoadedQuestLimit { get; set; } = 150;
 
     // [Can Change] Whether the bots should also log in AQW's chat
-    public bool LoggerInChat { get; set; } = true;
+    public bool LoggerInChat { get; set; } = false;
 
     // [Can Change] When enabled, no message boxes will be shown unless absolutely necessary
     public bool ForceOffMessageboxes { get; set; } = false;
@@ -533,8 +533,9 @@ public class CoreBots
 
             Logger("Bot Configured");
 
-            // Automatically check and claim available mail on script startup.
-            ClaimMail();
+            // Mailbox claim is opt-in in headless panel mode (avoids 15s timeout on startup)
+            if (Environment.GetEnvironmentVariable("AKIWEK_CLAIM_MAIL") == "1")
+                ClaimMail();
 
             // Bunch of things that are done in the background and you dont need the bot to wait for
             void SetOptionsAsync()
@@ -543,20 +544,23 @@ public class CoreBots
 
                 Task.Run(() =>
                 {
-                    Task.Run(() =>
+                    if (Environment.GetEnvironmentVariable("AKIWEK_HEADLESS") == "0")
                     {
-                        if (
-                            OneTimeMessage(
-                                "discordV11",
-                                "Our discord server was recently deleted again (March 29th 2023), click yes if you wish to (re-)join the server." +
-                                "You'll be dropped to the `Welcome` channel, just hit the green check, and you'll have acess to the rest of the server. (#akiwek-help is the channel you'll want for akiwek stuff)",
-                                true,
-                                true,
-                                true
+                        Task.Run(() =>
+                        {
+                            if (
+                                OneTimeMessage(
+                                    "discordV11",
+                                    "Our discord server was recently deleted again (March 29th 2023), click yes if you wish to (re-)join the server." +
+                                    "You'll be dropped to the `Welcome` channel, just hit the green check, and you'll have acess to the rest of the server. (#akiwek-help is the channel you'll want for akiwek stuff)",
+                                    true,
+                                    true,
+                                    true
+                                )
                             )
-                        )
-                            Process.Start("explorer", DiscordLink);
-                    });
+                                Process.Start("explorer", DiscordLink);
+                        });
+                    }
 
                     // Butler directory cleaning
                     if (Directory.Exists(ButlerLogDir))

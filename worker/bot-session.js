@@ -132,6 +132,9 @@ export class BotSession {
     this.allowSell = Boolean(job.allow_sell)
     this.sourceFormat = String(job.source_format || 'json')
     this.akiwekRawContent = String(job.akiwek_raw_content || '')
+    this.akiwekStagesDone = 0
+    this.akiwekActionsCount = 0
+    this.reloginRequested = false
     this.akiwekOptions = job.akiwek_options && typeof job.akiwek_options === 'object' ? job.akiwek_options : {}
     this.akiwekChild = null
     this.akiwekBridgeServer = null
@@ -302,6 +305,8 @@ export class BotSession {
       id: `run-${this.runId}`,
       state: 'running',
       stage: 'Menghubungkan ke server login AQW...',
+      source_format: this.sourceFormat,
+      akiwek_actions: 0,
       step: 1,
       steps: Math.max(1, this.commands.length),
       loop: this.loopScript,
@@ -958,8 +963,10 @@ export class BotSession {
 
   async _runLoop() {
     let attempt = 0
+    let handshakeFails = 0
     while (!this.stopping) {
       try {
+        this.reloginRequested = false
         try {
           await this._connectAndExecute()
         } finally {
@@ -967,14 +974,33 @@ export class BotSession {
           this.client = null
           this._wakeAllWaiters()
         }
-        if (this.stopping || !this.loopScript) break
+        if (this.stopping) break
+        if (this.reloginRequested) {
+          this.log('[net] relogin diminta script, menyambung ulang...')
+          await this._abortableSleep(1200)
+          continue
+        }
+        if (!this.loopScript) break
       } catch (err) {
         if (this.stopping) break
+        if (this.reloginRequested) {
+          await this._abortableSleep(1200)
+          continue
+        }
         this.log(`[net] terputus: ${err.message}`)
         if (!this.autoReconnect || err instanceof ScriptControlError) throw err
         attempt += 1
         this.reconnectCount = attempt
         this.summary.reconnects = attempt
+        if (!this.joinedFirstRoom || !this.inventoryLoaded) {
+          handshakeFails += 1
+          if (this.autoServerHop && handshakeFails >= 2 && this.activeServerName) {
+            this.triedServerNames.add(String(this.activeServerName).toLowerCase())
+            this.summary.server_hops += 1
+          }
+        } else {
+          handshakeFails = 0
+        }
         const waitMs = Math.min(30000, 2000 * attempt)
         this.summary.stage = `Reconnect dalam ${Math.round(waitMs / 1000)}s...`
         void this.flush()
@@ -2732,6 +2758,9 @@ export class BotSession {
     if (this.stopping || !client.connected) return { ok: false, reason: 'Bot berhenti.' }
 
     const op = String(body?.op || '')
+    this.akiwekActionsCount += 1
+    this.summary.akiwek_actions = this.akiwekActionsCount
+    this.summary.source_format = 'akiwek-cs'
     this._touchProgress()
 
     if (op === 'join') {
@@ -2786,9 +2815,9 @@ export class BotSession {
       await this._abortableSleep(450)
       return { ok: true }
     }
-    if (op === 'equip') {
+    if (op === 'equip' || op === 'equip_usable') {
       client.sendXt('equipItem', this.roomId, String(body.itemId || 0))
-      await this._abortableSleep(450)
+      await this._abortableSleep(350)
       return { ok: true }
     }
     if (op === 'pickup') {
@@ -2894,6 +2923,18 @@ export class BotSession {
     }
     if (op === 'goto') {
       client.sendXt('cmd', this.roomId, 'goto', String(body.username || ''))
+      await this._abortableSleep(400)
+      return { ok: true }
+    }
+    if (op === 'relogin') {
+      const wantSrv = String(body.server || '').trim()
+      if (wantSrv) this.preferredServer = { ...this.preferredServer, name: wantSrv }
+      this.reloginRequested = true
+      client.destroy()
+      return { ok: true }
+    }
+    if (op === 'logout') {
+      void this.stop('Logout diminta oleh script')
       return { ok: true }
     }
     return { ok: true }
@@ -2930,7 +2971,14 @@ export class BotSession {
         return
       }
       if (req.url === '/stage') {
-        this.summary.stage = String(body.stage || this.summary.stage)
+        const nextStage = String(body.stage || this.summary.stage)
+        if (nextStage && nextStage !== this.summary.stage) {
+          this.akiwekStagesDone += 1
+        }
+        this.summary.stage = nextStage
+        this.summary.source_format = 'akiwek-cs'
+        this.summary.step = Math.max(1, this.akiwekStagesDone)
+        this.summary.steps = Math.max(1, this.akiwekStagesDone)
         this._touchProgress()
         res.end('{"ok":true}')
         return

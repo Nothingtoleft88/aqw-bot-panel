@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { Plus, Upload, Trash2, Save, FileCode, X, Search, ShieldCheck, CheckCircle2, XCircle, ListChecks, Layers, Compass, AlertTriangle, ChevronDown, ChevronRight } from 'lucide-vue-next'
+import { Plus, Upload, Trash2, Save, FileCode, X, Search, ShieldCheck, CheckCircle2, XCircle, ListChecks, Layers, Compass, AlertTriangle, ChevronDown, ChevronRight, Star } from 'lucide-vue-next'
 import AppShell from '@/components/AppShell.vue'
 import VisualScriptBuilder from '@/components/VisualScriptBuilder.vue'
 import { apiFetch } from '@/lib/api'
@@ -70,18 +70,46 @@ const verifying = ref(false)
 const verifyErr = ref('')
 const verifyReport = ref(null)
 
+function loadFavScriptNames() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('aqw_fav_scripts') || '[]')
+    return Array.isArray(raw) ? raw.map(String) : []
+  } catch {
+    return []
+  }
+}
+
+const favoriteScriptNames = ref(loadFavScriptNames())
+
+function isFavoriteScript(sc) {
+  return Boolean(sc?.name && favoriteScriptNames.value.includes(sc.name))
+}
+
+function toggleFavoriteScript(sc) {
+  if (!sc?.name) return
+  const next = favoriteScriptNames.value.includes(sc.name)
+    ? favoriteScriptNames.value.filter((n) => n !== sc.name)
+    : [sc.name, ...favoriteScriptNames.value]
+  favoriteScriptNames.value = next
+  try { localStorage.setItem('aqw_fav_scripts', JSON.stringify(next)) } catch {}
+}
+
 const categoryTabs = computed(() => {
   const counts = new Map()
+  let favCount = 0
   for (const sc of scripts.value) {
     const c = sc.category || 'Custom'
     counts.set(c, (counts.get(c) || 0) + 1)
+    if (favoriteScriptNames.value.includes(sc.name)) favCount += 1
   }
   const list = CATEGORY_ORDER.filter((c) => counts.has(c) || c === 'Custom')
   for (const c of counts.keys()) {
     if (!list.includes(c)) list.push(c)
   }
+  const tabs = [{ name: 'Semua', count: scripts.value.length }]
+  if (favCount > 0) tabs.push({ name: 'Favorit', count: favCount })
   return [
-    { name: 'Semua', count: scripts.value.length },
+    ...tabs,
     ...list.map((name) => ({ name, count: counts.get(name) || 0 })),
   ]
 })
@@ -103,7 +131,7 @@ function scriptOptionCount(sc) {
 }
 
 const activeSubGroupTabs = computed(() => {
-  if (activeCategory.value === 'Semua') return []
+  if (['Semua', 'Favorit'].includes(activeCategory.value)) return []
   const counts = new Map()
   let total = 0
   for (const sc of scripts.value) {
@@ -179,9 +207,11 @@ const groupedScripts = computed(() => {
   const filtered = scripts.value.filter((sc) => {
     const cat = sc.category || 'Custom'
     const sg = scriptSubGroupOf(sc)
-    const matchCat = activeCategory.value === 'Semua' || cat === activeCategory.value
-    const matchSub =
+    const matchCat =
       activeCategory.value === 'Semua' ||
+      (activeCategory.value === 'Favorit' ? favoriteScriptNames.value.includes(sc.name) : cat === activeCategory.value)
+    const matchSub =
+      ['Semua', 'Favorit'].includes(activeCategory.value) ||
       activeSubGroup.value === 'Semua Grup' ||
       sg === activeSubGroup.value
     const matchFormat =
@@ -1050,14 +1080,25 @@ async function createDailyQueueScript() {
                           <span v-if="sc.source_format !== 'akiwek-cs'">{{ sc.command_count }} step</span>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        class="text-[#b8aa97] hover:text-red-300 p-1 cursor-pointer"
-                        title="Hapus"
-                        @click.stop="deleteScript(sc)"
-                      >
-                        <Trash2 class="h-4 w-4" />
-                      </button>
+                      <div class="shrink-0 flex items-center gap-1">
+                        <button
+                          type="button"
+                          class="p-1 hover:text-[#e6b333] cursor-pointer"
+                          :class="isFavoriteScript(sc) ? 'text-[#e6b333]' : 'text-[#7f705b]'"
+                          title="Favorit"
+                          @click.stop="toggleFavoriteScript(sc)"
+                        >
+                          <Star class="h-4 w-4" :class="isFavoriteScript(sc) ? 'fill-[#e6b333]' : ''" />
+                        </button>
+                        <button
+                          type="button"
+                          class="text-[#b8aa97] hover:text-red-300 p-1 cursor-pointer"
+                          title="Hapus"
+                          @click.stop="deleteScript(sc)"
+                        >
+                          <Trash2 class="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1096,14 +1137,25 @@ async function createDailyQueueScript() {
                       <span v-if="sc.source_format !== 'akiwek-cs'">{{ sc.command_count }} step</span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    class="text-[#b8aa97] hover:text-red-300 p-1 cursor-pointer"
-                    title="Hapus"
-                    @click.stop="deleteScript(sc)"
-                  >
-                    <Trash2 class="h-4 w-4" />
-                  </button>
+                  <div class="shrink-0 flex items-center gap-1">
+                    <button
+                      type="button"
+                      class="p-1 hover:text-[#e6b333] cursor-pointer"
+                      :class="isFavoriteScript(sc) ? 'text-[#e6b333]' : 'text-[#7f705b]'"
+                      title="Favorit"
+                      @click.stop="toggleFavoriteScript(sc)"
+                    >
+                      <Star class="h-4 w-4" :class="isFavoriteScript(sc) ? 'fill-[#e6b333]' : ''" />
+                    </button>
+                    <button
+                      type="button"
+                      class="text-[#b8aa97] hover:text-red-300 p-1 cursor-pointer"
+                      title="Hapus"
+                      @click.stop="deleteScript(sc)"
+                    >
+                      <Trash2 class="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
             </template>

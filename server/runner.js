@@ -886,6 +886,7 @@ export function advanceTaskQueueIfEligible(botId, stopReason, error = null) {
       stop_qty: nextTask.stop_qty || 1,
       target_level: nextTask.target_level || 0,
       stop_on_target_level: Boolean(nextTask.target_level > 0),
+      akiwek_options: nextTask.akiwek_options && typeof nextTask.akiwek_options === 'object' ? nextTask.akiwek_options : undefined,
     }).catch((err) => {
       const latestBot = db.prepare('SELECT task_queue_json FROM bots WHERE id = ?').get(botId)
       const q = parseJsonSafe(latestBot?.task_queue_json, [])

@@ -1426,6 +1426,9 @@ public final class LocalHttpServer {
                 startOpts.put("target_level", nextTask.optInt("target_level"));
                 startOpts.put("stop_on_target_level", true);
             }
+            if (nextTask.optJSONObject("akiwek_options") != null) {
+                startOpts.put("akiwek_options", nextTask.optJSONObject("akiwek_options"));
+            }
             startBotInternal(userId, botId, startOpts);
         } catch (Exception e) {
             Log.w("AqwPanel", "Task queue advance skipped: " + e.getMessage());

@@ -57,7 +57,10 @@ public final class BotSession {
     private final Long characterId;
     private final String usernameInit;
     private final String password;
-    private final String preferredServer;
+    private volatile String preferredServer;
+    private volatile boolean reloginRequested = false;
+    private volatile int akiwekStagesDone = 0;
+    private volatile int akiwekActionsCount = 0;
     private final String scriptName;
     private final String scriptCategory;
     private final JSONArray commands;
@@ -602,6 +605,10 @@ public final class BotSession {
     }
 
     private boolean loadBankSnapshot(SmartFoxClient active) {
+        return loadBankSnapshot(active, false);
+    }
+
+    private boolean loadBankSnapshot(SmartFoxClient active, boolean quiet) {
         if (stopping || client != active || !active.loggedIn) return false;
         CompletableFuture<Void> request = new CompletableFuture<>();
         bankAfterBatch = active.receivedBatch();
@@ -610,19 +617,23 @@ public final class BotSession {
             bankRequest.compareAndSet(request, null);
             return false;
         }
-        return waitForSnapshot(active, request, "bank");
+        return waitForSnapshot(active, request, "bank", 5, quiet);
     }
 
     private boolean waitForSnapshot(SmartFoxClient active, CompletableFuture<Void> request, String type) {
+        return waitForSnapshot(active, request, type, 5, false);
+    }
+
+    private boolean waitForSnapshot(SmartFoxClient active, CompletableFuture<Void> request, String type, int timeoutSec, boolean quiet) {
         if (request == null) return false;
         try {
-            SmartFoxClient.await(request, 5, type);
+            SmartFoxClient.await(request, timeoutSec, type);
             return client == active && active.isConnected() && !stopping;
         } catch (Exception e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             if ("bank".equals(type)) bankRequest.compareAndSet(request, null);
             else invRequest.compareAndSet(request, null);
-            if (active.isConnected() && client == active && !stopping) log("[sync] Respons " + type + " belum diterima.");
+            if (!quiet && active.isConnected() && client == active && !stopping) log("[sync] Respons " + type + " belum diterima.");
             return false;
         }
     }
@@ -674,17 +685,38 @@ public final class BotSession {
         String reason = "Script selesai (mode non-loop)";
         try {
             if (!isAkiwekScript()) GbotParser.validate(commands);
+            int handshakeFails = 0;
             while (!stopping) {
                 try {
+                    reloginRequested = false;
                     connectAndExecute();
-                    if (stopping || !loopScript) break;
+                    if (stopping) break;
+                    if (reloginRequested) {
+                        log("[net] relogin diminta script, menyambung ulang...");
+                        sleepSafe(1200);
+                        continue;
+                    }
+                    if (!loopScript) break;
                     throw new java.io.IOException("Socket terputus.");
                 } catch (Exception failure) {
                     if (stopping) break;
+                    if (reloginRequested) {
+                        sleepSafe(1200);
+                        continue;
+                    }
                     String message = failure.getMessage() == null ? "Koneksi gagal." : failure.getMessage();
                     log((failure instanceof ScriptControlError ? "[script] dihentikan: " : "[net] terputus: ") + message);
                     if (!autoReconnect || failure instanceof ScriptControlError) throw failure;
                     reconnects = ++attempt;
+                    if (!sessionReady) {
+                        handshakeFails++;
+                        if (autoServerHop && handshakeFails >= 2 && activeServerName != null && !activeServerName.isEmpty()) {
+                            triedServers.add(activeServerName.toLowerCase(Locale.ROOT));
+                            serverHops++;
+                        }
+                    } else {
+                        handshakeFails = 0;
+                    }
                     long waitMs = Math.min(30_000L, 2000L * attempt);
                     updateSummary(summary.optInt("step", 1), "Reconnect dalam " + (waitMs / 1000) + "s...", "running");
                     sleepSafe(waitMs);
@@ -828,7 +860,7 @@ public final class BotSession {
                 if (currentArea.isEmpty()) roomId = joinedRoom;
             }
             CompletableFuture<Void> initialInventory = beginInventoryRequest(c);
-            if (!waitForSnapshot(c, initialInventory, "inventory awal")) throw new java.io.IOException("Inventory awal belum diterima.");
+            if (!waitForSnapshot(c, initialInventory, "inventory awal", 10, false)) throw new java.io.IOException("Inventory awal belum diterima.");
             if (stopping) return;
             sessionReady = true;
             c.sendXt("getQuests", roomId);
@@ -2496,7 +2528,10 @@ public final class BotSession {
                 activeClsJson = ConditionEngine.normalizeClassProgress(activeClassName, activeClassCp, true, gained);
             }
             summary.put("id", "run-" + runId).put("state", state).put("stage", stage)
-                .put("step", step).put("steps", Math.max(1, commands.length())).put("loop", loopScript)
+                .put("source_format", isAkiwekScript() ? "akiwek-cs" : sourceFormat)
+                .put("akiwek_actions", akiwekActionsCount)
+                .put("step", isAkiwekScript() ? Math.max(1, akiwekStagesDone) : step)
+                .put("steps", isAkiwekScript() ? Math.max(1, akiwekStagesDone) : Math.max(1, commands.length())).put("loop", loopScript)
                 .put("player_level", playerLevel > 0 ? playerLevel : JSONObject.NULL)
                 .put("player_exp", playerExp != null ? playerExp : JSONObject.NULL)
                 .put("player_exp_to_level", playerExpToLevel != null ? playerExpToLevel : JSONObject.NULL)
@@ -2642,7 +2677,14 @@ public final class BotSession {
     public String getAkiwekSessionId() { return akiwekSessionId; }
     public String getAkiwekBridgeToken() { return akiwekBridgeToken; }
     public void logFromAkiwek(String msg) { log("[akiwek] " + msg); lastProgressAt = SystemClock.elapsedRealtime(); }
-    public void stageFromAkiwek(String stage) { lastProgressAt = SystemClock.elapsedRealtime(); updateSummary(summary.optInt("step", 1), stage, "running"); }
+    public void stageFromAkiwek(String stage) {
+        lastProgressAt = SystemClock.elapsedRealtime();
+        String s = stage == null ? "" : stage.trim();
+        if (!s.isEmpty() && !s.equals(summary.optString("stage", ""))) {
+            akiwekStagesDone++;
+        }
+        updateSummary(Math.max(1, akiwekStagesDone), s.isEmpty() ? summary.optString("stage", "Menjalankan Akiwek C#") : s, "running");
+    }
     public void notifyAkiwekFinished() { akiwekFinishedSignal.countDown(); }
 
     public synchronized JSONObject buildAkiwekHostState() {
@@ -2795,6 +2837,7 @@ public final class BotSession {
             if (stopping || !c.isConnected()) return out.put("ok", false).put("reason", "Bot berhenti.");
             lastProgressAt = SystemClock.elapsedRealtime();
             String op = body.optString("op", "");
+            akiwekActionsCount++;
             switch (op) {
                 case "join": {
                     String cleanMap = resolveJoinMap(body.optString("map", "battleon-99999"));
@@ -2848,12 +2891,29 @@ public final class BotSession {
                         currentCell = target.frame;
                         sleepSafe(250);
                     }
+                    activeTarget = new JSONObject().put("id", target.monMapId).put("name", target.name)
+                        .put("cell", target.frame).put("hp", target.hp).put("hp_max", Math.max(1, target.hpMax));
                     actionId++;
                     c.sendXtChecked("gar", roomId, actionId, "aa>m:" + target.monMapId, "wvz");
                     return out.put("ok", true);
                 }
+                case "cancel_target":
+                    activeTarget = null;
+                    return out.put("ok", true);
                 case "skill": {
-                    Mob m = findMob("*");
+                    Mob m = null;
+                    String tid = activeTarget != null ? activeTarget.optString("id", "") : "";
+                    if (!tid.isEmpty()) {
+                        synchronized (roomMonsters) {
+                            for (Mob rm : roomMonsters) {
+                                if (rm.monMapId.equals(tid) && rm.state != 0 && rm.hp > 0) {
+                                    m = rm;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (m == null) m = findMob("*");
                     if (m == null) return out.put("ok", false);
                     actionId++;
                     int idx = body.optInt("index", 0);
@@ -2868,8 +2928,9 @@ public final class BotSession {
                     sleepSafe(400);
                     return out.put("ok", true);
                 case "equip":
+                case "equip_usable":
                     c.sendXt("equipItem", roomId, String.valueOf(body.optInt("itemId", 0)));
-                    sleepSafe(400);
+                    sleepSafe(350);
                     return out.put("ok", true);
                 case "pickup": {
                     String want = ConditionEngine.itemKey(body.optString("item", ""));
@@ -2878,6 +2939,19 @@ public final class BotSession {
                         if (off != null && ConditionEngine.itemKey(off.optString("sName")).equals(want)) {
                             requestDrop(e.getKey(), off);
                             break;
+                        }
+                    }
+                    return out.put("ok", true);
+                }
+                case "reject": {
+                    String want = ConditionEngine.itemKey(body.optString("item", ""));
+                    java.util.List<String> keys = new java.util.ArrayList<>(pendingDrops.keySet());
+                    for (String k : keys) {
+                        PendingDrop pd = pendingDrops.get(k);
+                        JSONObject off = pd != null ? pd.offer : null;
+                        if (off != null && ConditionEngine.itemKey(off.optString("sName")).equals(want)) {
+                            pendingDrops.remove(k);
+                            dropsNo++;
                         }
                     }
                     return out.put("ok", true);
@@ -2931,7 +3005,7 @@ public final class BotSession {
                     }
                 }
                 case "load_bank":
-                    requestBankLoad();
+                    synchronized (bankIo) { loadBankSnapshot(c, true); }
                     return out.put("ok", true);
                 case "to_bank":
                     return out.put("ok", moveToBank(String.valueOf(body.optInt("itemId", 0)), String.valueOf(body.optInt("charItemId", 0))));
@@ -2948,14 +3022,18 @@ public final class BotSession {
                         .put("Items", info.optJSONArray("items") != null ? info.optJSONArray("items") : new JSONArray()));
                 }
                 case "buy_item": {
-                    executeBuyItem(c, new JSONObject()
-                        .put("shop_id", body.optInt("shopId", 0))
-                        .put("item_id", body.optInt("itemId", 0))
-                        .put("shop_item_id", body.optInt("shopItemId", -1))
-                        .put("item", "")
-                        .put("qty", body.optInt("quantity", 1))
-                        .put("check_owned", false));
-                    return out.put("ok", true);
+                    try {
+                        executeBuyItem(c, new JSONObject()
+                            .put("shop_id", body.optInt("shopId", 0))
+                            .put("item_id", body.optInt("itemId", 0))
+                            .put("shop_item_id", body.optInt("shopItemId", -1))
+                            .put("item", "")
+                            .put("qty", body.optInt("quantity", 1))
+                            .put("check_owned", false));
+                        return out.put("ok", true);
+                    } catch (Exception buyEx) {
+                        return out.put("ok", false).put("reason", buyEx.getMessage());
+                    }
                 }
                 case "sell_item": {
                     if (!allowSell) return out.put("ok", false).put("reason", "Penjualan item (allowSell) dimatikan oleh Operator.");
@@ -2968,6 +3046,25 @@ public final class BotSession {
                         return out.put("ok", false).put("reason", "Packet mentah buyItem/sellItem diblokir demi keamanan AC.");
                     }
                     if (pkt.startsWith("%xt%")) c.sendRaw(pkt);
+                    return out.put("ok", true);
+                }
+                case "goto": {
+                    String u = body.optString("username", "").trim();
+                    if (!u.isEmpty()) c.sendXt("cmd", roomId, "goto", u);
+                    sleepSafe(400);
+                    return out.put("ok", true);
+                }
+                case "relogin": {
+                    String wantSrv = body.optString("server", "").trim();
+                    if (!wantSrv.isEmpty()) preferredServer = wantSrv;
+                    reloginRequested = true;
+                    c.destroy();
+                    return out.put("ok", true);
+                }
+                case "logout": {
+                    stopReason = "Logout diminta oleh script";
+                    stopping = true;
+                    c.destroy();
                     return out.put("ok", true);
                 }
                 default:
