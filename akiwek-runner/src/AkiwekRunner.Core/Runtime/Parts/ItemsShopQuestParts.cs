@@ -139,13 +139,30 @@ internal sealed class InvHelperPart(AkiwekBot bot) : IScriptInventoryHelper
 internal sealed class QuestsPart(AkiwekBot bot) : IScriptQuest
 {
     private readonly HashSet<int> _registered = new();
-    public List<Quest> Tree => new(bot.State.QuestTree);
-    public List<Quest> Active => bot.State.QuestTree.Where(q => q.Active).ToList();
+    private readonly Dictionary<int, Quest> _fallbackQuests = new();
+    private readonly Dictionary<int, long> _lastLoadRequestMs = new();
+    public List<Quest> Tree
+    {
+        get
+        {
+            List<Quest> tree = new(bot.State.QuestTree);
+            HashSet<int> seen = new(tree.Select(q => q.ID));
+            foreach (var kv in _fallbackQuests)
+                if (seen.Add(kv.Key)) tree.Add(kv.Value);
+            return tree;
+        }
+    }
+    public List<Quest> Active => Tree.Where(q => q.Active).ToList();
     public IEnumerable<int> Registered => _registered.ToArray();
 
     public void Load(params int[] ids)
     {
-        if (ids.Length > 0 && !bot.ShouldExit) bot.Bridge.LoadQuests(ids);
+        if (ids.Length == 0 || bot.ShouldExit) return;
+        long now = Environment.TickCount64;
+        var toSend = ids.Where(id => id > 0 && (!_lastLoadRequestMs.TryGetValue(id, out long last) || now - last >= 1500)).ToArray();
+        if (toSend.Length == 0) return;
+        foreach (int id in toSend) _lastLoadRequestMs[id] = now;
+        bot.Bridge.LoadQuests(toSend);
     }
 
     public Quest? EnsureLoad(int id)
@@ -153,14 +170,21 @@ internal sealed class QuestsPart(AkiwekBot bot) : IScriptQuest
         if (TryGetQuest(id, out var existing) && existing != null) return existing;
         Load(id);
         bot.Wait.ForQuestLoad(id, 20);
-        TryGetQuest(id, out existing);
-        return existing;
+        if (TryGetQuest(id, out existing) && existing != null) return existing;
+        Quest? cached = bot.QuestLoader.FindQuest(id);
+        if (cached != null)
+        {
+            _fallbackQuests[id] = cached;
+            return cached;
+        }
+        return null;
     }
 
     public bool TryGetQuest(int id, out Quest? quest)
     {
         quest = bot.State.QuestTree.FirstOrDefault(q => q.ID == id);
-        return quest != null;
+        if (quest != null) return true;
+        return _fallbackQuests.TryGetValue(id, out quest);
     }
 
     public bool Accept(int id)

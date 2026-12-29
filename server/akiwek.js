@@ -166,9 +166,17 @@ export function extractAkiwekSummaryMetadata(rawContent) {
   }
 }
 
+export function getAkiwekQuestDataPath() {
+  const gz = path.join(ROOT_DIR, 'docs', 'akiwek-scripts', 'QuestData.json.gz')
+  if (fs.existsSync(gz)) return gz
+  const raw = path.join(ROOT_DIR, 'docs', 'akiwek-scripts', 'QuestData.json')
+  return fs.existsSync(raw) ? raw : ''
+}
+
 export function spawnAkiwekProcess({ scriptName, rawContent, hostUrl, token, optionsJson = '{}', questDataPath = '' }) {
   const root = getAkiwekLibraryDir()
   const cacheDir = path.join(root, '.cache')
+  const qdPath = questDataPath || getAkiwekQuestDataPath()
   const { cmd, args } = getRunnerCommand([
     'run',
     '--scripts-root', root,
@@ -177,7 +185,7 @@ export function spawnAkiwekProcess({ scriptName, rawContent, hostUrl, token, opt
     '--host-url', hostUrl,
     '--token', token,
     '--options-json', typeof optionsJson === 'string' ? optionsJson : JSON.stringify(optionsJson || {}),
-    ...(questDataPath ? ['--quest-data', questDataPath] : []),
+    ...(qdPath ? ['--quest-data', qdPath] : []),
     '--stdin',
   ])
   const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] })

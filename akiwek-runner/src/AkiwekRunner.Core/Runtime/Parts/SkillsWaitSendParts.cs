@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Newtonsoft.Json;
 using Akiwek.Core.Interfaces;
 using Akiwek.Core.Models;
@@ -539,24 +540,149 @@ internal sealed class PanelLogService : ILogService
     public List<string> GetLogs(LogType logType) { lock (_lines) return new(_lines); }
 }
 
-internal sealed class PanelQuestDataLoader(string questDataPath) : IQuestDataLoaderService
+internal sealed class PanelQuestDataLoader : IQuestDataLoaderService
 {
+    private readonly object _lock = new();
+    private string _questDataPath;
     private List<QuestData>? _cache;
+    private Dictionary<int, QuestData>? _byId;
+
+    public PanelQuestDataLoader(string questDataPath)
+    {
+        _questDataPath = questDataPath ?? string.Empty;
+    }
+
+    public void SetPath(string questDataPath)
+    {
+        if (string.IsNullOrWhiteSpace(questDataPath)) return;
+        lock (_lock)
+        {
+            if (!string.Equals(_questDataPath, questDataPath, StringComparison.Ordinal))
+            {
+                _questDataPath = questDataPath;
+                if (_cache == null || _cache.Count == 0)
+                {
+                    _cache = null;
+                    _byId = null;
+                }
+            }
+        }
+    }
+
+    private string? ResolveReadablePath()
+    {
+        if (!string.IsNullOrWhiteSpace(_questDataPath) && File.Exists(_questDataPath))
+            return _questDataPath;
+
+        string[] candidates =
+        {
+            ClientFileSources.AkiwekQuestsFile,
+            Path.Combine(ClientFileSources.AkiwekDIR, "QuestData.json"),
+            Path.Combine(ClientFileSources.AkiwekDIR, "QuestData.json.gz"),
+            Path.Combine(Path.GetDirectoryName(ClientFileSources.AkiwekScriptsDIR) ?? string.Empty, "QuestData.json.gz"),
+            Path.Combine(ClientFileSources.AkiwekScriptsDIR, "QuestData.json.gz"),
+        };
+        return candidates.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p));
+    }
+
+    private static string ReadJsonMaybeGzip(string path)
+    {
+        if (path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+        {
+            using FileStream fs = File.OpenRead(path);
+            using GZipStream gz = new(fs, CompressionMode.Decompress);
+            using StreamReader sr = new(gz);
+            return sr.ReadToEnd();
+        }
+        return File.ReadAllText(path);
+    }
+
+    private static void EnsureQuestsFileMaterialized(string json)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(json)) return;
+            string dst = ClientFileSources.AkiwekQuestsFile;
+            if (File.Exists(dst) && new FileInfo(dst).Length >= 1024) return;
+            string? dir = Path.GetDirectoryName(dst);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string tmp = dst + $".tmp{Guid.NewGuid():N}";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, dst, overwrite: true);
+        }
+        catch { }
+    }
 
     public List<QuestData> LoadCached()
     {
-        if (_cache != null) return _cache;
-        if (!string.IsNullOrEmpty(questDataPath) && File.Exists(questDataPath))
+        lock (_lock)
         {
-            try
+            if (_cache is { Count: > 0 }) return _cache;
+            string? path = ResolveReadablePath();
+            if (!string.IsNullOrEmpty(path))
             {
-                _cache = JsonConvert.DeserializeObject<List<QuestData>>(File.ReadAllText(questDataPath)) ?? new();
-                return _cache;
+                try
+                {
+                    string json = ReadJsonMaybeGzip(path);
+                    List<QuestData> parsed = JsonConvert.DeserializeObject<List<QuestData>>(json) ?? new();
+                    if (parsed.Count > 0)
+                    {
+                        EnsureQuestsFileMaterialized(json);
+                        _cache = parsed;
+                        _byId = null;
+                        return _cache;
+                    }
+                }
+                catch { }
             }
-            catch { }
+            _cache ??= new();
+            return _cache;
         }
-        _cache = new();
-        return _cache;
+    }
+
+    public Quest? FindQuest(int id)
+    {
+        if (id <= 0) return null;
+        lock (_lock)
+        {
+            List<QuestData> list = LoadCached();
+            if (list.Count == 0) return null;
+            if (_byId == null)
+            {
+                Dictionary<int, QuestData> map = new(list.Count);
+                foreach (QuestData qd in list)
+                    map.TryAdd(qd.ID, qd);
+                _byId = map;
+            }
+            if (!_byId.TryGetValue(id, out QuestData? data)) return null;
+            Quest q = new()
+            {
+                ID = data.ID,
+                Slot = data.Slot,
+                Value = data.Value,
+                Name = string.IsNullOrWhiteSpace(data.Name) ? $"Quest {data.ID}" : data.Name,
+                Once = data.Once,
+                Field = data.Field,
+                Index = data.Index,
+                Upgrade = data.Upgrade,
+                Level = data.Level,
+                RequiredClassID = data.RequiredClassID,
+                RequiredClassPoints = data.RequiredClassPoints,
+                RequiredFactionId = data.RequiredFactionId,
+                RequiredFactionRep = data.RequiredFactionRep,
+                Gold = data.Gold,
+                XP = data.XP,
+                Rewards = data.Rewards ?? new(),
+                SimpleRewards = data.SimpleRewards ?? new(),
+            };
+            if (data.AcceptRequirements is { Count: > 0 }) q.AcceptRequirements = new List<ItemBase>(data.AcceptRequirements);
+            if (data.Requirements is { Count: > 0 })
+            {
+                typeof(Quest).GetField("_reqCache", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                    ?.SetValue(q, new List<ItemBase>(data.Requirements));
+            }
+            return q;
+        }
     }
 
     public Task<List<QuestData>> GetFromFileAsync(string fileName) => Task.FromResult(LoadCached());

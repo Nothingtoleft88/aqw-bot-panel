@@ -32,5 +32,6 @@
     <AndroidResource Include="..\..\..\android\res\**\*" Link="Resources\%(RecursiveDir)%(Filename)%(Extension)" />
     <AndroidAsset Include="..\..\..\android\assets\**\*" Link="Assets\%(RecursiveDir)%(Filename)%(Extension)" />
     <AndroidAsset Include="..\..\..\docs\akiwek-scripts\Scripts\**\*.cs" Link="Assets\akiwek\Scripts\%(RecursiveDir)%(Filename)%(Extension)" />
+    <AndroidAsset Include="..\..\..\docs\akiwek-scripts\QuestData.json.gz" Link="Assets\akiwek\QuestData.json.gz" />
   </ItemGroup>
 </Project>

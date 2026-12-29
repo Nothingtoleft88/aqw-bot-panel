@@ -271,7 +271,7 @@ public final class PanelDb extends SQLiteOpenHelper {
         }
     }
 
-    private static final int BUNDLED_SCRIPTS_REV = 4;
+    private static final int BUNDLED_SCRIPTS_REV = 5;
 
     public java.io.File getAkiwekScriptsDir() {
         java.io.File dir = new java.io.File(appCtx.getFilesDir(), "akiwek-scripts");
@@ -288,6 +288,22 @@ public final class PanelDb extends SQLiteOpenHelper {
         java.io.File dir = new java.io.File(appCtx.getFilesDir(), "akiwek-cache");
         if (!dir.exists()) dir.mkdirs();
         return dir;
+    }
+
+    public java.io.File getAkiwekQuestDataFile() {
+        java.io.File dest = new java.io.File(getAkiwekCacheDir(), "QuestData.json.gz");
+        SharedPreferences prefs = appCtx.getSharedPreferences(BOOTSTRAP_PREFS, Context.MODE_PRIVATE);
+        int syncedRev = prefs.getInt("bundled_questdata_rev", 0);
+        if (syncedRev < BUNDLED_SCRIPTS_REV || !dest.exists() || dest.length() < 1024) {
+            try (InputStream is = appCtx.getAssets().open("akiwek/QuestData.json.gz");
+                 java.io.FileOutputStream fos = new java.io.FileOutputStream(dest)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = is.read(buf)) != -1) fos.write(buf, 0, n);
+                prefs.edit().putInt("bundled_questdata_rev", BUNDLED_SCRIPTS_REV).apply();
+            } catch (Exception ignored) {}
+        }
+        return dest;
     }
 
     private void copyAssetTree(String assetPath, java.io.File targetDir, boolean overwrite) {

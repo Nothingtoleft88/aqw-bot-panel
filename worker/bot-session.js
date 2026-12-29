@@ -1720,7 +1720,19 @@ export class BotSession {
         if (!qid) continue
         const slot = /^-?\d+$/.test(String(q.iSlot ?? '')) ? Number(q.iSlot) : -1
         const value = /^\d+$/.test(String(q.iValue ?? '')) ? Number(q.iValue) : 0
-        this.questMeta.set(qid, { slot, value, name: String(q.sName ?? q.name ?? '') })
+        const prev = this.questMeta.get(qid)
+        const name = String(q.sName ?? q.name ?? '')
+        this.questMeta.set(qid, {
+          ...q,
+          QuestID: Number.isFinite(Number(qid)) ? Number(qid) : qid,
+          sName: name,
+          iSlot: slot,
+          iValue: value,
+          slot,
+          value,
+          name,
+          status: q.status ?? prev?.status ?? null,
+        })
       }
       this._refreshRequirements()
       this._notifyWaiters(this.questMetaWaiters, true)
@@ -1924,6 +1936,8 @@ export class BotSession {
       }
       this.summary.quests_completed += 1
       this.lastCcqrQuest = qid
+      const qMeta = qid ? this.questMeta.get(qid) : null
+      if (qMeta) qMeta.status = null
       this._touchProgress()
       const repGain = Number(obj.iRep || 0)
       const facName = String(obj.sFactionName || this.targetFaction || '')
@@ -1939,6 +1953,11 @@ export class BotSession {
 
     if (cmd === 'acceptQuest') {
       const ok = obj.bSuccess !== 0 && obj.bSuccess !== false
+      const qid = String(obj.QuestID || '').trim()
+      if (ok && qid && this.questMeta.has(qid)) {
+        const qMeta = this.questMeta.get(qid)
+        if (String(qMeta.status || '').toLowerCase() !== 'c') qMeta.status = 'a'
+      }
       this.log(`[quest] accept #${obj.QuestID || '?'} → ${ok ? 'OK' : (obj.sMsg || 'gagal')}`)
       return
     }
@@ -2677,15 +2696,19 @@ export class BotSession {
       })),
       TargetMapId: Number(this.activeCombatTarget || 0),
       QuestTree: Array.from(this.questMeta.entries()).map(([qid, q]) => ({
+        ...q,
         QuestID: Number(qid),
-        sName: String(q.sName || ''),
-        iSlot: Number(q.iSlot ?? -1),
-        iValue: Number(q.iValue ?? 0),
+        sName: String(q.sName ?? q.name ?? ''),
+        iSlot: Number(q.iSlot ?? q.slot ?? -1),
+        iValue: Number(q.iValue ?? q.value ?? 0),
         sField: String(q.sField || ''),
         iIndex: Number(q.iIndex ?? -1),
         status: q.status || null,
-        oItems: Array.isArray(q.oItems) ? q.oItems : [],
-        turnin: Array.isArray(q.turnin) ? q.turnin : [],
+        oItems: q.oItems || [],
+        turnin: q.turnin || [],
+        oRewards: q.oRewards || [],
+        reward: Array.isArray(q.reward) ? q.reward : [],
+        oReqd: q.oReqd || [],
       })),
       Drops: Array.from(this.dropMap.entries()).map(([id, offer]) => ({
         ItemID: Number(id),
@@ -2787,15 +2810,20 @@ export class BotSession {
     }
     if (op === 'load_quests') {
       const ids = Array.isArray(body.ids) ? body.ids.map(String) : []
-      if (ids.length > 0) {
-        client.sendXt('getQuests', this.roomId, ...ids)
-        await this._abortableSleep(450)
+      for (let i = 0; i < ids.length && !this.stopping; i += 30) {
+        const batch = ids.slice(i, i + 30)
+        const waitMeta = this._waitFor(this.questMetaWaiters, 1200)
+        client.sendXt('getQuests', this.roomId, ...batch)
+        await waitMeta.catch(() => {})
+        await this._abortableSleep(100)
       }
       return { ok: true }
     }
     if (op === 'accept_quest') {
       const qid = String(body.questId || 0)
       client.sendXt('acceptQuest', this.roomId, qid)
+      const qMeta = this.questMeta.get(qid)
+      if (qMeta && String(qMeta.status || '').toLowerCase() !== 'c') qMeta.status = 'a'
       await this._abortableSleep(350)
       return { ok: true }
     }

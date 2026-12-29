@@ -31,6 +31,7 @@ public sealed class AkiwekBot : IScriptInterface, IDisposable
     private int _threadId;
 
     internal IHostBridge Bridge { get; }
+    internal PanelQuestDataLoader QuestLoader => _questLoader;
     internal HostGameState State => Bridge.GetState(_cts.Token);
 
     public bool ShouldExit => _cts.IsCancellationRequested || Bridge.ShouldExit;
@@ -124,6 +125,10 @@ public sealed class AkiwekBot : IScriptInterface, IDisposable
                 sc.AddSingleton<IFileDialogService>(new NoOpFileDialogService());
                 Ioc.Default.ConfigureServices(sc.BuildServiceProvider());
                 _iocInitialized = true;
+            }
+            else if (!string.IsNullOrWhiteSpace(questDataPath))
+            {
+                _sharedQuestLoader!.SetPath(questDataPath);
             }
             return _sharedQuestLoader!;
         }

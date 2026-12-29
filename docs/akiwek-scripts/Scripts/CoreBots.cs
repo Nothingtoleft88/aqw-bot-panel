@@ -4372,13 +4372,25 @@ public class CoreBots
 
         List<Quest>? toReturn = null;
 
-        // Try local quest file if it's recent
-        if (File.Exists(ClientFileSources.AkiwekQuestsFile) &&
-            DateTime.Now.Subtract(File.GetLastWriteTime(ClientFileSources.AkiwekQuestsFile)).TotalDays < 14 &&
-            LoadLocal())
+        // Try local quest file if it exists
+        if (File.Exists(ClientFileSources.AkiwekQuestsFile) && LoadLocal())
             return toReturn;
 
-        // Try GitHub as fallback
+        // Materialize from bundled/local IQuestDataLoaderService before hitting remote network
+        try
+        {
+            await UpdateQuestFile();
+            if (LocalQuestsFile is { Count: > 0 } && BuildFromList(LocalQuestsFile) is { Count: > 0 } built)
+                return built;
+            if (File.Exists(ClientFileSources.AkiwekQuestsFile) && LoadLocal())
+                return toReturn;
+        }
+        catch (Exception ex)
+        {
+            Logger($"Failed to load bundled quest data: {ex.Message}", "EnsureLoad", messageBox: false);
+        }
+
+        // Try GitHub only if local cache/loader had nothing
         try
         {
             List<Quest>? githubQuests = await LoadFromGithubWithTimeout();
@@ -4390,29 +4402,6 @@ public class CoreBots
             Logger($"Failed to load from GitHub: {ex.Message}", "EnsureLoad", messageBox: false);
         }
 
-        // If GitHub fails, try local again even if outdated
-        if (File.Exists(ClientFileSources.AkiwekQuestsFile) && LoadLocal())
-        {
-            Logger("Using outdated local quest file as fallback", "EnsureLoad", messageBox: false);
-            return toReturn;
-        }
-
-        // Attempt to update quest file manually
-        try
-        {
-            await UpdateQuestFile();
-            if (LoadLocal())
-                return toReturn;
-        }
-        catch (Exception ex)
-        {
-            Logger($"Failed to update quest file: {ex.Message}", "EnsureLoad", messageBox: false);
-        }
-
-        // Last resort: try local one more time
-        if (File.Exists(ClientFileSources.AkiwekQuestsFile) && LoadLocal())
-            return toReturn;
-
         // Complete failure
         Logger(
             $"Failed to get the Quest Object for questIDs {string.Join(" | ", questIDs)}. GitHub is unreachable and no local quest data is available.",
@@ -4421,6 +4410,21 @@ public class CoreBots
             stopBot: true
         );
         return null;
+
+        List<Quest>? BuildFromList(List<QuestData> src)
+        {
+            Dictionary<int, QuestData> questMap = src
+                .GroupBy(q => q.ID)
+                .Select(g => g.First())
+                .ToDictionary(q => q.ID);
+            List<Quest> res = [];
+            foreach (int questID in questIDs.Distinct())
+            {
+                if (questMap.TryGetValue(questID, out QuestData? data))
+                    res.Add(ToQuest(data));
+            }
+            return res.Count > 0 ? res : null;
+        }
 
         // Local loader
         bool LoadLocal()
@@ -4617,6 +4621,18 @@ public class CoreBots
                 if (TryReadExisting(out List<QuestData>? existing))
                     return existing;
 
+                // Check bundled/cached loader before attempting remote download.
+                try
+                {
+                    List<QuestData> localLoaderData = (LoaderService ??= Ioc.Default.GetRequiredService<IQuestDataLoaderService>())
+                        .GetFromFileAsync("QuestData.json")
+                        .GetAwaiter()
+                        .GetResult();
+                    if (localLoaderData is { Count: > 0 })
+                        return localLoaderData;
+                }
+                catch { }
+
                 if (!acquired)
                 {
                     Logger("Another client is repairing the quests file; giving up and using stale/local data.", callerTag, messageBox: false);
@@ -4701,6 +4717,8 @@ public class CoreBots
             string tempFile = targetPath + $".tmp{Guid.NewGuid():N}";
             try
             {
+                string? dir = Path.GetDirectoryName(targetPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 File.WriteAllText(tempFile, content);
                 File.Move(tempFile, targetPath, overwrite: true); // atomic replace
                 return true;

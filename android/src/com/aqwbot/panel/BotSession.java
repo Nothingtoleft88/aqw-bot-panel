@@ -988,6 +988,10 @@ public final class BotSession {
             questsDone++;
             lastProgressAt = SystemClock.elapsedRealtime();
             String qid = args.length > 1 ? args[1] : (args.length > 0 ? args[0] : "");
+            if (!qid.isEmpty()) {
+                JSONObject qm = questMeta.get(qid);
+                if (qm != null) { try { qm.remove("status"); } catch (Exception ignored) {} }
+            }
             log("[quest] quest selesai (total=" + questsDone + ")");
             CompletableFuture<JSONObject> ti = turnInRequest.getAndSet(null);
             if (ti != null) {
@@ -1452,6 +1456,10 @@ public final class BotSession {
             }
             questsDone++;
             lastProgressAt = SystemClock.elapsedRealtime();
+            if (!qid.isEmpty()) {
+                JSONObject qm = questMeta.get(qid);
+                if (qm != null) { try { qm.remove("status"); } catch (Exception ignored) {} }
+            }
             long g = obj.optLong("iGold", 0), e = obj.optLong("iExp", 0), r = obj.optLong("iRep", 0);
             String fac = obj.optString("sFactionName", targetFaction);
             if (g > 0) sessionGold += g;
@@ -1462,6 +1470,16 @@ public final class BotSession {
             if (ti != null) {
                 try { ti.complete(new JSONObject().put("ok", true).put("questId", qid)); } catch (Exception ignored) {}
             }
+            return;
+        }
+        if ("acceptQuest".equals(cmd)) {
+            String qid = obj.optString("QuestID", "");
+            boolean ok = !obj.has("bSuccess") || (obj.optInt("bSuccess", 1) != 0 && obj.optBoolean("bSuccess", true));
+            if (ok && !qid.isEmpty()) {
+                JSONObject qm = questMeta.get(qid);
+                if (qm != null) { try { if (!"c".equalsIgnoreCase(qm.optString("status"))) qm.put("status", "a"); } catch (Exception ignored) {} }
+            }
+            log("[quest] accept #" + (qid.isEmpty() ? "?" : qid) + " -> " + (ok ? "OK" : obj.optString("sMsg", "gagal")));
             return;
         }
         if ("ct".equals(cmd)) {
@@ -2002,7 +2020,20 @@ public final class BotSession {
         try {
             int slot = q.optString("iSlot").matches("-?\\d+") ? q.optInt("iSlot", -1) : -1;
             int val = q.optString("iValue").matches("\\d+") ? q.optInt("iValue", 0) : 0;
-            questMeta.put(qid, new JSONObject().put("slot", slot).put("value", val).put("name", q.optString("sName", "")));
+            String qName = q.optString("sName", q.optString("name", ""));
+            JSONObject prev = questMeta.get(qid);
+            JSONObject meta = new JSONObject(q.toString());
+            if (qid.matches("\\d+")) meta.put("QuestID", Integer.parseInt(qid));
+            if (!meta.has("sName")) meta.put("sName", qName);
+            meta.put("iSlot", slot);
+            meta.put("iValue", val);
+            meta.put("slot", slot);
+            meta.put("value", val);
+            meta.put("name", qName);
+            if (!meta.has("status") && prev != null && prev.has("status")) {
+                meta.put("status", prev.opt("status"));
+            }
+            questMeta.put(qid, meta);
         } catch (Exception ignored) {}
     }
 
@@ -2854,17 +2885,34 @@ public final class BotSession {
                 case "load_quests": {
                     JSONArray ids = body.optJSONArray("ids");
                     if (ids != null && ids.length() > 0) {
-                        Object[] arr = new Object[ids.length()];
-                        for (int i = 0; i < ids.length(); i++) arr[i] = String.valueOf(ids.optInt(i));
-                        c.sendXt("getQuests", roomId, arr);
-                        sleepSafe(400);
+                        for (int offset = 0; offset < ids.length() && !stopping; offset += 30) {
+                            int len = Math.min(30, ids.length() - offset);
+                            Object[] arr = new Object[len];
+                            for (int i = 0; i < len; i++) arr[i] = String.valueOf(ids.optInt(offset + i));
+                            CompletableFuture<Void> qm = new CompletableFuture<>();
+                            questMetaRequest.set(qm);
+                            c.sendXt("getQuests", roomId, arr);
+                            try {
+                                SmartFoxClient.await(qm, 2, "getQuests");
+                            } catch (Exception ignored) {
+                            } finally {
+                                questMetaRequest.compareAndSet(qm, null);
+                            }
+                            sleepSafe(100);
+                        }
                     }
                     return out.put("ok", true);
                 }
-                case "accept_quest":
-                    c.sendXt("acceptQuest", roomId, String.valueOf(body.optInt("questId", 0)));
+                case "accept_quest": {
+                    String qid = String.valueOf(body.optInt("questId", 0));
+                    c.sendXt("acceptQuest", roomId, qid);
+                    JSONObject qm = questMeta.get(qid);
+                    if (qm != null && !"c".equalsIgnoreCase(qm.optString("status"))) {
+                        try { qm.put("status", "a"); } catch (Exception ignored) {}
+                    }
                     sleepSafe(350);
                     return out.put("ok", true);
+                }
                 case "complete_quest": {
                     String qid = String.valueOf(body.optInt("questId", 0));
                     String rew = String.valueOf(body.optInt("rewardItemId", -1));
@@ -2942,7 +2990,7 @@ public final class BotSession {
             hostUrl,
             akiwekBridgeToken,
             akiwekOptionsJson,
-            "",
+            db.getAkiwekQuestDataFile().getAbsolutePath(),
             db.getAkiwekCacheDir().getAbsolutePath());
         if (err != null && !err.isEmpty()) {
             throw new ScriptControlError("Gagal menjalankan Akiwek C#: " + err);
