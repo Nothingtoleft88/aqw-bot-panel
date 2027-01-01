@@ -161,6 +161,7 @@ public final class BotSession {
     private volatile String holdingReason = "";
     private volatile long lastHoldLogAt = 0;
     private volatile long lastNotifAt = 0;
+    private volatile long lastLiveSummaryEmitAt = 0;
     private final Set<String> roomPlayers = Collections.synchronizedSet(new HashSet<>());
     private volatile long lastSafeEvadeAt = 0;
     private final Random rng = new Random();
@@ -1047,6 +1048,7 @@ public final class BotSession {
     private void applyGoldExpReward(long g, long e, long cp, long r, String factionName) {
         if (g > 0) {
             sessionGold += g;
+            if (goldKnown) gold += g;
         }
         if (e > 0) {
             sessionExp += e;
@@ -1081,12 +1083,17 @@ public final class BotSession {
                 if (newRank > prevRank) log("[class] " + clsName + " naik ke Rank " + newRank + "!");
             }
         }
-        if (r > 0 && factionName != null && !factionName.isEmpty()) recordRepGain(factionName, r);
-        if ((e > 0 && playerExp != null) || classChanged) {
+        boolean repChanged = false;
+        if (r > 0 && factionName != null && !factionName.isEmpty()) {
+            recordRepGain(factionName, r);
+            repChanged = true;
+        }
+        if ((g > 0 && goldKnown) || (e > 0 && playerExp != null) || classChanged || repChanged) {
             if (sessionReady) persistCharacter();
         }
         if (g > 0 || e > 0 || cp > 0 || r > 0) {
             lastProgressAt = SystemClock.elapsedRealtime();
+            emitLiveSummaryThrottled(true);
             StringBuilder sb = new StringBuilder("[reward]");
             if (g > 0) sb.append(" +").append(g).append(" gold");
             if (e > 0) sb.append(" +").append(e).append(" exp");
@@ -1094,6 +1101,14 @@ public final class BotSession {
             if (r > 0 && factionName != null && !factionName.isEmpty()) sb.append(" +").append(r).append(" rep (").append(factionName).append(")");
             log(sb.toString());
         }
+    }
+
+    private void emitLiveSummaryThrottled(boolean force) {
+        if (stopping) return;
+        long now = SystemClock.elapsedRealtime();
+        if (!force && now - lastLiveSummaryEmitAt < 250L) return;
+        lastLiveSummaryEmitAt = now;
+        updateSummary(summary.optInt("step", 1), summary.optString("stage", "running"), "running");
     }
 
     private void handleJson(JSONObject json) {
@@ -1170,6 +1185,7 @@ public final class BotSession {
         if ("levelUp".equals(cmd) || "balance".equals(cmd)) {
             applyLevelExp(obj);
             if (sessionReady) persistCharacter();
+            emitLiveSummaryThrottled(true);
             return;
         }
         if ("equipItem".equals(cmd) || "updateClass".equals(cmd)) {
@@ -1200,6 +1216,7 @@ public final class BotSession {
                     }
                 }
                 if (sessionReady) persistCharacter();
+                emitLiveSummaryThrottled(true);
             }
             return;
         }
@@ -1494,10 +1511,9 @@ public final class BotSession {
             }
             long g = obj.optLong("iGold", 0), e = obj.optLong("iExp", 0), r = obj.optLong("iRep", 0);
             String fac = obj.optString("sFactionName", targetFaction);
-            if (g > 0) sessionGold += g;
-            if (e > 0) sessionExp += e;
-            if (r > 0 && !fac.isEmpty()) recordRepGain(fac, r);
-            log("[quest] turn-in sukses! #" + (qid.isEmpty() ? "?" : qid) + " (+" + r + " rep, +" + g + " gold)");
+            applyGoldExpReward(g, e, 0, r, fac);
+            if (g == 0 && e == 0 && r == 0) emitLiveSummaryThrottled(true);
+            log("[quest] turn-in sukses! #" + (qid.isEmpty() ? "?" : qid) + " (+" + r + " rep, +" + g + " gold, +" + e + " exp)");
             CompletableFuture<JSONObject> ti = turnInRequest.getAndSet(null);
             if (ti != null) {
                 try { ti.complete(new JSONObject().put("ok", true).put("questId", qid)); } catch (Exception ignored) {}
@@ -1517,6 +1533,8 @@ public final class BotSession {
         if ("ct".equals(cmd)) {
             JSONObject ms = obj.optJSONObject("m");
             if (ms != null) {
+                boolean anyKilled = false;
+                boolean anyDamaged = false;
                 synchronized (roomMonsters) {
                     Iterator<String> keys = ms.keys();
                     while (keys.hasNext()) {
@@ -1526,20 +1544,25 @@ public final class BotSession {
                         for (Mob m : roomMonsters) {
                             if (!m.monMapId.equals(mid)) continue;
                             int prev = m.state;
+                            int prevHp = m.hp;
                             if (st.has("intHP")) m.hp = Math.max(0, st.optInt("intHP", m.hp));
                             if (st.has("intHPMax")) m.hpMax = Math.max(1, st.optInt("intHPMax", m.hpMax));
                             if (st.has("intState")) m.state = st.optInt("intState", m.state);
                             if (activeTarget != null && mid.equals(activeTarget.optString("id"))) {
                                 try { activeTarget.put("hp", m.hp).put("hp_max", m.hpMax); } catch (Exception ignored) {}
+                                if (m.hp < prevHp) anyDamaged = true;
                             }
                             if (prev != 0 && (m.state == 0 || m.hp <= 0)) {
                                 m.state = 0; m.hp = 0; kills++;
+                                anyKilled = true;
                                 lastProgressAt = SystemClock.elapsedRealtime();
                                 log("[kill] " + m.name + " mati! (total kill=" + kills + ")");
                             }
                         }
                     }
                 }
+                if (anyKilled) emitLiveSummaryThrottled(true);
+                else if (anyDamaged) emitLiveSummaryThrottled(false);
             }
             JSONObject ps = obj.optJSONObject("p");
             if (ps != null) {
@@ -2538,6 +2561,8 @@ public final class BotSession {
                 .put("active_class", activeClsJson != null ? activeClsJson : JSONObject.NULL)
                 .put("pending_purchase", pendingPurchase != null ? pendingPurchase : JSONObject.NULL)
                 .put("gold", sessionGold).put("exp", sessionExp).put("kills", kills).put("deaths", deaths)
+                .put("current_gold", goldKnown ? gold : JSONObject.NULL)
+                .put("current_acs", acsKnown ? acs : JSONObject.NULL)
                 .put("quests_completed", questsDone)
                 .put("duration_seconds", Math.max(0, (System.currentTimeMillis() - startedAt) / 1000))
                 .put("reconnects", reconnects).put("script_restarts", restarts).put("stuck_restarts", stuckRestarts)

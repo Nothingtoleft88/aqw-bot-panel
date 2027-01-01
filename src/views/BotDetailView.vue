@@ -865,9 +865,21 @@ function openSse(scope) {
   on('summary', (data) => {
     if (!bot.value?.latest_run || Number(data.run_id) !== lastRunId.value) return
     monitorRevision++
+    const s = data.summary || {}
+    if (s.current_gold != null && Number.isFinite(Number(s.current_gold))) {
+      gold.value = Number(s.current_gold)
+      nearGoldCap.value = gold.value >= Math.floor(Number(goldCap.value || 100000000) * 0.9)
+    }
+    if (s.current_acs != null && Number.isFinite(Number(s.current_acs))) {
+      acs.value = Number(s.current_acs)
+    }
     bot.value = {
       ...bot.value,
-      latest_run: { ...bot.value.latest_run, summary: data.summary },
+      ...(s.player_level != null ? { player_level: s.player_level } : {}),
+      ...(s.player_exp != null ? { player_exp: s.player_exp } : {}),
+      ...(s.player_exp_to_level != null ? { player_exp_to_level: s.player_exp_to_level } : {}),
+      ...(s.active_class ? { active_class: s.active_class } : {}),
+      latest_run: { ...bot.value.latest_run, summary: s },
     }
   })
   on('status', (data) => {

@@ -206,6 +206,7 @@ export class BotSession {
     this.logBuffer = []
     this.eventQueue = []
     this.flushInFlight = null
+    this.liveFlushTimer = null
     this.pendingBatch = null
     this.flushSequence = 0
     this.terminalBatch = null
@@ -660,6 +661,15 @@ export class BotSession {
     }
   }
 
+  _scheduleLiveFlush() {
+    if (this.stopping || this.ingestSuperseded || this.liveFlushTimer) return
+    this.liveFlushTimer = setTimeout(() => {
+      this.liveFlushTimer = null
+      if (!this.stopping) void this.flush()
+    }, 200)
+    this.liveFlushTimer.unref?.()
+  }
+
   flush() {
     if (this.ingestSuperseded) return Promise.resolve(false)
     if (this.flushInFlight) return this.flushInFlight
@@ -672,6 +682,8 @@ export class BotSession {
   async _sendBatch() {
     if (!this.pendingBatch) {
       this.summary.duration_seconds = Math.max(0, Math.floor((Date.now() - this.startedAt) / 1000))
+      if (this.gold !== null) this.summary.current_gold = this.gold
+      if (this.acs !== null) this.summary.current_acs = this.acs
       this._refreshRequirements()
       const logs = this.logBuffer.splice(0, 250)
       const events = this.eventQueue.splice(0, 20)
@@ -1575,6 +1587,10 @@ export class BotSession {
 
     if (g > 0) {
       this.summary.gold += g
+      if (this.gold !== null) {
+        this.gold += g
+        this.dirtyInventory = true
+      }
     }
     if (e > 0) {
       this.summary.exp += e
@@ -1606,9 +1622,11 @@ export class BotSession {
     }
     if (r > 0 && factionName) {
       this._recordRepGain(factionName, r)
+      this.dirtyInventory = true
     }
     if (g > 0 || e > 0 || cp > 0 || r > 0) {
       this._touchProgress()
+      this._scheduleLiveFlush()
       const parts = []
       if (g > 0) parts.push(`+${g} gold`)
       if (e > 0) parts.push(`+${e} exp`)
@@ -1735,6 +1753,7 @@ export class BotSession {
 
     if (cmd === 'levelUp' || cmd === 'balance') {
       this._applyLevelExp(obj)
+      this._scheduleLiveFlush()
       return
     }
 
@@ -1966,13 +1985,12 @@ export class BotSession {
       if (qMeta) qMeta.status = null
       this._touchProgress()
       const repGain = Number(obj.iRep || 0)
+      const goldGain = Number(obj.iGold || 0)
+      const expGain = Number(obj.iExp || 0)
       const facName = String(obj.sFactionName || this.targetFaction || '')
-      this.log(`[quest] turn-in sukses! #${qid || '?'} (+${repGain} rep, +${obj.iGold || 0} gold)`)
-      if (Number(obj.iGold) > 0) this.summary.gold += Number(obj.iGold)
-      if (Number(obj.iExp) > 0) this.summary.exp += Number(obj.iExp)
-      if (repGain > 0 && facName) {
-        this._recordRepGain(facName, repGain)
-      }
+      this.log(`[quest] turn-in sukses! #${qid || '?'} (+${repGain} rep, +${goldGain} gold, +${expGain} exp)`)
+      this._applyGoldExpReward({ goldGain, expGain, cpGain: 0, repGain, factionName: facName })
+      if (goldGain === 0 && expGain === 0 && repGain === 0) this._scheduleLiveFlush()
       this._notifyWaiters(this.turnInWaiters, { ok: true, questId: qid })
       return
     }
@@ -2013,6 +2031,7 @@ export class BotSession {
                 this.summary.kills += 1
                 this._touchProgress()
               }
+              this._scheduleLiveFlush()
               this.log(`[kill] ${target.name} mati! (total kill=${this.summary.kills})`)
             }
           }

@@ -22,6 +22,14 @@ const servers = ref([])
 const serversLive = ref(false)
 const loadingServers = ref(false)
 let pollTimer = null
+function scheduleNextPoll() {
+  if (pollTimer) clearTimeout(pollTimer)
+  const anyRunning = bots.value.some((b) => b.status === 'running')
+  pollTimer = setTimeout(async () => {
+    await loadBots()
+    scheduleNextPoll()
+  }, anyRunning ? 3000 : 10000)
+}
 
 function formatServerOption(srv) {
   let label = srv.name
@@ -70,13 +78,12 @@ async function loadBots() {
 }
 
 onMounted(() => {
-  loadBots()
+  loadBots().finally(scheduleNextPoll)
   loadServers(false)
-  pollTimer = setInterval(loadBots, 10000)
 })
 
 onBeforeUnmount(() => {
-  if (pollTimer) clearInterval(pollTimer)
+  if (pollTimer) clearTimeout(pollTimer)
 })
 
 async function createBot() {
