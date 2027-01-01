@@ -87,6 +87,15 @@ function isActive(prefix) {
           <span class="font-display text-base font-bold uppercase tracking-wider text-[#f9db85]">
             AQW Bot
           </span>
+          <span
+            v-if="appUpdate?.current_version_name"
+            class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold tabular"
+            :class="appUpdate.available ? 'border-amber-500/80 bg-amber-950/70 text-amber-300' : 'border-[#5d4c32]/80 bg-[#130f0c] text-[#b8aa97]'"
+            :title="appUpdate.available ? `Update v${appUpdate.version_name} tersedia` : `Versi terpasang v${appUpdate.current_version_name}`"
+          >
+            <span v-if="appUpdate.available" class="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />
+            v{{ appUpdate.current_version_name }}
+          </span>
         </router-link>
 
         <router-link
@@ -143,11 +152,19 @@ function isActive(prefix) {
             </div>
             <router-link
               to="/settings/profile"
-              class="flex w-full items-center gap-2 rounded px-3 py-2 text-sm text-[#f1eadb] hover:bg-[#3c3120] hover:text-[#f9db85]"
+              class="flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-sm text-[#f1eadb] hover:bg-[#3c3120] hover:text-[#f9db85]"
               @click="menuOpen = false"
             >
-              <User class="h-4 w-4" />
-              <span>Profil &amp; Akun</span>
+              <span class="inline-flex items-center gap-2">
+                <User class="h-4 w-4" />
+                <span>Pengaturan &amp; Akun</span>
+              </span>
+              <span v-if="appUpdate?.available" class="rounded bg-[#e6b333] px-1.5 py-0.5 text-[9px] font-bold text-[#1c120c]">
+                Update
+              </span>
+              <span v-else-if="appUpdate?.current_version_name" class="text-[10px] text-[#b8aa97] tabular">
+                v{{ appUpdate.current_version_name }}
+              </span>
             </router-link>
             <button
               type="button"
@@ -245,7 +262,11 @@ function isActive(prefix) {
     </main>
 
     <footer class="mt-auto border-t-2 border-[#82622b] bg-black/90 px-4 py-4 text-center text-xs text-[#b8aa97]">
-      AQW Bot Panel — versi self-hosted pribadi. Tidak berafiliasi dengan Artix Entertainment.
+      AQW Bot Panel
+      <span v-if="appUpdate?.current_version_name" class="text-[#f9db85] font-semibold tabular">v{{ appUpdate.current_version_name }}</span>
+      <span v-if="appUpdate?.current_version_name && appUpdate.last_status === 'up_to_date'" class="text-emerald-400"> (terbaru)</span>
+      <span v-else-if="appUpdate?.available" class="text-amber-300"> (update v{{ appUpdate.version_name }} tersedia)</span>
+      — versi self-hosted pribadi. Tidak berafiliasi dengan Artix Entertainment.
     </footer>
 
     <!-- Mobile bottom nav -->

@@ -58,10 +58,16 @@ final class ApkUpdater {
     private static final long MANIFEST_LIMIT = 64L * 1024L;
     private static final long DOWNLOAD_DEADLINE_MS = 10L * 60L * 1000L;
 
-    // Shared snapshot polled by LocalHttpServer for the in-app WebView update banner
+    // Shared snapshot polled by LocalHttpServer for the in-app WebView update banner & settings
+    private static volatile long sCurrentVersionCode = 0;
+    private static volatile String sCurrentVersionName = "";
+    private static volatile boolean sChecking = false;
     private static volatile boolean sAvailable = false;
     private static volatile long sVersionCode = 0;
     private static volatile String sVersionName = "";
+    private static volatile String sLastStatus = "";
+    private static volatile String sStatusMessage = "";
+    private static volatile long sLastCheckedAt = 0;
     private static volatile boolean sDownloading = false;
     private static volatile int sProgressPct = 0;
     private static volatile long sDownloadedBytes = 0;
@@ -84,9 +90,15 @@ final class ApkUpdater {
     static JSONObject getStatusSnapshot() {
         JSONObject out = new JSONObject();
         try {
+            out.put("current_version_code", sCurrentVersionCode);
+            out.put("current_version_name", sCurrentVersionName);
+            out.put("checking", sChecking);
             out.put("available", sAvailable);
             out.put("version_code", sVersionCode);
             out.put("version_name", sVersionName);
+            out.put("last_status", sLastStatus);
+            out.put("status_message", sStatusMessage);
+            out.put("last_checked_at", sLastCheckedAt);
             out.put("downloading", sDownloading);
             out.put("progress", sProgressPct);
             out.put("downloaded_bytes", sDownloadedBytes);
@@ -122,6 +134,11 @@ final class ApkUpdater {
 
     ApkUpdater(Activity activity) {
         this.activity = activity;
+        try {
+            PackageInfo info = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
+            sCurrentVersionCode = version(info);
+            sCurrentVersionName = info.versionName == null ? "" : info.versionName;
+        } catch (Exception ignored) {}
         activity.getSharedPreferences("android_updates", Context.MODE_PRIVATE).edit().remove("token").apply();
         createUpdateChannel();
         IntentFilter filter = new IntentFilter(INSTALL_STATUS);
@@ -188,14 +205,19 @@ final class ApkUpdater {
     private void check(boolean manual, boolean autoStartDownload) {
         if (closed || installing || checking || downloading || dialogOpen) return;
         checking = true;
+        sChecking = true;
+        sStatusMessage = "Memeriksa update…";
         if (manual) toast("Memeriksa update…");
         executor.execute(() -> {
             PendingUpdate found = null;
             String message = "";
+            String resultCode = "";
             try {
                 JSONObject manifest = json(URI.create(RELEASES + "latest/download/" + MANIFEST), MANIFEST_LIMIT);
                 long newVersion = manifest.getLong("versionCode");
                 PackageInfo current = activity.getPackageManager().getPackageInfo(activity.getPackageName(), signatureFlag());
+                sCurrentVersionCode = version(current);
+                sCurrentVersionName = current.versionName == null ? "" : current.versionName;
                 if (newVersion > version(current)) {
                     String versionName = manifest.getString("versionName");
                     String sha256 = manifest.getString("sha256");
@@ -210,19 +232,29 @@ final class ApkUpdater {
                         sha256,
                         URI.create(RELEASES + "download/android-v" + versionName + "/" + APK)
                     );
+                    resultCode = "available";
+                    message = "Update v" + versionName + " tersedia.";
                 } else {
-                    message = "APK sudah versi terbaru.";
+                    resultCode = "up_to_date";
+                    message = "APK sudah versi terbaru (v" + sCurrentVersionName + ").";
                 }
             } catch (Exception e) {
+                resultCode = "error";
                 message = e instanceof ReleaseHttpError && ((ReleaseHttpError) e).status == 404
                     ? "Rilis APK belum tersedia."
-                    : "Update belum dapat diperiksa. Coba kembali dari Profil.";
+                    : "Update belum dapat diperiksa. Periksa koneksi internet lalu coba lagi.";
             }
 
             PendingUpdate resolved = found;
             String status = message;
+            String finalResult = resultCode;
+            long checkedAt = System.currentTimeMillis();
             activity.runOnUiThread(() -> {
                 checking = false;
+                sChecking = false;
+                sLastCheckedAt = checkedAt;
+                sLastStatus = finalResult;
+                sStatusMessage = status;
                 if (closed) return;
                 if (resolved != null) {
                     pendingUpdate = resolved;

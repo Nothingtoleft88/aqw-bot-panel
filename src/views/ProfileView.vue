@@ -1,6 +1,6 @@
 <script setup>
-import { ref, onMounted } from 'vue'
-import { Save, Plus, Trash2, KeyRound, ShieldCheck } from 'lucide-vue-next'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { Save, Plus, Trash2, KeyRound, ShieldCheck, RefreshCw, Download, CheckCircle2, AlertTriangle, BatteryCharging } from 'lucide-vue-next'
 import AppShell from '@/components/AppShell.vue'
 import { apiFetch } from '@/lib/api'
 import { currentUser } from '@/router'
@@ -9,6 +9,52 @@ const name = ref('')
 const email = ref('')
 const androidUpdater = ref(false)
 const appUpdate = ref(null)
+const checkingManual = ref(false)
+let updatePollTimer = null
+
+const lastCheckedText = computed(() => {
+  const ts = Number(appUpdate.value?.last_checked_at || 0)
+  if (!ts) return 'Belum diperiksa'
+  try {
+    return new Date(ts).toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+  } catch {
+    return 'Baru saja'
+  }
+})
+
+async function fetchAppConfig() {
+  try {
+    const config = await apiFetch('/api/auth/config')
+    androidUpdater.value = config.android_updater === true
+    appUpdate.value = config.app_update || null
+    if (!appUpdate.value?.checking && checkingManual.value && appUpdate.value?.last_checked_at) {
+      checkingManual.value = false
+    }
+  } catch {
+    // ignore transient poll errors
+  }
+}
+
+function scheduleUpdatePoll() {
+  if (updatePollTimer) clearTimeout(updatePollTimer)
+  const fast = checkingManual.value || appUpdate.value?.checking || appUpdate.value?.downloading
+  updatePollTimer = setTimeout(async () => {
+    await fetchAppConfig()
+    scheduleUpdatePoll()
+  }, fast ? 1200 : 8000)
+}
+
+function onManualCheckClick() {
+  checkingManual.value = true
+  scheduleUpdatePoll()
+}
+
 const profileMsg = ref('')
 const profileErr = ref('')
 const savingProfile = ref(false)
@@ -26,13 +72,15 @@ const newCharNote = ref('')
 const charErr = ref('')
 
 onMounted(async () => {
-  apiFetch('/api/auth/config').then((config) => {
-    androidUpdater.value = config.android_updater === true
-    appUpdate.value = config.app_update || null
-  }).catch(() => {})
+  await fetchAppConfig()
+  scheduleUpdatePoll()
   name.value = currentUser.value?.name || ''
   email.value = currentUser.value?.email || ''
   await loadCharacters()
+})
+
+onBeforeUnmount(() => {
+  if (updatePollTimer) clearTimeout(updatePollTimer)
 })
 
 async function loadCharacters() {
@@ -116,8 +164,86 @@ async function deleteCharacter(ch) {
 </script>
 
 <template>
-  <AppShell title="Profil" subtitle="Pengaturan akun panel & vault karakter terenkripsi" narrow>
+  <AppShell title="Pengaturan" subtitle="Versi aplikasi, cek update, akun panel & vault karakter" narrow>
     <div class="space-y-5">
+      <!-- Versi Aplikasi & Cek Update Manual -->
+      <section v-if="androidUpdater" class="panel p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="plaque">Versi &amp; Update APK</h2>
+          <span class="rounded border border-[#82622b] bg-[#130f0c] px-2.5 py-1 text-xs font-bold text-[#f9db85] tabular">
+            v{{ appUpdate?.current_version_name || '—' }}
+            <span v-if="appUpdate?.current_version_code" class="font-normal text-[#b8aa97]">
+              (build {{ appUpdate.current_version_code }})
+            </span>
+          </span>
+        </div>
+
+        <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3.5 text-xs space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="inline-flex items-center gap-1.5 font-semibold"
+              :class="
+                appUpdate?.checking || checkingManual
+                  ? 'text-[#f9db85]'
+                  : appUpdate?.available
+                    ? 'text-amber-300'
+                    : appUpdate?.last_status === 'up_to_date'
+                      ? 'text-emerald-400'
+                      : appUpdate?.last_status === 'error'
+                        ? 'text-red-300'
+                        : 'text-[#b8aa97]'
+              "
+            >
+              <RefreshCw v-if="appUpdate?.checking || checkingManual" class="h-3.5 w-3.5 animate-spin" />
+              <Download v-else-if="appUpdate?.available" class="h-3.5 w-3.5" />
+              <CheckCircle2 v-else-if="appUpdate?.last_status === 'up_to_date'" class="h-3.5 w-3.5" />
+              <AlertTriangle v-else-if="appUpdate?.last_status === 'error'" class="h-3.5 w-3.5" />
+              <span v-if="appUpdate?.checking || checkingManual">Sedang memeriksa update…</span>
+              <span v-else-if="appUpdate?.downloading">Mengunduh APK v{{ appUpdate.version_name }} ({{ appUpdate.progress || 0 }}%)</span>
+              <span v-else-if="appUpdate?.available">Update v{{ appUpdate.version_name }} tersedia</span>
+              <span v-else-if="appUpdate?.last_status === 'up_to_date'">Sudah versi terbaru</span>
+              <span v-else-if="appUpdate?.last_status === 'error'">{{ appUpdate.status_message || 'Gagal memeriksa update' }}</span>
+              <span v-else>Belum diperiksa</span>
+            </span>
+            <span class="text-[11px] text-[#b8aa97] tabular">Terakhir cek: {{ lastCheckedText }}</span>
+          </div>
+
+          <p v-if="appUpdate?.status_message && !appUpdate?.checking && !checkingManual && appUpdate?.last_status !== 'error'" class="text-[11px] text-[#b8aa97]">
+            {{ appUpdate.status_message }}
+          </p>
+
+          <div v-if="appUpdate?.downloading" class="h-1.5 w-full overflow-hidden rounded-full bg-[#3a2d20]">
+            <div
+              class="h-full rounded-full bg-[#e6b333] transition-all duration-300"
+              :class="(appUpdate.progress || 0) <= 0 ? 'w-1/3 animate-pulse' : ''"
+              :style="(appUpdate.progress || 0) > 0 ? { width: `${Math.min(100, appUpdate.progress)}%` } : {}"
+            />
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5 text-xs">
+          <a
+            href="aqw-panel://updates"
+            class="btn-outline px-4 py-2 font-semibold"
+            @click="onManualCheckClick"
+          >
+            <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': appUpdate?.checking || checkingManual }" />
+            <span>{{ appUpdate?.checking || checkingManual ? 'Memeriksa...' : 'Cek Update Manual' }}</span>
+          </a>
+          <a
+            v-if="appUpdate?.available || appUpdate?.downloading"
+            href="aqw-panel://update-now"
+            class="btn-battle px-4 py-2 text-xs"
+          >
+            <Download class="h-3.5 w-3.5" />
+            <span>{{ appUpdate.downloading ? 'Lihat Progress' : `Update ke v${appUpdate.version_name}` }}</span>
+          </a>
+          <a href="aqw-panel://battery" class="btn-outline px-3.5 py-2 text-[#f9db85]">
+            <BatteryCharging class="h-3.5 w-3.5" />
+            <span>Bot saat layar mati</span>
+          </a>
+        </div>
+      </section>
+
       <section class="panel p-6 space-y-4">
         <h2 class="plaque">Profil</h2>
         <p class="text-xs text-[#b8aa97]">
@@ -132,13 +258,6 @@ async function deleteCharacter(ch) {
           <div>
             <label class="mb-1 block text-sm font-medium">Email</label>
             <input v-model="email" type="email" class="field-input" required />
-          </div>
-          <div v-if="androidUpdater" class="flex flex-wrap items-center gap-4 text-xs text-[#f9db85]">
-            <a v-if="appUpdate?.available" href="aqw-panel://update-now" class="rounded bg-[#e6b333] px-2.5 py-1 font-bold text-[#1c120c]">
-              Update ke v{{ appUpdate.version_name }}
-            </a>
-            <a href="aqw-panel://updates">Periksa update APK</a>
-            <a href="aqw-panel://battery">Bot saat layar mati</a>
           </div>
           <p v-if="profileErr" class="text-xs text-red-300">{{ profileErr }}</p>
           <p v-if="profileMsg" class="text-xs text-emerald-300">{{ profileMsg }}</p>
