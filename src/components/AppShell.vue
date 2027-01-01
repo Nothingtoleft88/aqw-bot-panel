@@ -251,7 +251,7 @@ function isActive(prefix) {
     <!-- Mobile bottom nav -->
     <nav
       aria-label="Menu utama"
-      class="fixed bottom-0 inset-x-0 z-20 flex sm:hidden h-16 items-center justify-around bg-black/95 border-t-2 border-[#e6b333] backdrop-blur"
+      class="fixed bottom-0 inset-x-0 z-20 flex sm:hidden h-16 items-center justify-around bg-black/95 border-t-2 border-[#e6b333] backdrop-blur-md shadow-[0_-6px_20px_rgba(0,0,0,0.6)]"
     >
       <router-link
         to="/dashboard"

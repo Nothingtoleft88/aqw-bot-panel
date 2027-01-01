@@ -148,6 +148,11 @@ const showSniffer = ref(false)
 const snifferFilter = ref('ALL')
 const snifferBusy = ref(false)
 
+// Clean layout sub-tabs (v-show keeps all refs, inputs & validators mounted)
+const configTab = ref('main') // 'main' | 'combat' | 'advanced'
+const monitorTab = ref('summary') // 'summary' | 'log' | 'inventory' | 'tools'
+let initializedMonitorTab = false
+
 // File upload state
 const fileInput = ref(null)
 const dragOver = ref(false)
@@ -1620,6 +1625,28 @@ function onModalKeydown(e) {
   }
 }
 
+watch(monitorTab, (tab) => {
+  if (tab === 'log') {
+    nextTick(() => {
+      if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
+    })
+  }
+})
+
+watch(() => summary.value?.pending_purchase?.purchase_id, (id) => {
+  if (id) monitorTab.value = 'summary'
+})
+
+watch(() => bot.value?.id, () => {
+  initializedMonitorTab = false
+})
+
+watch(() => bot.value, (b) => {
+  if (!b || initializedMonitorTab) return
+  initializedMonitorTab = true
+  monitorTab.value = b.latest_run ? 'summary' : 'inventory'
+})
+
 onMounted(() => window.addEventListener('keydown', onModalKeydown))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onModalKeydown)
@@ -1656,16 +1683,37 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-else-if="bot">
-        <!-- Status Card -->
-        <section class="panel p-5 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 class="font-display text-xl font-bold text-[#e6b333]">
-                {{ bot.label }} — {{ statusLabel }}
-              </h2>
-              <p class="mt-0.5 text-xs text-[#b8aa97]">
+        <!-- Status Card (Compact Hero Header + 4-Stat Live Grid) -->
+        <section class="panel p-4 sm:p-5 space-y-3.5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0 space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="font-display text-xl font-bold text-[#e6b333] leading-tight truncate">
+                  {{ bot.label }}
+                </h2>
+                <span
+                  class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
+                  :class="
+                    isRunning
+                      ? 'border-emerald-500/60 bg-emerald-950/70 text-emerald-300'
+                      : 'border-[#5d4c32] bg-[#130f0c] text-[#b8aa97]'
+                  "
+                >
+                  <span
+                    class="live-dot"
+                    :class="isRunning ? 'bg-emerald-400' : 'bg-[#b8aa97] opacity-60'"
+                  />
+                  {{ statusLabel }}
+                </span>
+              </div>
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#b8aa97]">
+                <strong class="text-[#f1eadb] truncate max-w-[160px]">{{ bot.aqw_user }}</strong>
+                <span aria-hidden="true">·</span>
+                <span class="text-[#f9db85] truncate max-w-[240px]">{{ bot.script_name }}</span>
+              </div>
+              <p class="text-[11px] text-[#b8aa97] tabular">
                 <template v-if="isRunning">
-                  Aktif selama {{ formatDuration(bot.uptime_seconds) }} • Tanpa batas waktu
+                  Aktif {{ formatDuration(bot.uptime_seconds) }} • {{ bot.latest_run?.state || bot.status }}
                 </template>
                 <template v-else-if="bot.latest_run?.stop_reason">
                   Terakhir berhenti: {{ bot.latest_run.stop_reason }}
@@ -1679,7 +1727,7 @@ onBeforeUnmount(() => {
             <div v-if="isRunning" class="flex items-center gap-2">
               <button
                 type="button"
-                class="btn-outline px-4 py-2 text-sm font-semibold"
+                class="btn-outline px-3.5 py-2 text-xs sm:text-sm font-semibold"
                 :disabled="pauseBusy"
                 @click="togglePause"
               >
@@ -1689,7 +1737,7 @@ onBeforeUnmount(() => {
               </button>
               <button
                 type="button"
-                class="btn-danger px-4 py-2 text-sm font-semibold"
+                class="btn-danger px-3.5 py-2 text-xs sm:text-sm font-semibold"
                 :disabled="busy"
                 @click="stop"
               >
@@ -1707,22 +1755,50 @@ onBeforeUnmount(() => {
             :target="summary.target || null"
           />
 
-          <dl class="grid gap-3 sm:grid-cols-3 text-sm">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
             <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 px-3 py-2.5">
-              <dt class="text-xs text-[#b8aa97]">Akun</dt>
-              <dd class="mt-0.5 font-semibold text-[#f1eadb] truncate">{{ bot.aqw_user }}</dd>
+              <div class="flex items-center justify-between gap-1 text-[11px] text-[#b8aa97]">
+                <span>Gold</span>
+                <span v-if="nearGoldCap" class="text-[10px] font-bold text-red-400">CAP</span>
+              </div>
+              <div class="mt-0.5 text-base font-semibold text-[#f9db85] tabular truncate">
+                {{ formatNumber(gold) }}
+              </div>
+              <div v-if="summary.gold > 0" class="mt-0.5 text-[10px] font-medium text-emerald-400 tabular truncate">
+                +{{ formatNumber(summary.gold) }} sesi
+              </div>
             </div>
+
             <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 px-3 py-2.5">
-              <dt class="text-xs text-[#b8aa97]">Script</dt>
-              <dd class="mt-0.5 font-semibold text-[#f1eadb] truncate">{{ bot.script_name }}</dd>
+              <div class="text-[11px] text-[#b8aa97]">ACs</div>
+              <div class="mt-0.5 text-base font-semibold text-cyan-300 tabular truncate">
+                {{ formatNumber(acs) }}
+              </div>
+              <div class="mt-0.5 text-[10px] text-[#b8aa97] tabular truncate">
+                Bag {{ items.length }}/{{ bagSlots }}
+              </div>
             </div>
+
             <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 px-3 py-2.5">
-              <dt class="text-xs text-[#b8aa97]">Status</dt>
-              <dd class="mt-0.5 font-semibold" :class="isRunning ? 'text-emerald-400' : 'text-[#b8aa97]'">
-                {{ bot.latest_run?.state || bot.status }}
-              </dd>
+              <div class="text-[11px] text-[#b8aa97]">Kill / Quest</div>
+              <div class="mt-0.5 text-base font-semibold text-[#f1eadb] tabular truncate">
+                {{ formatNumber(summary.kills || 0) }} / {{ formatNumber(summary.quests_completed || 0) }}
+              </div>
+              <div class="mt-0.5 text-[10px] text-[#b8aa97] tabular truncate">
+                Mati {{ formatNumber(summary.deaths || 0) }}
+              </div>
             </div>
-          </dl>
+
+            <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 px-3 py-2.5">
+              <div class="text-[11px] text-[#b8aa97]">Durasi / Rate</div>
+              <div class="mt-0.5 text-base font-semibold text-[#f1eadb] tabular truncate">
+                {{ formatDuration(isRunning ? bot.uptime_seconds : (summary.duration_seconds || 0)) }}
+              </div>
+              <div class="mt-0.5 text-[10px] text-[#f9db85] tabular truncate">
+                {{ rates.gold_per_hour > 0 ? `${formatNumber(rates.gold_per_hour)} g/jam` : (summary.active_server || bot.server) }}
+              </div>
+            </div>
+          </div>
 
           <!-- Always-visible Player EXP & Class Rank Progress Bars -->
           <div class="grid gap-3 sm:grid-cols-2">
@@ -1733,7 +1809,7 @@ onBeforeUnmount(() => {
                   Lv. {{ playerProgress.level ?? '—' }}
                 </span>
               </div>
-              <div class="flex items-baseline justify-between gap-2 text-xs">
+              <div class="flex items-baseline justify-between gap-2 text-xs tabular">
                 <span class="font-semibold text-[#f1eadb]">
                   <template v-if="playerProgress.hasBar">
                     {{ formatNumber(playerProgress.exp) }} / {{ formatNumber(playerProgress.expToLevel) }} EXP
@@ -1781,7 +1857,7 @@ onBeforeUnmount(() => {
                   Rank —
                 </span>
               </div>
-              <div class="flex items-baseline justify-between gap-2 text-xs">
+              <div class="flex items-baseline justify-between gap-2 text-xs tabular">
                 <span class="font-semibold text-[#f1eadb]">
                   <template v-if="classProgress">
                     {{ formatNumber(classProgress.current_cp) }} / {{ formatNumber(classProgress.required_cp) }} CP
@@ -1827,11 +1903,52 @@ onBeforeUnmount(() => {
         </p>
 
         <!-- Full Start / Config Form (when stopped) -->
-        <form v-if="!isRunning" class="panel p-5 space-y-5" @submit.prevent="start">
-          <div class="text-center sm:text-left">
+        <form v-if="!isRunning" class="panel p-4 sm:p-5 space-y-4" @submit.prevent="start">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="plaque">Konfigurasi Start</h2>
+            <span class="text-[11px] text-[#b8aa97]">
+              Semua tab tersimpan otomatis saat Start
+            </span>
           </div>
 
+          <div class="subtab-bar" role="tablist" aria-label="Tab Konfigurasi Start">
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="configTab === 'main'"
+              class="subtab-btn"
+              :class="configTab === 'main' ? 'subtab-btn-active' : ''"
+              @click="configTab = 'main'"
+            >
+              <Compass class="h-3.5 w-3.5" />
+              <span>Utama</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="configTab === 'combat'"
+              class="subtab-btn"
+              :class="configTab === 'combat' ? 'subtab-btn-active' : ''"
+              @click="configTab = 'combat'"
+            >
+              <Swords class="h-3.5 w-3.5" />
+              <span>Combat &amp; Stop</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="configTab === 'advanced'"
+              class="subtab-btn"
+              :class="configTab === 'advanced' ? 'subtab-btn-active' : ''"
+              @click="configTab = 'advanced'"
+            >
+              <Layers class="h-3.5 w-3.5" />
+              <span>Lanjutan</span>
+            </button>
+          </div>
+
+          <!-- TAB 1: UTAMA (Script Picker + Login + Server/Class) -->
+          <div v-show="configTab === 'main'" class="space-y-4">
           <!-- Script Picker -->
           <div class="space-y-2.5">
             <label class="block text-sm font-medium text-[#f1eadb]">Script</label>
@@ -2480,7 +2597,10 @@ onBeforeUnmount(() => {
               </p>
             </div>
           </div>
+          </div>
 
+          <!-- TAB 2: COMBAT & STOP -->
+          <div v-show="configTab === 'combat'" class="space-y-4">
           <!-- Stop Condition & Skill Mode -->
           <div class="grid gap-3 md:grid-cols-2">
             <div class="grid grid-cols-3 gap-2">
@@ -2575,7 +2695,10 @@ onBeforeUnmount(() => {
               </span>
             </label>
           </div>
+          </div>
 
+          <!-- TAB 3: LANJUTAN -->
+          <div v-show="configTab === 'advanced'" class="space-y-4">
           <!-- Smart Drop, Auto-Bank & Watchdog Controls -->
           <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-4 space-y-3 text-xs">
             <h3 class="font-display text-xs font-bold uppercase tracking-wider text-[#f9db85]">
@@ -2790,6 +2913,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
+          </div>
 
           <section class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3 space-y-2">
             <div class="flex items-center justify-between">
@@ -2819,14 +2943,83 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
-          <button type="submit" class="btn-battle w-full sm:w-auto px-6 py-2.5 text-sm" :disabled="!canStart">
-            <Play class="h-4 w-4" />
-            <span>{{ busy ? 'Memulai...' : 'Start' }}</span>
-          </button>
+          <div class="sticky-action-bar flex flex-wrap items-center justify-between gap-2.5">
+            <div class="hidden sm:flex items-center gap-2 text-xs text-[#b8aa97] min-w-0">
+              <span class="truncate">
+                Script: <strong class="text-[#f9db85]">{{ bot.script_name }}</strong>
+              </span>
+              <span v-if="readiness.some((r) => !r.ready)" class="shrink-0 rounded bg-amber-950/70 border border-amber-600/50 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                {{ readiness.filter((r) => !r.ready).length }} perlu dicek
+              </span>
+              <span v-else class="shrink-0 rounded bg-emerald-950/70 border border-emerald-600/50 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                Siap Start
+              </span>
+            </div>
+            <button type="submit" class="btn-battle w-full sm:w-auto px-6 py-2.5 text-sm" :disabled="!canStart">
+              <Play class="h-4 w-4" />
+              <span>{{ busy ? 'Memulai...' : 'Start' }}</span>
+            </button>
+          </div>
         </form>
 
+        <!-- Monitor & Alat Tab Bar -->
+        <div class="subtab-bar" role="tablist" aria-label="Tab Monitor dan Alat">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="monitorTab === 'summary'"
+            class="subtab-btn"
+            :class="monitorTab === 'summary' ? 'subtab-btn-active' : ''"
+            @click="monitorTab = 'summary'"
+          >
+            <TrendingUp class="h-3.5 w-3.5" />
+            <span>Ringkasan</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="monitorTab === 'log'"
+            class="subtab-btn"
+            :class="monitorTab === 'log' ? 'subtab-btn-active' : ''"
+            @click="monitorTab = 'log'"
+          >
+            <Terminal class="h-3.5 w-3.5" />
+            <span>Log</span>
+            <span class="rounded bg-black/25 px-1.5 py-0.5 text-[10px] tabular">{{ logs.length }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="monitorTab === 'inventory'"
+            class="subtab-btn"
+            :class="monitorTab === 'inventory' ? 'subtab-btn-active' : ''"
+            @click="monitorTab = 'inventory'"
+          >
+            <Package class="h-3.5 w-3.5" />
+            <span>Inventori</span>
+            <span class="rounded bg-black/25 px-1.5 py-0.5 text-[10px] tabular">{{ items.length }}/{{ bagSlots }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="monitorTab === 'tools'"
+            class="subtab-btn"
+            :class="monitorTab === 'tools' ? 'subtab-btn-active' : ''"
+            @click="monitorTab = 'tools'"
+          >
+            <ShoppingBag class="h-3.5 w-3.5" />
+            <span>Alat</span>
+            <span v-if="capturedPackets.length > 0" class="rounded bg-black/25 px-1.5 py-0.5 text-[10px] tabular">{{ capturedPackets.length }}</span>
+          </button>
+        </div>
+
+        <!-- TAB: RINGKASAN -->
+        <div v-show="monitorTab === 'summary'" class="space-y-4">
+        <section v-if="!bot.latest_run" class="panel p-6 text-center text-xs text-[#b8aa97]">
+          Belum ada sesi berjalan. Pilih script &amp; tekan <strong class="text-[#f9db85]">Start</strong> untuk melihat ringkasan live.
+        </section>
         <!-- Hasil sesi ini -->
-        <section v-if="bot.latest_run" class="panel p-5 space-y-4">
+        <section v-if="bot.latest_run" class="panel p-4 sm:p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="plaque">Hasil sesi ini</h2>
             <span v-if="summary.checkpoint_idx > 0" class="text-xs text-[#b8aa97]">
@@ -2959,7 +3152,7 @@ onBeforeUnmount(() => {
             </p>
           </div>
 
-          <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+          <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 tabular">
             <div class="rounded-md border border-[#5d4c32]/70 bg-black/35 p-3">
               <div class="text-xs text-[#b8aa97]">Gold</div>
               <div class="mt-0.5 text-lg font-semibold text-[#f9db85]">{{ formatNumber(summary.gold) }}</div>
@@ -3194,15 +3387,21 @@ onBeforeUnmount(() => {
             </ul>
           </div>
         </section>
+        </div>
 
+        <!-- TAB: LOG -->
+        <div v-show="monitorTab === 'log'" class="space-y-4">
+        <section v-if="!bot.latest_run" class="panel p-6 text-center text-xs text-[#b8aa97]">
+          Belum ada log. Log live akan muncul otomatis begitu bot mulai berjalan.
+        </section>
         <!-- Live Log -->
-        <section v-if="bot.latest_run" class="panel p-5 space-y-3">
+        <section v-if="bot.latest_run" class="panel p-4 sm:p-5 space-y-3">
           <div class="flex items-center justify-between gap-2">
             <h2 class="plaque">
               <Terminal class="h-4 w-4 text-[#e6b333]" />
               <span>Log</span>
             </h2>
-            <span class="text-xs text-[#b8aa97]">{{ logs.length }} baris (maks. 500)</span>
+            <span class="text-xs text-[#b8aa97] tabular">{{ logs.length }} baris (maks. 500)</span>
           </div>
           <pre
             ref="logEl"
@@ -3210,7 +3409,10 @@ onBeforeUnmount(() => {
           ><template v-if="logs.length === 0">[idle] Belum ada log pada sesi ini.</template><template v-for="line in logs" :key="line.seq">[{{ line.time }}] {{ line.text }}
 </template></pre>
         </section>
+        </div>
 
+        <!-- TAB: ALAT -->
+        <div v-show="monitorTab === 'tools'" class="space-y-4">
         <!-- Toolbars: Merge Shop Planner & Live Packet Sniffer -->
         <div class="flex flex-wrap gap-2">
           <button type="button" class="btn-outline px-3 py-1.5 text-xs" @click="showShopPlanner = !showShopPlanner">
@@ -3319,9 +3521,15 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </section>
+        <p v-if="!showShopPlanner && !showSniffer" class="panel p-4 text-xs text-[#b8aa97]">
+          Pilih tombol di atas untuk membuka <strong class="text-[#f9db85]">Merge Shop &amp; Auto-Craft Planner</strong> atau <strong class="text-cyan-300">Live Packet Sniffer</strong>.
+        </p>
+        </div>
 
+        <!-- TAB: INVENTORI -->
+        <div v-show="monitorTab === 'inventory'" class="space-y-4">
         <!-- Gold dan ACs -->
-        <section class="panel p-5 space-y-3">
+        <section class="panel p-4 sm:p-5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="plaque">
               <Coins class="h-4 w-4 text-[#e6b333]" />
@@ -3697,6 +3905,7 @@ onBeforeUnmount(() => {
 
           <p class="text-[11px] text-[#b8aa97]">Nama emas berarti item AC.</p>
         </section>
+        </div>
       </template>
     </div>
   </AppShell>

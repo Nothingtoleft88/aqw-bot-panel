@@ -181,7 +181,7 @@ async function removeBot(bot) {
               <strong class="text-[#f9db85] truncate">{{ b.label }}</strong>
               <span class="text-[10px] text-[#b8aa97]">{{ formatDuration(b.latest_run.summary?.duration_seconds) }}</span>
             </div>
-            <div class="text-[11px] text-[#f1eadb]">
+            <div class="text-[11px] text-[#f1eadb] tabular">
               Gold +{{ formatNumber(b.latest_run.summary?.gold) }} · EXP +{{ formatNumber(b.latest_run.summary?.exp) }} · Kill {{ formatNumber(b.latest_run.summary?.kills) }} · Reconnect {{ b.latest_run.summary?.reconnects || 0 }}
             </div>
             <div class="text-[11px] truncate" :class="b.latest_run.error ? 'text-red-300' : 'text-emerald-300'">
@@ -224,13 +224,17 @@ async function removeBot(bot) {
               </p>
             </div>
             <span
-              class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold border"
+              class="inline-flex items-center gap-1.5 shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold border"
               :class="
                 bot.status === 'running'
                   ? 'border-emerald-500/60 bg-emerald-950/70 text-emerald-300'
                   : 'border-[#5d4c32] bg-[#130f0c] text-[#b8aa97]'
               "
             >
+              <span
+                class="live-dot"
+                :class="bot.status === 'running' ? 'bg-emerald-400' : 'bg-[#b8aa97] opacity-60'"
+              />
               {{ statusLabel(bot) }}
             </span>
           </div>
@@ -255,7 +259,7 @@ async function removeBot(bot) {
             v-if="bot.latest_run?.summary"
             class="space-y-2 rounded border border-[#5d4c32]/70 bg-black/35 p-2"
           >
-            <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="grid grid-cols-3 gap-2 text-center tabular">
               <div>
                 <div class="text-[10px] uppercase text-[#b8aa97]">Gold</div>
                 <div class="text-xs font-semibold text-[#f9db85]">{{ formatNumber(bot.latest_run.summary.gold) }}</div>
