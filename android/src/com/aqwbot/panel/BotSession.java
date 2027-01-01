@@ -667,10 +667,15 @@ public final class BotSession {
         int moved = 0;
         for (String[] pair : toMove) {
             if (stopping || moved >= 15 || client == null || !client.isConnected()) break;
-            if (moveToBank(pair[0], pair[1])) {
-                moved++;
-                sleepSafe(400);
+            if (!moveToBank(pair[0], pair[1])) {
+                if (!bankLoaded) {
+                    log("[bank] auto-bank dilewati sementara (server tidak merespons loadBank)");
+                    break;
+                }
+                continue;
             }
+            moved++;
+            sleepSafe(400);
         }
         if (moved > 0) log("[bank] auto-bank selesai: " + moved + " item AC disimpan");
         return moved;
@@ -755,9 +760,19 @@ public final class BotSession {
         if (autoServerHop && !triedServers.isEmpty()) {
             int bestCount = Integer.MAX_VALUE;
             for (AqwApi.ServerInfo s : auth.servers) {
-                if (s.online && !triedServers.contains(s.name.toLowerCase(Locale.ROOT)) && s.count < bestCount) {
+                if (s.online && !s.member && !s.muted && s.count < s.max
+                        && !triedServers.contains(s.name.toLowerCase(Locale.ROOT)) && s.count < bestCount) {
                     bestCount = s.count;
                     chosen = s;
+                }
+            }
+            if (chosen == null) {
+                for (AqwApi.ServerInfo s : auth.servers) {
+                    if (s.online && !s.member && s.count < s.max
+                            && !triedServers.contains(s.name.toLowerCase(Locale.ROOT)) && s.count < bestCount) {
+                        bestCount = s.count;
+                        chosen = s;
+                    }
                 }
             }
             if (chosen == null) triedServers.clear();
@@ -1014,7 +1029,8 @@ public final class BotSession {
         }
         if ("logoutWarning".equals(cmd)) {
             logoutWarnings++;
-            log("[warn] logoutWarning #" + logoutWarnings);
+            String detail = joinArgs(args);
+            log("[warn] logoutWarning #" + logoutWarnings + (detail.isEmpty() ? "" : " (" + detail + ")"));
             return;
         }
         if ("ccqr".equals(cmd)) {
@@ -1776,17 +1792,18 @@ public final class BotSession {
                     requestedMap = cleanMap;
                     moveAfterBatch = c.receivedBatch();
                     moveRequest = awaiting;
-                    try {
-                        if (!c.sendXtChecked("cmd", roomId, "tfer", username, cleanMap)) throw new java.io.IOException("Gagal mengirim permintaan pindah map.");
-                        SmartFoxClient.await(awaiting, 7, "map " + cleanMap);
-                    } finally {
-                        moveRequest = null;
-                    }
+                try {
+                    if (!c.sendXtChecked("cmd", roomId, "tfer", username, cleanMap)) throw new java.io.IOException("Gagal mengirim permintaan pindah map.");
+                    SmartFoxClient.await(awaiting, 7, "map " + cleanMap);
+                } finally {
+                    moveRequest = null;
+                }
+                sleepSafe(750);
                 }
                 String cell = cmd.optString("cell", "Enter");
                 if (!cell.equals(currentCell) && c.sendXtChecked("moveToCell", roomId, cell, cmd.optString("pad", "Spawn"))) {
                     currentCell = cell;
-                    paceSleep(350);
+                    paceSleep(550);
                 }
                 idx++;
             } else if ("move".equals(type)) {
@@ -1874,10 +1891,10 @@ public final class BotSession {
             } else if ("skill".equals(type)) {
                 Mob m = findMob("*");
                 if (m != null) {
-                    if (!m.frame.equals(currentCell)) { c.sendXt("moveToCell", roomId, m.frame, "Left"); currentCell = m.frame; sleepSafe(300); }
+                    if (!m.frame.equals(currentCell)) { c.sendXt("moveToCell", roomId, m.frame, "Left"); currentCell = m.frame; sleepSafe(450); }
                     actionId++;
                     int rawIdx = cmd.optInt("index", 1);
-                    String sk = rawIdx <= 1 ? "aa" : "a" + Math.min(4, rawIdx);
+                    String sk = sanitizeSkillForRank(rawIdx <= 1 ? "aa" : "a" + Math.min(4, rawIdx), currentClassRank());
                     c.sendXt("gar", roomId, actionId, sk + ">m:" + m.monMapId, "wvz");
                 }
                 sleepSafe(950); idx++;
@@ -2158,7 +2175,7 @@ public final class BotSession {
             if (it == null || !it.optBoolean("equipped")) continue;
             String slot = it.optString("slot", "").toLowerCase(Locale.ROOT);
             if ("ar".equals(slot) || "weapon".equals(slot) || "he".equals(slot) || "ba".equals(slot)) {
-                c.sendXt("enhanceItemShop", roomId, it.optString("char_item_id"), shopId, bestId);
+                c.sendXt("enhanceItemShop", roomId, it.optString("char_item_id"), bestId, shopId);
                 log("[enhance] → " + it.optString("name"));
                 sleepSafe(800);
             }
@@ -2230,10 +2247,29 @@ public final class BotSession {
             }
             holdingReason = "";
             actionId++;
-            c.sendXt("gar", roomId, actionId, dec.key + ">m:" + mob.monMapId, "wvz");
+            String safeKey = sanitizeSkillForRank(dec.key, currentClassRank());
+            c.sendXt("gar", roomId, actionId, safeKey + ">m:" + mob.monMapId, "wvz");
             paceSleep(1250);
         }
         holdingReason = "";
+    }
+
+    private int currentClassRank() {
+        long cp = Math.max(0L, activeClassCp);
+        int[] thresholds = {0, 900, 3600, 10000, 22500, 44100, 78400, 129600, 202500, 302500};
+        int rank = 1;
+        for (int i = 1; i < thresholds.length; i++) {
+            if (cp >= thresholds[i]) rank = i + 1;
+        }
+        return rank;
+    }
+
+    private static String sanitizeSkillForRank(String key, int rank) {
+        if (key == null || key.isEmpty() || "aa".equals(key)) return "aa";
+        if ("a4".equals(key) && rank < 5) return "a1";
+        if ("a3".equals(key) && rank < 3) return "a1";
+        if ("a2".equals(key) && rank < 2) return "a1";
+        return key;
     }
 
     private void executeSellItem(SmartFoxClient c, JSONObject cmd) {

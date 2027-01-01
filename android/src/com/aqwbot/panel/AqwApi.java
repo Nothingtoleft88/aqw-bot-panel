@@ -30,8 +30,14 @@ public final class AqwApi {
         public final int count;
         public final int max;
         public final boolean online;
+        public final boolean member;
+        public final boolean muted;
         public ServerInfo(String name, String ip, int port, int count, int max, boolean online) {
-            this.name = name; this.ip = ip; this.port = port; this.count = count; this.max = max; this.online = online;
+            this(name, ip, port, count, max, online, false, false);
+        }
+        public ServerInfo(String name, String ip, int port, int count, int max, boolean online, boolean member, boolean muted) {
+            this.name = name; this.ip = ip; this.port = port; this.count = count; this.max = max;
+            this.online = online; this.member = member; this.muted = muted;
         }
     }
 
@@ -139,7 +145,9 @@ public final class AqwApi {
                         s.optInt("iPort", 5588),
                         s.optInt("iCount", 0),
                         s.optInt("iMax", 1500),
-                        s.optInt("bOnline", 1) != 0
+                        s.optInt("bOnline", 1) != 0,
+                        s.optInt("bUpg", 0) != 0,
+                        s.optInt("iChat", 2) == 0
                     ));
                 }
             }

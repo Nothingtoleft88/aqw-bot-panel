@@ -1072,8 +1072,10 @@ export class BotSession {
 
     let chosen = null
     if (this.autoServerHop && this.triedServerNames.size > 0) {
-      const candidates = (auth.servers.length > 0 ? auth.servers : this.availableServers)
-        .filter((s) => s.online !== false && !this.triedServerNames.has(String(s.name || '').toLowerCase()))
+      const pool = (auth.servers.length > 0 ? auth.servers : this.availableServers)
+        .filter((s) => s.online !== false && !s.upgradeOnly && s.count < s.max && !this.triedServerNames.has(String(s.name || '').toLowerCase()))
+      const unmuted = pool.filter((s) => s.chatMode !== 0)
+      const candidates = (unmuted.length > 0 ? unmuted : pool)
         .sort((a, b) => Number(a.count ?? a.users ?? 9999) - Number(b.count ?? b.users ?? 9999))
       if (candidates.length > 0) {
         chosen = candidates[0]
@@ -2164,7 +2166,7 @@ export class BotSession {
     this.log(`[enhance] enhance ${equippedGear.length} gear ke "${picked.sName || resolvedType}" (shop=${shopId}, id=${enhItemId})`)
     for (const item of equippedGear) {
       if (this.stopping || !client.connected) break
-      client.sendXt('enhanceItemShop', this.roomId, item.char_item_id, shopId, enhItemId)
+      client.sendXt('enhanceItemShop', this.roomId, item.char_item_id, enhItemId, shopId)
       this.log(`[enhance] → ${item.name}`)
       await this._abortableSleep(850)
     }
